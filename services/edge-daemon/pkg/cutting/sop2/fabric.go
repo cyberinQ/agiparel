@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 )
 
 type Defect struct {
@@ -15,15 +16,18 @@ type Defect struct {
 }
 
 type Roll struct {
-	ID        string `json:"id"`
-	PlantID   string `json:"plant_id"`
-	FabricSKU string `json:"fabric_sku"`
-	Shade     string `json:"shade"`
-	LengthMM  int64  `json:"length_mm"`
-	WidthMM   int64  `json:"width_mm"`
-	Inspected bool   `json:"inspected"`
-	Accepted  bool   `json:"accepted"`
-	Relaxed   bool   `json:"relaxed"`
+	ID           string    `json:"id"`
+	PlantID      string    `json:"plant_id"`
+	FabricSKU    string    `json:"fabric_sku"`
+	Shade        string    `json:"shade"`
+	LengthMM     int64     `json:"length_mm"`
+	WidthMM      int64     `json:"width_mm"`
+	Inspected    bool      `json:"inspected"`
+	Accepted     bool      `json:"accepted"`
+	Relaxed      bool      `json:"relaxed"`
+	RelaxReadyAt time.Time `json:"relax_ready_at,omitempty"`
+	Opened       bool      `json:"opened,omitempty"`
+	NonShell     bool      `json:"non_shell,omitempty"` // Lining/interlining/pocketing exempt from mandatory 100% block (§3)
 }
 
 type Inspection struct {
@@ -200,10 +204,12 @@ type LayDemand struct {
 }
 
 type RollAllocationRequest struct {
-	Rolls     []Roll      `json:"rolls"`
-	Lays      []LayDemand `json:"lays"`
-	ReserveMM int64       `json:"reserve_mm"`
-	MaxStates int         `json:"max_states"`
+	Rolls       []Roll      `json:"rolls"`
+	Lays        []LayDemand `json:"lays"`
+	ReserveMM   int64       `json:"reserve_mm"`
+	MaxStates   int         `json:"max_states"`
+	IgnoreShade bool        `json:"ignore_shade,omitempty"` // §3.2 PO checkbox: false => group strictly by shade
+	AsOf        time.Time   `json:"as_of,omitempty"`        // §3.4 relaxation completion check
 }
 
 type RollAssignment struct {
@@ -223,6 +229,7 @@ type RollAllocationResult struct {
 	Assignments      []RollAssignment `json:"assignments"`
 	UnfilledPlies    map[string]int64 `json:"unfilled_plies"`
 	EndBitMM         int64            `json:"end_bit_mm"`
+	OpenedRollsUsed  int              `json:"opened_rolls_used"`
 	Reason           string           `json:"reason,omitempty"`
 }
 
@@ -237,6 +244,10 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 	if in.MaxStates < 1 || in.MaxStates > 200000 {
 		return out, errors.New("ROLL_SEARCH_LIMIT_INVALID")
 	}
+	now := in.AsOf
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	sort.Slice(in.Rolls, func(i, j int) bool { return in.Rolls[i].ID < in.Rolls[j].ID })
 	sort.Slice(in.Lays, func(i, j int) bool { return in.Lays[i].ID < in.Lays[j].ID })
 	seen := map[string]bool{}
@@ -248,18 +259,21 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 		seen["lay:"+l.ID] = true
 		remaining[i] = l.Plies
 	}
+	rollOpened := map[string]bool{}
 	for _, r := range in.Rolls {
 		if r.ID == "" || seen["roll:"+r.ID] || r.LengthMM < 0 || r.WidthMM < 0 {
 			return out, errors.New("ROLL_DATA_INVALID")
 		}
 		seen["roll:"+r.ID] = true
+		rollOpened[r.ID] = r.Opened
 	}
 	bestWaste := int64(-1)
 	bestRolls := int(^uint(0) >> 1)
+	bestOpened := -1
 	var best []RollAssignment
 	explored := 0
-	var walk func(int, int64, []RollAssignment)
-	walk = func(i int, waste int64, assign []RollAssignment) {
+	var walk func(int, int64, int, []RollAssignment)
+	walk = func(i int, waste int64, openedUsed int, assign []RollAssignment) {
 		if out.SearchTruncated {
 			return
 		}
@@ -276,9 +290,13 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 			}
 		}
 		if filled {
-			if bestWaste < 0 || waste < bestWaste || (waste == bestWaste && len(assign) < bestRolls) {
+			better := bestWaste < 0 || waste < bestWaste ||
+				(waste == bestWaste && len(assign) < bestRolls) ||
+				(waste == bestWaste && len(assign) == bestRolls && openedUsed > bestOpened)
+			if better {
 				bestWaste = waste
 				bestRolls = len(assign)
+				bestOpened = openedUsed
 				best = append([]RollAssignment(nil), assign...)
 			}
 			return
@@ -286,13 +304,26 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 		if i >= len(in.Rolls) || (bestWaste >= 0 && waste > bestWaste) {
 			return
 		}
-		walk(i+1, waste, assign)
+		walk(i+1, waste, openedUsed, assign)
 		roll := in.Rolls[i]
-		if !roll.Inspected || !roll.Accepted || !roll.Relaxed || roll.LengthMM <= in.ReserveMM {
+		// §3: Shell fabric requires mandatory inspection + acceptance; non-shell fabrics are not blocked.
+		if !roll.NonShell && (!roll.Inspected || !roll.Accepted) {
 			return
 		}
+		// §3.4: Block rolls still in relaxation hold.
+		if !roll.Relaxed && (roll.RelaxReadyAt.IsZero() || now.Before(roll.RelaxReadyAt)) {
+			return
+		}
+		if roll.LengthMM <= in.ReserveMM {
+			return
+		}
+		addOpen := 0
+		if roll.Opened {
+			addOpen = 1
+		}
 		for j, lay := range in.Lays {
-			if remaining[j] == 0 || lay.PlantID != roll.PlantID || lay.FabricSKU != roll.FabricSKU || lay.Shade != roll.Shade || roll.WidthMM < lay.WidthMM {
+			shadeOK := in.IgnoreShade || lay.Shade == roll.Shade
+			if remaining[j] == 0 || lay.PlantID != roll.PlantID || lay.FabricSKU != roll.FabricSKU || !shadeOK || roll.WidthMM < lay.WidthMM {
 				continue
 			}
 			maxPlies := (roll.LengthMM - in.ReserveMM) / lay.MarkerMM
@@ -303,7 +334,7 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 				rem := roll.LengthMM - in.ReserveMM - p*lay.MarkerMM
 				remaining[j] -= p
 				entry := RollAssignment{RollID: roll.ID, LayID: lay.ID, Plies: p, FabricMM: p * lay.MarkerMM, ReservedMM: in.ReserveMM, EndBitMM: rem}
-				walk(i+1, waste+rem, append(assign, entry))
+				walk(i+1, waste+rem, openedUsed+addOpen, append(assign, entry))
 				remaining[j] += p
 				if out.SearchTruncated {
 					return
@@ -311,7 +342,7 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 			}
 		}
 	}
-	walk(0, 0, nil)
+	walk(0, 0, 0, nil)
 	if bestWaste < 0 {
 		out.Reason = "INSUFFICIENT_COMPATIBLE_ROLL_CAPACITY_OR_SEARCH_LIMIT"
 		for i, l := range in.Lays {
@@ -322,6 +353,7 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 	out.Feasible = true
 	out.Assignments = best
 	out.EndBitMM = bestWaste
+	out.OpenedRollsUsed = bestOpened
 	out.OptimalityProven = !out.SearchTruncated
 	for _, l := range in.Lays {
 		out.UnfilledPlies[l.ID] = 0
@@ -332,10 +364,13 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 	return out, nil
 }
 
+// FabricBalance models SOP-2 §9.2 5-bucket conservation:
+// IssuedMM == PliesMM + ReserveUsedMM (Recuts) + ShortLaysMM + ReserveReturnedMM + EndBitsMM + DefectCutoutsMM.
 type FabricBalance struct {
 	IssuedMM          int64 `json:"issued_mm"`
 	PliesMM           int64 `json:"plies_mm"`
 	ReserveUsedMM     int64 `json:"reserve_used_mm"`
+	ShortLaysMM       int64 `json:"short_lays_mm"`
 	ReserveReturnedMM int64 `json:"reserve_returned_mm"`
 	EndBitsMM         int64 `json:"end_bits_mm"`
 	DefectCutoutsMM   int64 `json:"defect_cutouts_mm"`
@@ -348,10 +383,10 @@ type FabricReconciliation struct {
 }
 
 func ReconcileFabric(v FabricBalance) (FabricReconciliation, error) {
-	if v.IssuedMM < 0 || v.PliesMM < 0 || v.ReserveUsedMM < 0 || v.ReserveReturnedMM < 0 || v.EndBitsMM < 0 || v.DefectCutoutsMM < 0 {
+	if v.IssuedMM < 0 || v.PliesMM < 0 || v.ReserveUsedMM < 0 || v.ShortLaysMM < 0 || v.ReserveReturnedMM < 0 || v.EndBitsMM < 0 || v.DefectCutoutsMM < 0 {
 		return FabricReconciliation{}, errors.New("NEGATIVE_FABRIC_LEDGER_FIELD")
 	}
-	components := v.PliesMM + v.ReserveUsedMM + v.ReserveReturnedMM + v.EndBitsMM + v.DefectCutoutsMM
+	components := v.PliesMM + v.ReserveUsedMM + v.ShortLaysMM + v.ReserveReturnedMM + v.EndBitsMM + v.DefectCutoutsMM
 	delta := v.IssuedMM - components
 	status := "RECONCILIATION_HOLD"
 	if delta == 0 {

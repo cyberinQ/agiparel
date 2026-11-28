@@ -59,7 +59,9 @@ func registerCuttingSOP2Routes(mux *http.ServeMux, s *EdgeServer) {
 		_, _ = w.Write(data)
 	})
 	mux.HandleFunc("/api/v1/cutting/sop2/solve", s.handleSOP2Solve)
+	mux.HandleFunc("/api/v1/cutting/sop2/solve-pcs", s.handleSOP2SolvePcs)
 	mux.HandleFunc("/api/v1/cutting/sop2/allocate-rolls", s.handleSOP2Rolls)
+	mux.HandleFunc("/api/v1/cutting/sop2/allocate-rolls/commit", s.handleSOP2CommitRollAllocations)
 	mux.HandleFunc("/api/v1/cutting/sop2/schedule", s.handleSOP2Schedule)
 	mux.HandleFunc("/api/v1/cutting/sop2/family-audit", s.handleSOP2Family)
 	mux.HandleFunc("/api/v1/cutting/sop2/reconcile", s.handleSOP2Reconcile)
@@ -71,10 +73,15 @@ func registerCuttingSOP2Routes(mux *http.ServeMux, s *EdgeServer) {
 	mux.HandleFunc("/api/v1/cutting/sop2/cut-plans", s.handleSOP2CutPlans)
 	mux.HandleFunc("/api/v1/cutting/sop2/schedules", s.handleSOP2PersistSchedule)
 	mux.HandleFunc("/api/v1/cutting/sop2/nfc-pool", s.handleSOP2NFCPool)
+	mux.HandleFunc("/api/v1/cutting/sop2/nfc-handovers", s.handleSOP2NFCHandovers)
+	mux.HandleFunc("/api/v1/cutting/sop2/marriages/confirm", s.handleSOP2ConfirmMarriages)
+	mux.HandleFunc("/api/v1/cutting/sop2/sewing-join", s.handleSOP2SewingJoin)
 	mux.HandleFunc("/api/v1/cutting/sop2/bundle-issues", s.handleSOP2BundleIssues)
+	mux.HandleFunc("/api/v1/cutting/sop2/line-stock", s.handleSOP2LineStock)
 	mux.HandleFunc("/api/v1/cutting/sop2/recuts", s.handleSOP2Recuts)
 	mux.HandleFunc("/api/v1/cutting/sop2/reconciliations", s.handleSOP2PersistReconcile)
 	mux.HandleFunc("/api/v1/cutting/sop2/change-requests", s.handleSOP2ChangeRequests)
+	mux.HandleFunc("/api/v1/cutting/sop2/sewing-plan-changed", s.handleSOP2SewingPlanChanged)
 }
 
 func sop2Decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -130,6 +137,19 @@ func (s *EdgeServer) handleSOP2Solve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	docJSON(w, 200, map[string]any{"result": out, "authority": sop2Advisory, "warning": "Unverified marker templates, rolls and cutter capacities require independent admission before freezing or execution"})
+}
+
+func (s *EdgeServer) handleSOP2SolvePcs(w http.ResponseWriter, r *http.Request) {
+	var input sop2.TargetPieceRequest
+	if !sop2Decode(w, r, &input) {
+		return
+	}
+	out, err := sop2.SolveTargetsPcs(input)
+	if err != nil {
+		docJSON(w, 422, map[string]string{"error": err.Error()})
+		return
+	}
+	docJSON(w, 200, map[string]any{"result": out, "authority": sop2Advisory})
 }
 
 func (s *EdgeServer) handleSOP2Rolls(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +257,7 @@ func (s *EdgeServer) handleSOP2Targets(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := s.loadSOP2Board(ctx, tenant, id)
 		if err != nil {
-			http.Error(w, "SOP2 target register unavailable; apply migration 0005", 503)
+			http.Error(w, "SOP2 target register unavailable; apply migrations 0005-0010", 503)
 			return
 		}
 		docJSON(w, 200, result)
@@ -545,13 +565,37 @@ func (s *EdgeServer) loadSOP2Board(ctx context.Context, tenant, id string) (map[
 		return nil, err
 	}
 
-	var reconDiffs int
+	// SOP-2 §10.3 System Alerts (all 8 mandatory conditions)
+	// 1. A cut misses its cut-ready date
+	var overdueSchedules int
 	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_material_reconciliations_v46
-		WHERE tenant_id=$1 AND intake_id=$2 AND NOT balanced`, tenant, id).Scan(&reconDiffs)
-	if reconDiffs > 0 {
-		alerts = append(alerts, fmt.Sprintf("FABRIC_RECONCILIATION_VARIANCE:%d", reconDiffs))
+		SELECT COUNT(*)::int FROM cut_sop2_schedule_versions_v46
+		WHERE tenant_id=$1 AND COALESCE(plan_date, factory_date) < CURRENT_DATE
+		  AND status = 'PROPOSED'`, tenant).Scan(&overdueSchedules)
+	if overdueSchedules > 0 {
+		alerts = append(alerts, fmt.Sprintf("CUT_MISSED_CUT_READY_DATE:%d", overdueSchedules))
 	}
+
+	// 2. A line's cut stock falls below its minimum
+	var lowLineStock int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_line_stock_v55
+		WHERE tenant_id=$1 AND intake_id=$2 AND available_pcs < min_stock_pcs`, tenant, id).Scan(&lowLineStock)
+	if lowLineStock > 0 {
+		alerts = append(alerts, fmt.Sprintf("LINE_CUT_STOCK_BELOW_MINIMUM:%d", lowLineStock))
+	}
+
+	// 3. Plies laid differ from plies planned
+	var plyVariances int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_spread_reports_v8 s
+		JOIN cut_lay_drafts_v8 d ON d.tenant_id=s.tenant_id AND d.id=s.lay_draft_id
+		WHERE d.tenant_id=$1 AND d.intake_id=$2 AND s.reported_actual_plies <> d.reported_plies`, tenant, id).Scan(&plyVariances)
+	if plyVariances > 0 {
+		alerts = append(alerts, fmt.Sprintf("ACTUAL_PLIES_DIFFER_FROM_PLANNED:%d", plyVariances))
+	}
+
+	// 4. Issue of an incomplete bundle is attempted
 	var blockedIssues int
 	_ = tx.QueryRowContext(ctx, `
 		SELECT COUNT(*)::int FROM cut_sop2_bundle_issues_v54
@@ -559,12 +603,42 @@ func (s *EdgeServer) loadSOP2Board(ctx context.Context, tenant, id string) (map[
 	if blockedIssues > 0 {
 		alerts = append(alerts, fmt.Sprintf("INCOMPLETE_BUNDLE_ISSUE_BLOCKED:%d", blockedIssues))
 	}
+
+	// 5. Fabric reconciliation shows a difference
+	var reconDiffs int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_material_reconciliations_v46
+		WHERE tenant_id=$1 AND intake_id=$2 AND NOT balanced`, tenant, id).Scan(&reconDiffs)
+	if reconDiffs > 0 {
+		alerts = append(alerts, fmt.Sprintf("FABRIC_RECONCILIATION_VARIANCE:%d", reconDiffs))
+	}
+
+	// 6. The frozen sewing plan changes and affects a cut plan
+	var sewingChanges int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_change_requests_v46
+		WHERE tenant_id=$1 AND intake_id=$2 AND plan_kind='SEWING_PLAN' AND status='PENDING'`, tenant, id).Scan(&sewingChanges)
+	if sewingChanges > 0 {
+		alerts = append(alerts, fmt.Sprintf("SEWING_PLAN_CHANGE_AFFECTS_CUT:%d", sewingChanges))
+	}
+
+	// 7. A roll is rejected at inspection (above 40 points) without override
 	var rejectedRolls int
 	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_roll_inspections_v46
-		WHERE tenant_id=$1 AND decision='REJECTED'`, tenant).Scan(&rejectedRolls)
+		SELECT COUNT(*)::int FROM cut_sop2_roll_inspections_v46 i
+		WHERE i.tenant_id=$1 AND i.decision='REJECTED'
+		  AND NOT EXISTS (SELECT 1 FROM cut_sop2_roll_overrides_v54 o WHERE o.tenant_id=i.tenant_id AND o.inspection_id=i.id)`, tenant).Scan(&rejectedRolls)
 	if rejectedRolls > 0 {
 		alerts = append(alerts, fmt.Sprintf("ROLL_REJECTED_OVER_40_PTS:%d", rejectedRolls))
+	}
+
+	// 8. The count of NFC cards or UHF tags returned from a line differs from the count issued
+	var tagMismatches int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_nfc_handovers_v55
+		WHERE tenant_id=$1 AND (delta_cards <> 0 OR delta_uhf <> 0)`, tenant).Scan(&tagMismatches)
+	if tagMismatches > 0 {
+		alerts = append(alerts, fmt.Sprintf("NFC_UHF_RETURN_COUNT_MISMATCH:%d", tagMismatches))
 	}
 
 	if err = tx.Commit(); err != nil {

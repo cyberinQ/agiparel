@@ -83,48 +83,36 @@ func cheaper(a, b searchState) bool {
 	return a.length < b.length || (a.length == b.length && a.minutes < b.minutes)
 }
 
-// SolveTargets minimizes cuts, then marker-length consumption, then cutting time.
-// It is an exact discrete search *only* for the supplied approved markers and ply
-// capacities. Roll availability, defect avoidance and actual cutter throughput are
-// not inferred. Exhausted search budgets return an explicitly unproven result.
-func SolveTargets(in TargetRequest) (TargetResult, error) {
-	result := TargetResult{Objective: "MIN_CUTS_THEN_FABRIC_MM_THEN_MINUTES", Frozen: false, MaterialVerified: false, TargetBySKU: map[string]int64{}, ExtrasBySKU: map[string]int64{}}
-	if len(in.SKUs) == 0 || len(in.SKUs) > 12 || len(in.Markers) == 0 || len(in.Markers) > 24 {
-		return result, errors.New("SOP2_SKUS_OR_MARKERS_OUT_OF_RANGE")
+func solveTargetsBounds(
+	keys []string,
+	orderedByIdx, minV, maxV []int64,
+	requiredPO, allowedPO int64,
+	markers []Marker,
+	maxCuts, maxStates int,
+) (TargetResult, error) {
+	result := TargetResult{
+		Objective:        "MIN_CUTS_THEN_FABRIC_MM_THEN_MINUTES",
+		Frozen:           false,
+		MaterialVerified: false,
+		TargetBySKU:      map[string]int64{},
+		ExtrasBySKU:      map[string]int64{},
 	}
-	if in.POMinExtraBP < 0 || in.POMaxExtraBP > 10000 || in.POMinExtraBP > in.POMaxExtraBP {
-		return result, errors.New("SOP2_PO_EXTRA_BAND_INVALID")
+	if maxCuts == 0 {
+		maxCuts = 24
 	}
-	if in.MaxCuts == 0 {
-		in.MaxCuts = 24
+	if maxStates == 0 {
+		maxStates = 40000
 	}
-	if in.MaxStates == 0 {
-		in.MaxStates = 40000
-	}
-	if in.MaxCuts < 1 || in.MaxCuts > 100 || in.MaxStates < 1 || in.MaxStates > 200000 {
+	if maxCuts < 1 || maxCuts > 100 || maxStates < 1 || maxStates > 200000 {
 		return result, errors.New("SOP2_SEARCH_LIMIT_INVALID")
 	}
-	skus := append([]SKU(nil), in.SKUs...)
-	sort.Slice(skus, func(i, j int) bool { return skus[i].Key < skus[j].Key })
-	minV, maxV := make([]int64, len(skus)), make([]int64, len(skus))
-	idx := make(map[string]int)
-	var ordered, minPO, maxPO int64
-	for i, s := range skus {
-		if strings.TrimSpace(s.Key) == "" || strings.ContainsAny(s.Key, "\x00\r\n") || s.Ordered <= 0 || s.Ordered > 10000000 || s.MinExtraBP < 0 || s.MaxExtraBP > 10000 || s.MinExtraBP > s.MaxExtraBP {
-			return result, errors.New("SOP2_SKU_OR_EXTRA_BAND_INVALID")
-		}
-		if _, found := idx[s.Key]; found {
-			return result, errors.New("SOP2_DUPLICATE_SKU")
-		}
-		idx[s.Key] = i
-		minV[i] = s.Ordered + ceilBP(s.Ordered, s.MinExtraBP)
-		maxV[i] = s.Ordered + ceilBP(s.Ordered, s.MaxExtraBP)
-		ordered += s.Ordered
+	var minPO, maxPO int64
+	idx := make(map[string]int, len(keys))
+	for i, k := range keys {
+		idx[k] = i
 		minPO += minV[i]
 		maxPO += maxV[i]
 	}
-	requiredPO := ordered + ceilBP(ordered, in.POMinExtraBP)
-	allowedPO := ordered + ceilBP(ordered, in.POMaxExtraBP)
 	if requiredPO > maxPO || allowedPO < minPO {
 		result.Reason = "EXTRA_BANDS_INFEASIBLE"
 		return result, nil
@@ -134,14 +122,15 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 		increments []int64
 	}
 	actions := make([]action, 0)
-	sort.Slice(in.Markers, func(i, j int) bool { return in.Markers[i].ID < in.Markers[j].ID })
+	ms := append([]Marker(nil), markers...)
+	sort.Slice(ms, func(i, j int) bool { return ms[i].ID < ms[j].ID })
 	seenMarkers := map[string]bool{}
-	for _, m := range in.Markers {
+	for _, m := range ms {
 		if seenMarkers[m.ID] || m.ID == "" || !m.Approved || m.LengthMM <= 0 || m.WidthMM <= 0 || m.TableLengthMM < m.LengthMM || m.MaxPlies < 1 || m.MaxPlies > 210 || m.MinutesPerCut < 1 || len(m.Ratios) == 0 {
 			return result, fmt.Errorf("SOP2_MARKER_INVALID: %s", m.ID)
 		}
 		seenMarkers[m.ID] = true
-		vec := make([]int64, len(skus))
+		vec := make([]int64, len(keys))
 		for key, ratio := range m.Ratios {
 			i, ok := idx[key]
 			if !ok || ratio < 1 || ratio > 80 {
@@ -159,7 +148,7 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 					break
 				}
 				if r > 0 {
-					out[skus[i].Key] = inc[i]
+					out[keys[i]] = inc[i]
 					count += inc[i]
 				}
 			}
@@ -173,7 +162,7 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 		result.Reason = "NO_FEASIBLE_MARKER_ACTIONS"
 		return result, nil
 	}
-	zero := make([]int64, len(skus))
+	zero := make([]int64, len(keys))
 	states := map[string]searchState{qtyKey(zero): {qty: zero, steps: []CutStep{}}}
 	visited := 0
 	attempts := 0
@@ -187,11 +176,11 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 		}
 		return total >= requiredPO && total <= allowedPO
 	}
-	for depth := 1; depth <= in.MaxCuts; depth++ {
+	for depth := 1; depth <= maxCuts; depth++ {
 		next := make(map[string]searchState)
 		for _, state := range states {
 			for _, a := range actions {
-				qty := make([]int64, len(skus))
+				qty := make([]int64, len(keys))
 				total := int64(0)
 				ok := true
 				for i := range qty {
@@ -214,7 +203,7 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 					next[key] = cand
 				}
 				attempts++
-				if visited > in.MaxStates || attempts > in.MaxStates*100 {
+				if visited > maxStates || attempts > maxStates*100 {
 					result.SearchTruncated = true
 					result.Reason = "SEARCH_LIMIT_REACHED_MORE_CAPACITY_OR_SMALLER_PO_REQUIRED"
 					break
@@ -232,9 +221,9 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 			}
 		}
 		if best != nil {
-			for i, s := range skus {
-				result.TargetBySKU[s.Key] = best.qty[i]
-				result.ExtrasBySKU[s.Key] = best.qty[i] - s.Ordered
+			for i, k := range keys {
+				result.TargetBySKU[k] = best.qty[i]
+				result.ExtrasBySKU[k] = best.qty[i] - orderedByIdx[i]
 			}
 			result.Feasible = true
 			result.Steps = best.steps
@@ -258,6 +247,79 @@ func SolveTargets(in TargetRequest) (TargetResult, error) {
 	}
 	result.Reason = "NO_FEASIBLE_PLAN_WITHIN_CUT_LIMIT"
 	return result, nil
+}
+
+// SolveTargets minimizes cuts, then marker-length consumption, then cutting time (basis-point bands).
+func SolveTargets(in TargetRequest) (TargetResult, error) {
+	result := TargetResult{Objective: "MIN_CUTS_THEN_FABRIC_MM_THEN_MINUTES", TargetBySKU: map[string]int64{}, ExtrasBySKU: map[string]int64{}}
+	if len(in.SKUs) == 0 || len(in.SKUs) > 12 || len(in.Markers) == 0 || len(in.Markers) > 24 {
+		return result, errors.New("SOP2_SKUS_OR_MARKERS_OUT_OF_RANGE")
+	}
+	if in.POMinExtraBP < 0 || in.POMaxExtraBP > 10000 || in.POMinExtraBP > in.POMaxExtraBP {
+		return result, errors.New("SOP2_PO_EXTRA_BAND_INVALID")
+	}
+	skus := append([]SKU(nil), in.SKUs...)
+	sort.Slice(skus, func(i, j int) bool { return skus[i].Key < skus[j].Key })
+	keys := make([]string, len(skus))
+	ord, minV, maxV := make([]int64, len(skus)), make([]int64, len(skus)), make([]int64, len(skus))
+	seen := map[string]bool{}
+	var ordered int64
+	for i, s := range skus {
+		if strings.TrimSpace(s.Key) == "" || strings.ContainsAny(s.Key, "\x00\r\n") || s.Ordered <= 0 || s.Ordered > 10000000 || s.MinExtraBP < 0 || s.MaxExtraBP > 10000 || s.MinExtraBP > s.MaxExtraBP {
+			return result, errors.New("SOP2_SKU_OR_EXTRA_BAND_INVALID")
+		}
+		if seen[s.Key] {
+			return result, errors.New("SOP2_DUPLICATE_SKU")
+		}
+		seen[s.Key] = true
+		keys[i] = s.Key
+		ord[i] = s.Ordered
+		minV[i] = s.Ordered + ceilBP(s.Ordered, s.MinExtraBP)
+		maxV[i] = s.Ordered + ceilBP(s.Ordered, s.MaxExtraBP)
+		ordered += s.Ordered
+	}
+	return solveTargetsBounds(keys, ord, minV, maxV, ordered+ceilBP(ordered, in.POMinExtraBP), ordered+ceilBP(ordered, in.POMaxExtraBP), in.Markers, in.MaxCuts, in.MaxStates)
+}
+
+type TargetPieceRequest struct {
+	SKUs          []SKUPieceBand `json:"skus"`
+	Markers       []Marker       `json:"markers"`
+	POMinExtraPcs int64          `json:"po_min_extra_pcs"`
+	POMaxExtraPcs int64          `json:"po_max_extra_pcs"`
+	MaxCuts       int            `json:"max_cuts"`
+	MaxStates     int            `json:"max_states"`
+}
+
+// SolveTargetsPcs implements SOP-2 §4.1-4.2 using exact integer-piece extra bands per SKU and PO total.
+func SolveTargetsPcs(in TargetPieceRequest) (TargetResult, error) {
+	result := TargetResult{Objective: "MIN_CUTS_THEN_FABRIC_MM_THEN_MINUTES", TargetBySKU: map[string]int64{}, ExtrasBySKU: map[string]int64{}}
+	if len(in.SKUs) == 0 || len(in.SKUs) > 12 || len(in.Markers) == 0 || len(in.Markers) > 24 {
+		return result, errors.New("SOP2_SKUS_OR_MARKERS_OUT_OF_RANGE")
+	}
+	if in.POMinExtraPcs < 0 || in.POMaxExtraPcs < in.POMinExtraPcs {
+		return result, errors.New("SOP2_PO_EXTRA_BAND_INVALID")
+	}
+	skus := append([]SKUPieceBand(nil), in.SKUs...)
+	sort.Slice(skus, func(i, j int) bool { return skus[i].Key < skus[j].Key })
+	keys := make([]string, len(skus))
+	ord, minV, maxV := make([]int64, len(skus)), make([]int64, len(skus)), make([]int64, len(skus))
+	seen := map[string]bool{}
+	var ordered int64
+	for i, s := range skus {
+		if strings.TrimSpace(s.Key) == "" || strings.ContainsAny(s.Key, "\x00\r\n") || s.Ordered <= 0 || s.Ordered > 10000000 || s.MinExtraPcs < 0 || s.MaxExtraPcs < s.MinExtraPcs {
+			return result, errors.New("SOP2_SKU_OR_EXTRA_BAND_INVALID")
+		}
+		if seen[s.Key] {
+			return result, errors.New("SOP2_DUPLICATE_SKU")
+		}
+		seen[s.Key] = true
+		keys[i] = s.Key
+		ord[i] = s.Ordered
+		minV[i] = s.Ordered + s.MinExtraPcs
+		maxV[i] = s.Ordered + s.MaxExtraPcs
+		ordered += s.Ordered
+	}
+	return solveTargetsBounds(keys, ord, minV, maxV, ordered+in.POMinExtraPcs, ordered+in.POMaxExtraPcs, in.Markers, in.MaxCuts, in.MaxStates)
 }
 
 // ValidateFrozenTargets checks the proposed frozen quantities against authoritative
@@ -300,8 +362,6 @@ func Remaining(targets, confirmed map[string]int64) (map[string]int64, error) {
 	}
 	return result, nil
 }
-
-// Append to services/edge-daemon/pkg/cutting/sop2/targets.go
 
 type SKUPieceBand struct {
 	Key         string `json:"key"`
@@ -391,20 +451,15 @@ type AllocatedBundle struct {
 	Quantity       int    `json:"quantity"`
 }
 
-// AllocatePOBundlesAndNumbers allocates continuous garment numbers (1..N) and bundle numbers (1..M)
-// across all cuts and colours of a PO upon freeze (§4.3, §7.1, §7.2).
-func AllocatePOBundlesAndNumbers(cuts []PlannedCutInput) ([]AllocatedBundle, error) {
-	if len(cuts) == 0 {
-		return nil, errors.New("NO_CUTS_TO_ALLOCATE")
-	}
-	nextBundle := 1
-	nextGarment := int64(1)
+func allocateCutBlock(cuts []PlannedCutInput, startBundle int, startGarment int64) ([]AllocatedBundle, int, int64, error) {
+	nextBundle := startBundle
+	nextGarment := startGarment
 	var out []AllocatedBundle
 
 	for _, c := range cuts {
 		chunks, err := SplitPliesSOP2(c.Plies, c.BundleMinPcs, c.BundleMaxPcs)
 		if err != nil {
-			return nil, fmt.Errorf("cut %d: %w", c.CutSeq, err)
+			return nil, 0, 0, fmt.Errorf("cut %d: %w", c.CutSeq, err)
 		}
 		for posIdx, sz := range c.OrderedSizesL2R {
 			plyCursor := 1
@@ -429,5 +484,140 @@ func AllocatePOBundlesAndNumbers(cuts []PlannedCutInput) ([]AllocatedBundle, err
 			}
 		}
 	}
-	return out, nil
+	return out, nextBundle, nextGarment, nil
+}
+
+// AllocatePOBundlesAndNumbers allocates continuous garment numbers (1..N) and bundle numbers (1..M)
+// across all cuts and colours of a PO upon freeze (§4.3, §7.1, §7.2).
+func AllocatePOBundlesAndNumbers(cuts []PlannedCutInput) ([]AllocatedBundle, error) {
+	if len(cuts) == 0 {
+		return nil, errors.New("NO_CUTS_TO_ALLOCATE")
+	}
+	out, _, _, err := allocateCutBlock(cuts, 1, 1)
+	return out, err
+}
+
+// RecalculateColourBlockOnActualPlies implements SOP-2 §5.3:
+// When actual plies laid on `actualCutSeq` differ from planned plies, the remaining
+// cuts of that colour are adjusted so the colour's frozen target balance reaches 0,
+// and garment/bundle numbers from `actualCutSeq` onward shift strictly inside that
+// colour's reserved block—never moving other colours' frozen numbers.
+func RecalculateColourBlockOnActualPlies(
+	colourCuts []PlannedCutInput,
+	colourStartBundle int,
+	colourStartGarment int64,
+	actualCutSeq int,
+	actualPlies int,
+	frozenTargetBySize map[string]int64,
+	approvedMarkers []Marker,
+) ([]PlannedCutInput, []AllocatedBundle, error) {
+	if len(colourCuts) == 0 || actualPlies < 1 || actualPlies > 210 {
+		return nil, nil, errors.New("RECALC_INPUT_INVALID")
+	}
+	colour := colourCuts[0].ColourCode
+	var updated []PlannedCutInput
+	cutSoFar := map[string]int64{}
+	found := false
+
+	for _, c := range colourCuts {
+		if c.ColourCode != colour {
+			return nil, nil, errors.New("RECALC_REQUIRES_SINGLE_COLOUR_BLOCK")
+		}
+		if c.CutSeq < actualCutSeq {
+			updated = append(updated, c)
+			for _, sz := range c.OrderedSizesL2R {
+				cutSoFar[sz] += int64(c.Plies)
+			}
+		} else if c.CutSeq == actualCutSeq {
+			found = true
+			cp := c
+			cp.Plies = actualPlies
+			updated = append(updated, cp)
+			for _, sz := range cp.OrderedSizesL2R {
+				cutSoFar[sz] += int64(actualPlies)
+			}
+		}
+	}
+	if !found {
+		return nil, nil, errors.New("RECALC_CUT_SEQ_NOT_FOUND")
+	}
+
+	var remBands []SKUPieceBand
+	var remTotal int64
+	sizes := make([]string, 0, len(frozenTargetBySize))
+	for sz := range frozenTargetBySize {
+		sizes = append(sizes, sz)
+	}
+	sort.Strings(sizes)
+
+	for _, sz := range sizes {
+		target := frozenTargetBySize[sz]
+		done := cutSoFar[sz]
+		if done > target {
+			return nil, nil, fmt.Errorf("RECALC_OVER_CUT_TARGET:%s:%d>%d", sz, done, target)
+		}
+		rem := target - done
+		remTotal += rem
+		if rem > 0 {
+			remBands = append(remBands, SKUPieceBand{
+				Key:         colour + "|" + sz,
+				Ordered:     rem,
+				MinExtraPcs: 0,
+				MaxExtraPcs: 0,
+			})
+		}
+	}
+
+	if remTotal > 0 {
+		solved, err := SolveTargetsPcs(TargetPieceRequest{
+			SKUs:          remBands,
+			Markers:       approvedMarkers,
+			POMinExtraPcs: 0,
+			POMaxExtraPcs: 0,
+			MaxCuts:       24,
+			MaxStates:     80000,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if !solved.Feasible {
+			return nil, nil, errors.New("RECALC_REMAINING_BALANCE_UNREACHABLE_WITH_MARKERS")
+		}
+		markerByID := map[string]Marker{}
+		for _, m := range approvedMarkers {
+			markerByID[m.ID] = m
+		}
+		template := updated[len(updated)-1]
+		nextSeq := actualCutSeq + 1
+		for _, step := range solved.Steps {
+			m := markerByID[step.MarkerID]
+			var l2r []string
+			rKeys := make([]string, 0, len(m.Ratios))
+			for k := range m.Ratios {
+				rKeys = append(rKeys, k)
+			}
+			sort.Strings(rKeys)
+			for _, k := range rKeys {
+				sz := strings.TrimPrefix(k, colour+"|")
+				for r := int64(0); r < m.Ratios[k]; r++ {
+					l2r = append(l2r, sz)
+				}
+			}
+			updated = append(updated, PlannedCutInput{
+				ColourCode:      colour,
+				CutSeq:          nextSeq,
+				Plies:           int(step.Plies),
+				BundleMinPcs:    template.BundleMinPcs,
+				BundleMaxPcs:    template.BundleMaxPcs,
+				OrderedSizesL2R: l2r,
+			})
+			nextSeq++
+		}
+	}
+
+	allocs, _, _, err := allocateCutBlock(updated, colourStartBundle, colourStartGarment)
+	if err != nil {
+		return nil, nil, err
+	}
+	return updated, allocs, nil
 }
