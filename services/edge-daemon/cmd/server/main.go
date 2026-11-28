@@ -255,6 +255,7 @@ func main() {
 	mux.HandleFunc("/api/v1/factory-onboarding/candidates", server.handleFactoryCandidates)
 	mux.HandleFunc("/api/v1/factory-onboarding/candidates/scan", server.handleFactoryCandidateScan)
 	mux.HandleFunc("/api/v1/factory-onboarding/candidates/review", server.handleFactoryCandidateReview)
+	mux.HandleFunc("/api/v1/factory-onboarding/reconcile-all", server.handleFactoryReconcileAll)
 	// Gate 06.5-B5: field-by-field reviews and atomic document-level reference snapshots.
 	mux.HandleFunc("/api/v1/factory-onboarding/approvals", server.handleFactoryApprovalList)
 	mux.HandleFunc("/api/v1/factory-onboarding/approvals/pending", server.handleFactoryApprovalPending)

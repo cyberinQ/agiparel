@@ -97,12 +97,12 @@ func TestSewingSchedulingPriorityAndShortage(t *testing.T) {
 		{ID: "LATE", IntakeID: "OI-1", Style: "S", SKU: "N|M", LineID: "L2", SewingStart: "2026-11-14", DeliveryDate: "2026-11-18", LeadDays: 2, NeedPieces: 10, LineStock: 10, MinimumStock: 0, RemainingPO: 100, MinutesPerPiece: 1, Frozen: true},
 		{ID: "RISK", IntakeID: "OI-2", Style: "S", SKU: "N|M", LineID: "L1", SewingStart: "2026-11-14", DeliveryDate: "2026-11-18", LeadDays: 2, NeedPieces: 10, LineStock: 0, MinimumStock: 2, RemainingPO: 100, MinutesPerPiece: 1, Frozen: true},
 	}
-	got, err := SuggestDailyCut(needs, []CapacityDay{{Date: "2026-11-12", TableID: "T1", AvailableMinutes: 6}})
+	got, err := SuggestDailyCut(needs, []CapacityDay{{Date: "2026-11-12", TableID: "T1", AvailablePieces: 6}})
 	if err != nil || len(got.Proposed) != 1 || got.Proposed[0].NeedID != "RISK" || got.Shortages["RISK"] != 6 {
 		t.Fatalf("priority failed %+v %v", got, err)
 	}
 	needs[0].Frozen = false
-	if _, err := SuggestDailyCut(needs, []CapacityDay{{Date: "2026-11-12", TableID: "T1", AvailableMinutes: 6}}); err == nil {
+	if _, err := SuggestDailyCut(needs, []CapacityDay{{Date: "2026-11-12", TableID: "T1", AvailablePieces: 6}}); err == nil {
 		t.Fatal("unfrozen sewing plan accepted")
 	}
 }

@@ -53,11 +53,49 @@ type InspectionDecision struct {
 	Reasons       []string `json:"reasons"`
 }
 
-// InspectRoll rejects unknown inspection/acceptance criteria instead of inventing
-// a defect-points standard or a knit relaxation interval.
+const (
+	mmPerYard = 914.4
+	mmPerInch = 25.4
+)
+
+// ScoreDefectPoints computes ASTM D5430 4-point penalty for a single flaw (§3.1).
+func ScoreDefectPoints(d Defect) (int64, error) {
+	if d.Type == "" || d.AtMM < 0 || d.SizeMM < 0 {
+		return 0, errors.New("DEFECT_MAP_INVALID")
+	}
+	if d.Type == "HOLE" {
+		return 4, nil
+	}
+	inches := float64(d.SizeMM) / mmPerInch
+	switch {
+	case inches <= 3.0:
+		return 1, nil
+	case inches <= 6.0:
+		return 2, nil
+	case inches <= 9.0:
+		return 3, nil
+	default:
+		return 4, nil
+	}
+}
+
+// ComputePointsPer100SqYd implements SOP-2 §3.1:
+// points_per_100_sq_yd = (total_points * 3600) / (actual_length_yd * actual_width_in)
+func ComputePointsPer100SqYd(totalPoints, actualLengthMM, usableWidthMM int64) float64 {
+	if actualLengthMM <= 0 || usableWidthMM <= 0 {
+		return 0
+	}
+	lengthYd := float64(actualLengthMM) / mmPerYard
+	widthIn := float64(usableWidthMM) / mmPerInch
+	return (float64(totalPoints) * 3600.0) / (lengthYd * widthIn)
+}
+
+// InspectRoll evaluates policy-supplied raw defect points (legacy contract).
 func InspectRoll(in Inspection, policy InspectionPolicy) (InspectionDecision, error) {
 	out := InspectionDecision{Status: "HOLD", Reasons: []string{}}
-	if in.RollID == "" || in.TicketLengthMM <= 0 || in.ActualLengthMM <= 0 || in.Shade == "" || policy.MinUsableWidthMM <= 0 || policy.MaxDefectPoints < 0 || policy.MaxLengthLossBP < 0 || policy.MaxLengthLossBP > 10000 || policy.RequiredSamples < 2 || policy.RequiredRelaxHours < 0 {
+	if in.RollID == "" || in.TicketLengthMM <= 0 || in.ActualLengthMM <= 0 || in.Shade == "" ||
+		policy.MinUsableWidthMM <= 0 || policy.MaxDefectPoints < 0 || policy.MaxLengthLossBP < 0 ||
+		policy.MaxLengthLossBP > 10000 || policy.RequiredSamples < 2 || policy.RequiredRelaxHours < 0 {
 		return out, errors.New("FABRIC_INSPECTION_POLICY_OR_MEASUREMENT_INVALID")
 	}
 	if len(in.WidthSamplesMM) < policy.RequiredSamples {
@@ -74,7 +112,8 @@ func InspectRoll(in Inspection, policy InspectionPolicy) (InspectionDecision, er
 	if out.UsableWidthMM < policy.MinUsableWidthMM {
 		out.Reasons = append(out.Reasons, "USABLE_WIDTH_BELOW_MINIMUM")
 	}
-	if in.TicketLengthMM > in.ActualLengthMM && (in.TicketLengthMM-in.ActualLengthMM)*10000 > in.TicketLengthMM*policy.MaxLengthLossBP {
+	if in.TicketLengthMM > in.ActualLengthMM &&
+		(in.TicketLengthMM-in.ActualLengthMM)*10000 > in.TicketLengthMM*policy.MaxLengthLossBP {
 		out.Reasons = append(out.Reasons, "LENGTH_VARIANCE_OUTSIDE_POLICY")
 	}
 	for _, d := range in.Defects {
@@ -91,6 +130,60 @@ func InspectRoll(in Inspection, policy InspectionPolicy) (InspectionDecision, er
 	}
 	if len(out.Reasons) == 0 {
 		out.Status = "PASS"
+		out.Accepted = true
+	}
+	return out, nil
+}
+
+// InspectRoll4Point evaluates a roll under ASTM D5430 area normalization and the 40-point limit (§3.1).
+func InspectRoll4Point(in Inspection, policy InspectionPolicy) (InspectionDecision, error) {
+	out := InspectionDecision{Status: "REJECTED", Reasons: []string{}}
+	if in.RollID == "" || in.TicketLengthMM <= 0 || in.ActualLengthMM <= 0 || in.Shade == "" ||
+		policy.MinUsableWidthMM <= 0 || policy.MaxLengthLossBP < 0 || policy.MaxLengthLossBP > 10000 ||
+		policy.RequiredSamples < 2 || policy.RequiredRelaxHours < 0 {
+		return out, errors.New("FABRIC_INSPECTION_POLICY_OR_MEASUREMENT_INVALID")
+	}
+	maxPtsPer100 := float64(policy.MaxDefectPoints)
+	if maxPtsPer100 <= 0 {
+		maxPtsPer100 = 40.0
+	}
+	if len(in.WidthSamplesMM) < policy.RequiredSamples {
+		out.Reasons = append(out.Reasons, "WIDTH_SAMPLES_INCOMPLETE")
+	}
+	for i, w := range in.WidthSamplesMM {
+		if w <= 0 {
+			return out, fmt.Errorf("WIDTH_SAMPLE_%d_INVALID", i)
+		}
+		if out.UsableWidthMM == 0 || w < out.UsableWidthMM {
+			out.UsableWidthMM = w
+		}
+	}
+	if out.UsableWidthMM < policy.MinUsableWidthMM {
+		out.Reasons = append(out.Reasons, "USABLE_WIDTH_BELOW_MINIMUM")
+	}
+	if in.TicketLengthMM > in.ActualLengthMM &&
+		(in.TicketLengthMM-in.ActualLengthMM)*10000 > in.TicketLengthMM*policy.MaxLengthLossBP {
+		out.Reasons = append(out.Reasons, "LENGTH_VARIANCE_OUTSIDE_POLICY")
+	}
+	for _, d := range in.Defects {
+		if d.AtMM > in.ActualLengthMM {
+			return out, errors.New("DEFECT_MAP_INVALID")
+		}
+		pts, err := ScoreDefectPoints(d)
+		if err != nil {
+			return out, err
+		}
+		out.DefectPoints += pts
+	}
+	score100 := ComputePointsPer100SqYd(out.DefectPoints, in.ActualLengthMM, out.UsableWidthMM)
+	if score100 > maxPtsPer100 {
+		out.Reasons = append(out.Reasons, fmt.Sprintf("DEFECT_SCORE_EXCEEDS_LIMIT:%.2f>%.2f", score100, maxPtsPer100))
+	}
+	if policy.RequiredRelaxHours > 0 && (!in.RelaxationDone || in.RelaxationHours < policy.RequiredRelaxHours) {
+		out.Reasons = append(out.Reasons, "RELAXATION_NOT_VERIFIED")
+	}
+	if len(out.Reasons) == 0 {
+		out.Status = "ACCEPTED"
 		out.Accepted = true
 	}
 	return out, nil
@@ -133,9 +226,6 @@ type RollAllocationResult struct {
 	Reason           string           `json:"reason,omitempty"`
 }
 
-// AllocateRolls searches across the whole supplied pool, not just the nearest
-// roll. Conservative physical model: a roll is allocated to at most one lay,
-// reserving one fixed end bit. It cannot prove multi-lay reuse or CAD fit.
 func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 	out := RollAllocationResult{Assignments: []RollAssignment{}, UnfilledPlies: map[string]int64{}, MaterialVerified: false}
 	if len(in.Rolls) == 0 || len(in.Lays) == 0 || len(in.Rolls) > 24 || len(in.Lays) > 12 || in.ReserveMM < 0 {
@@ -196,7 +286,6 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 		if i >= len(in.Rolls) || (bestWaste >= 0 && waste > bestWaste) {
 			return
 		}
-		// Permit unused rolls; avoids consuming unrelated inventory to make waste appear small.
 		walk(i+1, waste, assign)
 		roll := in.Rolls[i]
 		if !roll.Inspected || !roll.Accepted || !roll.Relaxed || roll.LengthMM <= in.ReserveMM {

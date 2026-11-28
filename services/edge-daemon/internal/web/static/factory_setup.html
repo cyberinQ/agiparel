@@ -2,71 +2,211 @@
 <html lang="en">
 <head>
  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
- <meta name="color-scheme" content="light"><title>Agiparel · Start with your factory</title>
- <meta name="description" content="Simple, progressive factory onboarding: share what you know, upload documents as received, review facts when ready.">
+ <meta name="color-scheme" content="light"><title>Agiparel · Factory Setup</title>
+ <meta name="description" content="Three-step factory setup: basics, rosters & rates, and go-live readiness.">
  <link rel="stylesheet" href="/static/factory_setup.css">
+ <link rel="stylesheet" href="/static/ux_unified.css">
+ <link rel="stylesheet" href="/static/worker_help_v49.css">
  <script src="/static/portal.js" defer></script>
  <script src="/static/workspace_nav.js" defer></script>
- <script src="/static/factory_setup.js" defer></script>
- <script src="/static/factory_candidates.js" defer></script>
- <script src="/static/factory_draft_review.js" defer></script>
- <script src="/static/factory_reference.js" defer></script>
-<link rel="stylesheet" href="/static/ux_unified.css">
- <link rel="stylesheet" href="/static/worker_help_v49.css">
+ <script src="/static/factory_setup.js?v=4" defer></script>
+ <script src="/static/factory_candidates.js?v=4" defer></script>
+ <script src="/static/factory_draft_review.js?v=4" defer></script>
+ <script src="/static/factory_reference.js?v=4" defer></script>
  <script src="/static/worker_help_v49.js" defer></script>
+ <style>
+  .wizard-steps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0 24px; }
+  .wizard-step { padding:14px 16px; border:1px solid #d7e2e6; border-radius:10px; background:#fff; text-align:left; cursor:pointer; }
+  .wizard-step.active { border:2px solid #16869A; background:#f2fafb; }
+  .wizard-step small { display:block; color:#5a6b73; margin-top:4px; font-size:12px; }
+  .step-panel[hidden] { display:none; }
+  .compact-banner { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:16px 20px; border-radius:12px; background:#f6fafb; border:1px solid #d7e2e6; margin-bottom:20px; }
+  .quiet-footnote { font-size:12px; color:#64748b; margin-top:16px; }
+ </style>
 </head>
 <body data-ag-phase="factory" data-ag-simple-header="true">
  <div class="app">
- <header class="factory-top"><a class="factory-brand" href="/">▮ agiparel</a><nav aria-label="Factory setup navigation"><a href="/">← Home</a><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></nav></header>
- <main>
- <section class="welcome" aria-labelledby="factory-title"><span class="section-kicker">01 · FACTORY SETUP</span><h1 id="factory-title">Start with what you know.</h1><p>Add files or details whenever you have them.</p>
- <div class="factory-choices"><a class="choice" href="/documents"><strong>Upload Records <span aria-hidden="true">→</span></strong><small>Machine lists, stock records, PDFs, photos or spreadsheets. Do not upload payroll, identity documents or named staff records in this development environment.</small></a><a class="choice approval-choice" id="start-review" href="/documents#review-submit"><strong>Review &amp; Submit <span class="approval-badge" id="approval-count" role="status" aria-label="Pending suggestions">—</span></strong><small>Review extracted details in the document workspace, or <span id="open-inline-review" style="text-decoration:underline;color:#16869A;font-weight:700;">reconcile conflicts &amp; references inline</span>.</small></a></div>
- <div class="factory-progress"><span id="progress-value">—</span> details added <span class="progress-quiet" id="progress-description">Loading your factory information…</span><div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div></div>
- </section>
- <section class="next-question" aria-labelledby="question-heading"><div><span class="section-kicker">SUGGESTED NEXT</span><h2 id="question-heading">One thing at a time</h2><p id="next-question">Loading guidance…</p></div><div class="next-question-actions"><button class="btn primary" id="answer-next" type="button" disabled>Add answer</button><button class="btn secondary" id="skip-next" type="button" disabled>Skip for now</button></div></section>
- <section class="status-area" id="decision-readiness" aria-labelledby="readiness-title"><div class="section-heading"><div><h2 id="readiness-title">What can we assess?</h2><p>Identify missing evidence before relying on capacity, costing or material estimates.</p></div></div><div id="readiness" class="readiness" aria-live="polite"><p>Checking factory records…</p></div><p class="readiness-boundary">Factory setup is for discovery only. Production release, stock issuance, verified capacity and approved quotations require separate checks and sign-offs.</p></section>
- <section class="workspace" id="factory-details" aria-labelledby="details-title"><div class="section-heading"><div><h2 id="details-title">Factory details</h2><p>Choose a topic. Skip anything you don't know yet.</p></div><span id="fact-count" class="count"></span></div><div class="topics" id="topics" aria-live="polite"></div></section>
- </main>
+  <header class="factory-top">
+   <a class="factory-brand" href="/">▮ agiparel</a>
+   <nav aria-label="Factory setup navigation">
+    <a href="/">← Home</a>
+    <button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false">
+     <span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span>
+    </button>
+   </nav>
+  </header>
+
+  <main>
+   <section class="welcome" aria-labelledby="factory-title">
+    <span class="section-kicker">01 · FACTORY SETUP</span>
+    <h1 id="factory-title">Set up your factory in 3 steps.</h1>
+    <div class="factory-progress">
+     <span id="progress-value">—</span> details confirmed
+     <span class="progress-quiet" id="progress-description">Loading factory setup…</span>
+     <div class="progress-track" aria-hidden="true"><div id="progress-bar"></div></div>
+    </div>
+
+    <div class="wizard-steps" role="tablist" aria-label="Setup steps">
+     <button type="button" class="wizard-step active" data-step="step-1" role="tab" aria-selected="true">
+      <strong>1. Factory Basics</strong>
+      <small>Name, shifts, headcount &amp; hourly rates</small>
+     </button>
+     <button type="button" class="wizard-step" data-step="step-2" role="tab" aria-selected="false">
+      <strong>2. Rosters &amp; Rate Sheets</strong>
+      <small>Upload &amp; approve machine, skill or OB files</small>
+     </button>
+     <button type="button" class="wizard-step" data-step="step-3" role="tab" aria-selected="false">
+      <strong>3. Go Live (Chapters 02–10)</strong>
+      <small>Check what is active for costing &amp; planning</small>
+     </button>
+    </div>
+   </section>
+
+   <!-- STEP 1: FACTORY BASICS -->
+   <div id="step-1" class="step-panel">
+    <section class="compact-banner" aria-labelledby="question-heading">
+     <div>
+      <span class="section-kicker">NEXT DETAIL</span>
+      <h2 id="question-heading" style="margin:2px 0 4px;font-size:17px;">One thing at a time</h2>
+      <p id="next-question" style="margin:0;color:#475569;">Loading guidance…</p>
+     </div>
+     <div class="next-question-actions">
+      <button class="btn primary" id="answer-next" type="button" disabled>Add answer</button>
+      <button class="btn secondary" id="skip-next" type="button" disabled>Skip for now</button>
+     </div>
+    </section>
+
+    <section class="workspace" id="factory-details" aria-labelledby="details-title">
+     <div class="section-heading">
+      <div><h2 id="details-title">Factory profile &amp; rates</h2></div>
+      <span id="fact-count" class="count"></span>
+     </div>
+     <div class="topics" id="topics" aria-live="polite"></div>
+    </section>
+   </div>
+
+   <!-- STEP 2: ROSTERS & RATE SHEETS -->
+   <div id="step-2" class="step-panel" hidden>
+    <div class="compact-banner">
+     <div>
+      <span class="section-kicker">ONE-CLICK SYNC</span>
+      <h2 style="margin:2px 0 4px;font-size:17px;">Reconcile uploaded CSVs &amp; publish to Chapters 02–10</h2>
+      <p id="reconcile-all-status" style="margin:0;color:#475569;">Automatically extracts machines, workers, and OB rates from your uploaded files without re-keying.</p>
+     </div>
+     <button class="btn primary" id="reconcile-all-btn" type="button">Sync &amp; Publish All Now</button>
+    </div>
+    <div class="factory-choices">
+     <a class="choice" href="/documents">
+      <strong>1. Upload CSV / PDF Files <span aria-hidden="true">→</span></strong>
+      <small>Upload machine rosters, skill matrices, or OB sheets. Do not upload payroll or national ID documents in dev.</small>
+     </a>
+     <a class="choice approval-choice" id="start-review" href="/documents#review-submit">
+      <strong>Review &amp; Submit <span class="approval-badge" id="approval-count" role="status" aria-label="Pending suggestions">—</span></strong>
+      <small>Verify extracted rows, or <span id="open-inline-review" style="text-decoration:underline;color:#16869A;font-weight:700;">open inline reconciler</span>.</small>
+     </a>
+    </div>
+    <div id="documents" class="sr-only" aria-live="polite"></div>
+   </div>
+
+   <!-- STEP 3: GO LIVE READINESS -->
+   <div id="step-3" class="step-panel" hidden>
+    <section class="status-area" id="decision-readiness" aria-labelledby="readiness-title">
+     <div class="section-heading">
+      <div>
+       <h2 id="readiness-title">Active baseline for Chapters 02–10</h2>
+       <p>Confirmed facts and approved rosters automatically populate Costing, Planning, and Sewing.</p>
+      </div>
+     </div>
+     <div id="readiness" class="readiness" aria-live="polite"><p>Checking factory records…</p></div>
+     <p class="quiet-footnote">Production release and material issuance still require separate checks and sign-offs on the shop floor.</p>
+    </section>
+   </div>
+  </main>
  </div>
- <dialog id="approval-dialog" class="approval-dialog" aria-labelledby="approval-title"><div class="approval-dialog-top"><div><span class="section-kicker">FACTORY RECORDS</span><h2 id="approval-title">Review &amp; Submit</h2><p>Check the source, correct differences, and choose what to keep. Suggestions remain provisional until separately verified.</p></div><button type="button" id="approval-close" class="icon-button" aria-label="Close review">×</button></div><div class="approval-dialog-body">
- <div id="documents" class="sr-only" aria-live="polite"></div>
- <section class="candidate-area" id="document-discovery" aria-labelledby="candidate-title">
-  <div class="section-heading"><div><span class="section-kicker">DOCUMENTS → REVIEWABLE FACTORY INFORMATION</span><h2 id="candidate-title">Find facts in your files</h2><p>Pick a file. Check the machine, worker, cloth or cost details we find. You decide what to save.</p></div><a href="/documents" class="btn secondary">Upload documents ↗</a></div>
-  <div class="candidate-toolbar"><label for="candidate-source">Factory document to examine</label><select id="candidate-source"><option value="">Loading your documents…</option></select><button class="btn primary" type="button" id="scan-factory-doc">Find factory details</button><button class="btn secondary" type="button" id="refresh-factory-candidates">Refresh suggestions</button></div>
-  <p id="candidate-feedback" class="candidate-feedback" role="status" aria-live="polite">We will only suggest facts that we can point to in a document. Unclear information is left for you to enter manually.</p>
-  <div class="candidate-grid"><section class="candidate-panel" aria-label="Document suggestions"><div class="candidate-panel-head"><h3>Needs your review</h3><span id="candidate-count">—</span></div><div id="candidate-items" class="candidate-items" aria-live="polite"><p class="empty">Checking for suggested records…</p></div></section>
-  <section class="candidate-panel" aria-label="Proposed factory registers"><div class="candidate-panel-head"><h3>Details saved for checking</h3><span id="register-count">—</span></div><p class="register-note">Accepted proposals are working notes, not confirmed machine capacity, employee authorization, usable stock or approved rates.</p><div id="register-items" class="candidate-items" aria-live="polite"><p class="empty">No provisional records yet.</p></div></section></div>
- </section>
- <section class="draft-section" id="factory-drafts" aria-labelledby="factory-drafts-title">
-  <div class="section-heading"><div><span class="section-kicker">VERSIONED FACTORY KNOWLEDGE</span><h2 id="factory-drafts-title">Check different answers</h2><p>Two files may show different numbers. Check them and choose the right one.</p></div><button class="btn secondary" type="button" id="refresh-factory-drafts">Refresh draft evidence</button></div>
-  <div class="draft-summary"><span id="draft-count">Loading evidence…</span><span class="draft-boundary">FACTORY DETAILS ONLY · NO STOCK OR PRODUCTION APPROVAL</span></div>
-  <p class="candidate-feedback" id="draft-feedback" role="status" aria-live="polite">Proposed records remain provisional until reviewed. Conflicting documents require your explanation.</p>
-  <div id="draft-items" class="draft-items" aria-live="polite"><p class="empty">Loading proposals…</p></div>
- </section>
- <section class="reference-section" id="factory-references" aria-labelledby="factory-references-title">
-  <div class="section-heading"><div><span class="section-kicker">FACTORY REFERENCE CATALOG</span><h2 id="factory-references-title">Save your checked factory list</h2><p>Save checked machine details, skills and rates here. This does not approve stock, wages or production.</p></div><button class="btn secondary" id="reference-refresh" type="button">Refresh references</button></div>
-  <div class="reference-boundary"><strong>Factory facts you can keep:</strong> Machine identities, skill records and explicit rate units. <strong>Still requires a separate process:</strong> stock inspection, material ownership, production permissions and operational costing approval.</div>
-  <p class="candidate-feedback" id="reference-feedback" role="status" aria-live="polite">Resolve a document-backed draft above, then publish a reference here with a short explanation of what you verified.</p>
-  <div class="reference-summary" id="reference-summary">Checking reviewed sources…</div>
-  <div class="reference-grid">
-   <section class="candidate-panel" aria-label="Reviewed sources eligible for reference catalog"><div class="candidate-panel-head"><h3>Ready for reference review</h3></div><div id="reference-ready" class="reference-list" aria-live="polite"></div></section>
-   <section class="candidate-panel" aria-label="Published and withdrawn factory reference records"><div class="candidate-panel-head"><h3>Current reference catalog</h3><button class="btn secondary" id="reference-history-toggle" type="button">Show revision history</button></div><div id="reference-current" class="reference-list" aria-live="polite"></div></section>
+
+ <!-- INLINE RECONCILER DIALOG -->
+ <dialog id="approval-dialog" class="approval-dialog" aria-labelledby="approval-title">
+  <div class="approval-dialog-top">
+   <div>
+    <span class="section-kicker">ROSTERS &amp; REFERENCES</span>
+    <h2 id="approval-title">Scan &amp; Reconcile Files</h2>
+    <p>Extract rows from uploaded files, resolve any conflicts, and publish to operational masters.</p>
+   </div>
+   <button type="button" id="approval-close" class="icon-button" aria-label="Close review">×</button>
   </div>
- </section>
-</div></dialog>
+  <div class="approval-dialog-body">
+   <section class="candidate-area" id="document-discovery" aria-labelledby="candidate-title">
+    <div class="section-heading">
+     <div><h2 id="candidate-title">1. Extract rows from file</h2></div>
+     <a href="/documents" class="btn secondary">Upload files ↗</a>
+    </div>
+    <div class="candidate-toolbar">
+     <label for="candidate-source">Select file</label>
+     <select id="candidate-source"><option value="">Loading documents…</option></select>
+     <button class="btn primary" type="button" id="scan-factory-doc">Scan file</button>
+     <button class="btn secondary" type="button" id="refresh-factory-candidates">Refresh</button>
+    </div>
+    <p id="candidate-feedback" class="candidate-feedback" role="status" aria-live="polite">Select an uploaded CSV or PDF to extract rows.</p>
+    <div class="candidate-grid">
+     <section class="candidate-panel"><div class="candidate-panel-head"><h3>Extracted rows</h3><span id="candidate-count">—</span></div><div id="candidate-items" class="candidate-items"><p class="empty">No extracted rows yet.</p></div></section>
+     <section class="candidate-panel"><div class="candidate-panel-head"><h3>Staged for approval</h3><span id="register-count">—</span></div><div id="register-items" class="candidate-items"><p class="empty">No staged rows yet.</p></div></section>
+    </div>
+   </section>
+
+   <section class="draft-section" id="factory-drafts" aria-labelledby="factory-drafts-title">
+    <div class="section-heading">
+     <div><h2 id="factory-drafts-title">2. Resolve conflicts</h2></div>
+     <button class="btn secondary" type="button" id="refresh-factory-drafts">Refresh</button>
+    </div>
+    <div class="draft-summary"><span id="draft-count">Loading…</span></div>
+    <p class="candidate-feedback" id="draft-feedback" role="status" aria-live="polite"></p>
+    <div id="draft-items" class="draft-items"></div>
+   </section>
+
+   <section class="reference-section" id="factory-references" aria-labelledby="factory-references-title">
+    <div class="section-heading">
+     <div><h2 id="factory-references-title">3. Publish to operational masters</h2></div>
+     <button class="btn secondary" id="reference-refresh" type="button">Refresh</button>
+    </div>
+    <p class="candidate-feedback" id="reference-feedback" role="status" aria-live="polite"></p>
+    <div class="reference-summary" id="reference-summary"></div>
+    <div class="reference-grid">
+     <section class="candidate-panel"><div class="candidate-panel-head"><h3>Ready to publish</h3></div><div id="reference-ready" class="reference-list"></div></section>
+     <section class="candidate-panel"><div class="candidate-panel-head"><h3>Published</h3><button class="btn secondary" id="reference-history-toggle" type="button">History</button></div><div id="reference-current" class="reference-list"></div></section>
+    </div>
+   </section>
+  </div>
+ </dialog>
+
+ <!-- AGGIE CHAT -->
  <section id="aggie-chat" class="aggie-chat" role="dialog" aria-label="Chat with Aggie" aria-modal="false" hidden>
-  <div class="aggie-top"><div class="aggie-identity"><span class="aggie-chat-face" aria-hidden="true">😄</span><strong>Aggie</strong><span class="aggie-bot-note">Factory helper</span></div><button id="aggie-close" class="aggie-close" type="button" aria-label="Close Aggie chat">×</button></div>
-  <div id="aggie-messages" class="aggie-messages" role="log" aria-live="polite" aria-relevant="additions text"><p class="aggie-msg aggie-msg-bot">Hi! What would you like to know?</p></div>
-  <div class="aggie-compose"><label class="aggie-label" for="aggie-input">Ask Aggie</label><div class="aggie-compose-row"><textarea id="aggie-input" rows="2" maxlength="1000" placeholder="Type your question…"></textarea><button id="aggie-send" class="aggie-send" type="button">Send</button></div><p id="aggie-status" class="aggie-status" role="status">To check factory records, sign in when asked.</p></div>
-</section>
- <dialog id="edit-dialog" aria-labelledby="dialog-title"><form id="fact-form" method="dialog" novalidate>
-  <div class="dialog-top"><div><span class="section-kicker">ADD OR REFINE A FACT</span><h2 id="dialog-title">Update</h2></div><button type="button" id="close-dialog" class="icon-button" aria-label="Close">×</button></div>
-  <p id="dialog-help" class="muted"></p><label for="fact-value">Your answer</label><div id="value-host"></div>
-  <label for="fact-state">How sure are you?</label><select id="fact-state"><option value="PROVISIONAL">Estimate / needs checking</option><option value="CONFIRMED">I checked this and confirm it</option></select>
-  <label for="fact-source">Supporting document (optional)</label><input type="search" id="fact-source-filter" placeholder="Filter attached files by name or ID…" autocomplete="off" style="margin-bottom:6px;"><select id="fact-source"><option value="">No source yet / personal observation</option></select>
-  <label for="fact-note">Helpful context (optional)</label><textarea id="fact-note" maxlength="1000" rows="3" placeholder="What is uncertain? Who should confirm this? Where can we find the original?"></textarea>
-  <div id="dialog-error" role="alert" class="form-error" hidden></div>
-  <div class="dialog-actions"><button type="button" class="btn secondary" id="cancel-dialog">Cancel</button><button type="submit" class="btn primary" id="save-fact">Save this fact</button></div>
- </form></dialog>
+  <div class="aggie-top"><div class="aggie-identity"><span class="aggie-chat-face" aria-hidden="true">😄</span><strong>Aggie</strong><span class="aggie-bot-note">Setup helper</span></div><button id="aggie-close" class="aggie-close" type="button" aria-label="Close Aggie chat">×</button></div>
+  <div id="aggie-messages" class="aggie-messages" role="log" aria-live="polite"><p class="aggie-msg aggie-msg-bot">Hi! Ask me anything about your factory setup.</p></div>
+  <div class="aggie-compose"><label class="aggie-label" for="aggie-input">Ask Aggie</label><div class="aggie-compose-row"><textarea id="aggie-input" rows="2" maxlength="1000" placeholder="Type your question…"></textarea><button id="aggie-send" class="aggie-send" type="button">Send</button></div><p id="aggie-status" class="aggie-status" role="status"></p></div>
+ </section>
+
+ <!-- EDIT FACT DIALOG -->
+ <dialog id="edit-dialog" aria-labelledby="dialog-title">
+  <form id="fact-form" method="dialog" novalidate>
+   <div class="dialog-top"><div><span class="section-kicker">UPDATE DETAIL</span><h2 id="dialog-title">Update</h2></div><button type="button" id="close-dialog" class="icon-button" aria-label="Close">×</button></div>
+   <p id="dialog-help" class="muted"></p>
+   <label for="fact-value">Value</label><div id="value-host"></div>
+   <label for="fact-state">Status</label>
+   <select id="fact-state">
+    <option value="CONFIRMED">Confirmed (publish to Chapters 02–10)</option>
+    <option value="PROVISIONAL">Draft / estimate</option>
+   </select>
+   <label for="fact-source">Source file (optional)</label>
+   <input type="search" id="fact-source-filter" placeholder="Filter files…" autocomplete="off" style="margin-bottom:6px;">
+   <select id="fact-source"><option value="">Manual entry</option></select>
+   <label for="fact-note">Note (optional)</label>
+   <textarea id="fact-note" maxlength="1000" rows="2" placeholder="Optional context…"></textarea>
+   <div id="dialog-error" role="alert" class="form-error" hidden></div>
+   <div class="dialog-actions">
+    <button type="button" class="btn secondary" id="cancel-dialog">Cancel</button>
+    <button type="submit" class="btn primary" id="save-fact">Save</button>
+   </div>
+  </form>
+ </dialog>
 </body>
 </html>

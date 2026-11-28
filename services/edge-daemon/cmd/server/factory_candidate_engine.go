@@ -127,8 +127,12 @@ func labelHasAny(headers map[string]string, names ...string) bool {
 	return firstColumn(headers, names...) != ""
 }
 func isHeaderRow(headers map[string]string) bool {
-	// Recognize an actual named column header, never interpret a random data row as a schema.
-	for _, keys := range [][]string{{"machine_id", "machine_code", "equipment_id"}, {"worker_id", "employee_id", "operator_id"}, {"material_code", "item_code", "material_id", "sku"}, {"cost_type", "rate_type", "cost_category"}} {
+	for _, keys := range [][]string{
+		{"machine_id", "machine_code", "equipment_id"},
+		{"worker_id", "employee_id", "operator_id"},
+		{"material_code", "item_code", "material_id", "sku", "material_sku"},
+		{"cost_type", "rate_type", "cost_category", "operation_code"},
+	} {
 		if labelHasAny(headers, keys...) {
 			return true
 		}
@@ -162,36 +166,86 @@ func qualifiesInventory(filename string, seg factoryEvidenceSegment, headers map
 }
 func rowProposal(docID string, seg factoryEvidenceSegment, filename string, headers map[string]string, values map[string]string) (factoryCandidateProposal, bool) {
 	p := factoryCandidateProposal{DocumentID: docID, SourceOrdinal: seg.Ordinal, Locator: seg.Locator}
-	// Mutually exclusive detection by stable identifier and explicit, typed headers.
+
 	if id := getColumn(values, headers, "machine_id", "machine_code", "equipment_id"); id != "" {
-		typ := getColumn(values, headers, "machine_type", "equipment_type", "machine_class", "machine_name")
+		typ := getColumn(values, headers, "canonical_class", "machine_type", "equipment_type", "machine_class", "machine_name")
 		if !safeToken.MatchString(id) || typ == "" || len(typ) > 180 {
 			return p, false
 		}
 		attrs := map[string]string{"machine_id": id, "machine_type": typ}
+		if name := getColumn(values, headers, "name", "machine_name"); name != "" {
+			attrs["machine_name"] = name
+		}
+		if line := getColumn(values, headers, "line_id", "line"); line != "" {
+			attrs["location_note"] = line
+		}
+		if station := getColumn(values, headers, "station_id", "station"); station != "" {
+			attrs["station_id"] = station
+		}
+		if uph := getColumn(values, headers, "rated_capacity_uph", "capacity_uph", "uph"); uph != "" {
+			attrs["capacity_note"] = uph
+		}
 		if status := getColumn(values, headers, "status", "machine_status"); status != "" {
 			attrs["status_note"] = status
 		}
 		p.EntityType = "MACHINE"
 		p.EntityKey = id
 		p.Value = id + " · " + typ
-		p.Explanation = "Possible machine register row. Machine identity and capabilities require human verification."
+		p.Explanation = "Machine register row from uploaded roster."
 		p.Attributes, _ = json.Marshal(attrs)
+
 	} else if id := getColumn(values, headers, "worker_id", "employee_id", "operator_id"); id != "" {
-		skill := getColumn(values, headers, "skill", "skill_name", "operation_skill", "operation", "capability")
+		skill := getColumn(values, headers, "primary_class", "skill", "skill_name", "operation_skill", "operation", "capability")
 		if !safeToken.MatchString(id) || skill == "" || len(skill) > 180 {
 			return p, false
 		}
 		attrs := map[string]string{"worker_id": id, "skill": skill}
-		if level := getColumn(values, headers, "level", "proficiency", "skill_level"); level != "" {
+		if sec := getColumn(values, headers, "secondary_class", "secondary_skill"); sec != "" {
+			attrs["secondary_skill"] = sec
+		}
+		if level := getColumn(values, headers, "skill_tier", "level", "proficiency", "skill_level"); level != "" {
 			attrs["level_note"] = level
+		}
+		if eff := getColumn(values, headers, "efficiency_pct", "efficiency"); eff != "" {
+			attrs["efficiency_pct"] = eff
+		}
+		if status := getColumn(values, headers, "status"); status != "" {
+			attrs["status_note"] = status
 		}
 		p.EntityType = "SKILL"
 		p.EntityKey = id + ":" + skill
 		p.Value = id + " · " + skill
-		p.Explanation = "Possible worker skill. Names and personal attributes are not imported; assess capability separately."
+		p.Explanation = "Operator skill capability from uploaded matrix."
 		p.Attributes, _ = json.Marshal(attrs)
-	} else if id := getColumn(values, headers, "material_code", "item_code", "material_id", "sku"); id != "" {
+
+	} else if opCode := getColumn(values, headers, "operation_code"); opCode != "" {
+		opName := getColumn(values, headers, "operation_name", "name")
+		pieceRate := getColumn(values, headers, "piece_rate_bdt", "piece_rate", "rate")
+		sam := getColumn(values, headers, "default_sam_min", "sam_min", "sam")
+		if !safeToken.MatchString(opCode) || opName == "" || !nonnegNumber.MatchString(pieceRate) {
+			return p, false
+		}
+		curr := "BDT"
+		if c := strings.ToUpper(getColumn(values, headers, "currency", "currency_code")); factoryCurrency.MatchString(c) {
+			curr = c
+		}
+		typ := opCode + " (" + opName + ")"
+		attrs := map[string]string{
+			"cost_type":  typ,
+			"rate":       pieceRate,
+			"currency":   curr,
+			"rate_basis": bridgeFirstNonEmpty(strings.ToUpper(getColumn(values, headers, "rate_basis")), "PIECE"),
+		}
+		if sam != "" {
+			attrs["unit_note"] = "SAM " + sam + " min"
+		}
+		p.EntityType = "RATE"
+		p.EntityKey = typ + ":" + curr
+		p.Value = typ + " · " + pieceRate + " " + curr
+		p.Explanation = "Operation bulletin standard time and piece rate."
+		p.Attributes, _ = json.Marshal(attrs)
+
+	} else if id := getColumn(values, headers, "material_code", "item_code", "material_id", "sku", "material_sku"); id != "" {
 		if !qualifiesInventory(filename, seg, headers) {
 			return p, false
 		}
@@ -207,8 +261,9 @@ func rowProposal(docID string, seg factoryEvidenceSegment, filename string, head
 		p.EntityType = "MATERIAL"
 		p.EntityKey = id + ":" + unit
 		p.Value = id + " · " + qty + " " + unit
-		p.Explanation = "Unverified inventory-sheet quantity; neither inspection nor unreserved availability is implied."
+		p.Explanation = "Unverified inventory-sheet quantity; inspection required before issuance."
 		p.Attributes, _ = json.Marshal(attrs)
+
 	} else if typ := getColumn(values, headers, "cost_type", "rate_type", "cost_category"); typ != "" {
 		rate := getColumn(values, headers, "rate", "unit_rate", "amount", "cost_per_hour")
 		curr := strings.ToUpper(getColumn(values, headers, "currency", "currency_code"))
@@ -222,7 +277,7 @@ func rowProposal(docID string, seg factoryEvidenceSegment, filename string, head
 		p.EntityType = "RATE"
 		p.EntityKey = typ + ":" + curr
 		p.Value = typ + " · " + rate + " " + curr
-		p.Explanation = "Proposed rate only; time basis, effective dates, tax and overhead treatment require confirmation."
+		p.Explanation = "Proposed factory rate."
 		p.Attributes, _ = json.Marshal(attrs)
 	} else {
 		return p, false

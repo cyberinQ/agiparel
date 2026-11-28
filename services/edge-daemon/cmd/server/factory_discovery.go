@@ -414,13 +414,28 @@ func (s *EdgeServer) handleFactoryFact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unable to record this fact", 503)
 		return
 	}
+
+	var pubResult *OperationalPublishResult
+	if v.State == "CONFIRMED" {
+		pub, pubErr := publishApprovedSetupToMasters(ctx, tx, tenant, actor)
+		if pubErr != nil {
+			http.Error(w, "Unable to publish confirmed setup to operational masters: "+pubErr.Error(), 503)
+			return
+		}
+		pubResult = &pub
+	}
+
 	if e = tx.Commit(); e != nil {
 		http.Error(w, "Unable to commit this fact", 503)
 		return
 	}
-	docJSON(w, 201, map[string]any{"field_key": v.FieldKey, "revision": revision + 1, "state": v.State, "meaning": "Human-entered onboarding evidence; not an operational approval"})
+	docJSON(w, 201, map[string]any{
+		"field_key":             v.FieldKey,
+		"revision":              revision + 1,
+		"state":                 v.State,
+		"operational_published": pubResult,
+	})
 }
-
 func (s *EdgeServer) getFactoryDiscovery(w http.ResponseWriter, r *http.Request) {
 	tenant, e := intakeTenant()
 	if e != nil {

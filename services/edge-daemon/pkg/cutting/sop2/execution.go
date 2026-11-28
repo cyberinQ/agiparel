@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -14,21 +15,21 @@ type SewingNeed struct {
 	Style           string `json:"style"`
 	SKU             string `json:"sku"`
 	LineID          string `json:"line_id"`
-	SewingStart     string `json:"sewing_start"` // YYYY-MM-DD (factory-local)
+	SewingStart     string `json:"sewing_start"`
 	DeliveryDate    string `json:"delivery_date"`
 	LeadDays        int    `json:"lead_days"`
 	NeedPieces      int64  `json:"need_pieces"`
 	LineStock       int64  `json:"line_stock"`
 	MinimumStock    int64  `json:"minimum_stock"`
 	RemainingPO     int64  `json:"remaining_po"`
-	MinutesPerPiece int64  `json:"minutes_per_piece"`
+	MinutesPerPiece int64  `json:"minutes_per_piece,omitempty"`
 	Frozen          bool   `json:"frozen"`
 }
 
 type CapacityDay struct {
-	Date             string `json:"date"`
-	TableID          string `json:"table_id"`
-	AvailableMinutes int64  `json:"available_minutes"`
+	Date            string `json:"date"`
+	TableID         string `json:"table_id"`
+	AvailablePieces int64  `json:"available_pieces"`
 }
 
 type ScheduledCut struct {
@@ -40,7 +41,7 @@ type ScheduledCut struct {
 	CutReadyDate string `json:"cut_ready_date"`
 	TableID      string `json:"table_id"`
 	Pieces       int64  `json:"pieces"`
-	Minutes      int64  `json:"minutes"`
+	Minutes      int64  `json:"minutes,omitempty"`
 	Priority     string `json:"priority"`
 }
 
@@ -59,16 +60,30 @@ func parseDay(raw string) (time.Time, error) {
 	return t, nil
 }
 
-// SuggestDailyCut is a deterministic capacity-limited advisory schedule; it
-// never modifies frozen sewing plans or fabric/stock ledgers.
+func skuColour(sku string) string {
+	if idx := strings.IndexByte(sku, '|'); idx > 0 {
+		return sku[:idx]
+	}
+	return sku
+}
+
+// SuggestDailyCut is a deterministic piece-capacity schedule enforcing SOP-2 §5.2:
+// daily capacity in pieces, stock/deadline/balance priority, and single-line colour serialization.
 func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, error) {
-	out := ScheduleResult{Proposed: []ScheduledCut{}, Shortages: map[string]int64{}, Alerts: []string{}, Frozen: false}
+	out := ScheduleResult{
+		Proposed:  []ScheduledCut{},
+		Shortages: map[string]int64{},
+		Alerts:    []string{},
+		Frozen:    false,
+	}
 	if len(needs) == 0 || len(needs) > 500 || len(days) == 0 || len(days) > 90 {
 		return out, errors.New("SCHEDULE_SIZE_INVALID")
 	}
 	for i := range needs {
 		n := &needs[i]
-		if n.ID == "" || n.IntakeID == "" || n.LineID == "" || n.SKU == "" || !n.Frozen || n.NeedPieces < 0 || n.LineStock < 0 || n.MinimumStock < 0 || n.RemainingPO < 0 || n.MinutesPerPiece <= 0 || n.LeadDays < 0 || n.LeadDays > 365 {
+		if n.ID == "" || n.IntakeID == "" || n.LineID == "" || n.SKU == "" || !n.Frozen ||
+			n.NeedPieces < 0 || n.LineStock < 0 || n.MinimumStock < 0 || n.RemainingPO < 0 ||
+			n.LeadDays < 0 || n.LeadDays > 365 {
 			return out, errors.New("SEWING_PLAN_NOT_FROZEN_OR_INVALID")
 		}
 		if _, e := parseDay(n.SewingStart); e != nil {
@@ -81,9 +96,9 @@ func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, er
 			out.Alerts = append(out.Alerts, "LINE_STOCK_BELOW_MINIMUM:"+n.ID)
 		}
 	}
+
 	sort.Slice(needs, func(i, j int) bool {
 		a, b := needs[i], needs[j]
-		// Priority: lines below their stock buffer, deadlines, largest balances.
 		aShort, bShort := a.LineStock < a.MinimumStock, b.LineStock < b.MinimumStock
 		if aShort != bShort {
 			return aShort
@@ -103,24 +118,32 @@ func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, er
 		}
 		return a.ID < b.ID
 	})
+
 	sort.Slice(days, func(i, j int) bool {
 		if days[i].Date == days[j].Date {
 			return days[i].TableID < days[j].TableID
 		}
 		return days[i].Date < days[j].Date
 	})
+
 	for _, d := range days {
-		if d.TableID == "" || d.AvailableMinutes < 0 {
+		if d.TableID == "" || d.AvailablePieces < 0 {
 			return out, errors.New("CUTTING_CAPACITY_INVALID")
 		}
 		if _, e := parseDay(d.Date); e != nil {
 			return out, e
 		}
 	}
+
 	available := make([]int64, len(days))
 	for i, d := range days {
-		available[i] = d.AvailableMinutes
+		available[i] = d.AvailablePieces
 	}
+
+	// Track active colour per (intake_id, date, line_id) so one sewing line never gets
+	// two colours of the same PO on the same day (§5.2).
+	linePOColourByDay := map[string]string{}
+
 	for _, n := range needs {
 		desired := n.NeedPieces - n.LineStock + n.MinimumStock
 		if desired < 0 {
@@ -131,25 +154,43 @@ func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, er
 		}
 		start, _ := parseDay(n.SewingStart)
 		ready := start.AddDate(0, 0, -n.LeadDays).Format("2006-01-02")
+		colour := skuColour(n.SKU)
+
 		for i, d := range days {
 			if desired == 0 || d.Date > ready {
 				continue
 			}
-			pieces := available[i] / n.MinutesPerPiece
+			slotKey := n.IntakeID + "\x00" + d.Date + "\x00" + n.LineID
+			if activeColour, exists := linePOColourByDay[slotKey]; exists && activeColour != colour {
+				continue
+			}
+			pieces := available[i]
 			if pieces > desired {
 				pieces = desired
 			}
 			if pieces <= 0 {
 				continue
 			}
+			linePOColourByDay[slotKey] = colour
 			priority := "NORMAL"
 			if n.LineStock < n.MinimumStock {
 				priority = "LINE_AT_RISK"
 			} else if d.Date == ready {
 				priority = "DUE_TODAY"
 			}
-			out.Proposed = append(out.Proposed, ScheduledCut{NeedID: n.ID, IntakeID: n.IntakeID, SKU: n.SKU, LineID: n.LineID, Date: d.Date, CutReadyDate: ready, TableID: d.TableID, Pieces: pieces, Minutes: pieces * n.MinutesPerPiece, Priority: priority})
-			available[i] -= pieces * n.MinutesPerPiece
+			out.Proposed = append(out.Proposed, ScheduledCut{
+				NeedID:       n.ID,
+				IntakeID:     n.IntakeID,
+				SKU:          n.SKU,
+				LineID:       n.LineID,
+				Date:         d.Date,
+				CutReadyDate: ready,
+				TableID:      d.TableID,
+				Pieces:       pieces,
+				Minutes:      pieces * n.MinutesPerPiece,
+				Priority:     priority,
+			})
+			available[i] -= pieces
 			desired -= pieces
 		}
 		if desired > 0 {
@@ -161,19 +202,17 @@ func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, er
 }
 
 type SubBundle struct {
-	Label            string `json:"label"`
-	FamilyID         string `json:"family_id"`
-	PartCode         string `json:"part_code"`
-	PlyStart         int    `json:"ply_start"`
-	PlyEnd           int    `json:"ply_end"`
-	PanelStart       int64  `json:"panel_start"`
-	PanelEnd         int64  `json:"panel_end"`
-	PiecesPerGarment int64  `json:"pieces_per_garment"`
-	NFCUID           string `json:"nfc_uid"`
-	Bound            bool   `json:"bound"`
-	// A single lay ply can have multiple parts, but all those parts must
-	// reference exactly the same source roll for each garment/ply.
-	SourceRollByPly map[int]string `json:"source_roll_by_ply"`
+	Label            string         `json:"label"`
+	FamilyID         string         `json:"family_id"`
+	PartCode         string         `json:"part_code"`
+	PlyStart         int            `json:"ply_start"`
+	PlyEnd           int            `json:"ply_end"`
+	PanelStart       int64          `json:"panel_start"`
+	PanelEnd         int64          `json:"panel_end"`
+	PiecesPerGarment int64          `json:"pieces_per_garment"`
+	NFCUID           string         `json:"nfc_uid"`
+	Bound            bool           `json:"bound"`
+	SourceRollByPly  map[int]string `json:"source_roll_by_ply"`
 }
 
 type MarriagePair struct {
@@ -205,7 +244,10 @@ func VerifyFamily(expected []SubBundle, pairs []MarriagePair, scannedLabels []st
 	scans := map[string]bool{}
 	plies := map[int]string{}
 	for _, b := range expected {
-		if b.FamilyID == "" || b.FamilyID != family || b.Label == "" || b.PartCode == "" || b.PlyStart < 1 || b.PlyEnd < b.PlyStart || b.PanelEnd < b.PanelStart || b.PanelEnd-b.PanelStart+1 != int64(b.PlyEnd-b.PlyStart+1) || b.PiecesPerGarment < 1 || labels[b.Label].Label != "" {
+		if b.FamilyID == "" || b.FamilyID != family || b.Label == "" || b.PartCode == "" ||
+			b.PlyStart < 1 || b.PlyEnd < b.PlyStart || b.PanelEnd < b.PanelStart ||
+			b.PanelEnd-b.PanelStart+1 != int64(b.PlyEnd-b.PlyStart+1) || b.PiecesPerGarment < 1 ||
+			labels[b.Label].Label != "" {
 			return out, errors.New("SUB_BUNDLE_IDENTITY_INVALID")
 		}
 		if !b.Bound || b.NFCUID == "" || seenTags[b.NFCUID] {
@@ -255,8 +297,6 @@ func VerifyFamily(expected []SubBundle, pairs []MarriagePair, scannedLabels []st
 		}
 		required[key] = true
 	}
-	// The expected marriage mapping must be an explicit connected graph:
-	// every part of a family is a member of one traceable marriage group.
 	if len(expected) > 1 {
 		adjacency := map[string][]string{}
 		for _, pair := range pairs {

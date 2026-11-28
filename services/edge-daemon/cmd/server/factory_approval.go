@@ -55,18 +55,17 @@ func developmentReviewActor(r *http.Request) (string, bool) {
 		len(actor) <= 64 && sameSecret(actor, enabled) && sameSecret(actor, os.Getenv("AGIPAREL_OPERATOR_USER"))
 }
 
-// Only recognized factory fields may enter manager-approved references.
-// In particular, extracted material quantities cannot become stock ledgers.
 func allowedApprovalKey(typ, key string) bool {
 	allowed := map[string]map[string]bool{
-		"MACHINE":  {"machine_id": true, "machine_type": true, "status_note": true, "location_note": true, "capacity_note": true},
-		"SKILL":    {"worker_id": true, "skill": true, "level_note": true, "department_note": true},
+		"MACHINE":  {"machine_id": true, "machine_type": true, "machine_name": true, "status_note": true, "location_note": true, "station_id": true, "capacity_note": true},
+		"SKILL":    {"worker_id": true, "skill": true, "secondary_skill": true, "level_note": true, "efficiency_pct": true, "status_note": true, "department_note": true},
 		"MATERIAL": {"material_code": true, "quantity": true, "unit": true, "description": true, "ply": true, "size": true, "shade": true, "lot": true},
 		"RATE":     {"cost_type": true, "rate": true, "currency": true, "unit_note": true, "rate_basis": true},
 		"FIELD":    {"value": true},
 	}
 	return allowed[typ][key]
 }
+
 func validApprovalAttrs(attrs map[string]string) error {
 	if len(attrs) == 0 || len(attrs) > 24 {
 		return fmt.Errorf("enter 1–24 fields")
@@ -506,11 +505,26 @@ func (s *EdgeServer) handleFactoryApprovalSubmit(w http.ResponseWriter, r *http.
 			return
 		}
 	}
+
+	pubResult, pubErr := publishApprovedSetupToMasters(ctx, tx, tenant, actor)
+	if pubErr != nil {
+		http.Error(w, "Unable to publish approved references to operational masters: "+pubErr.Error(), 503)
+		return
+	}
+
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Unable to commit references", 503)
 		return
 	}
-	docJSON(w, 200, map[string]any{"submission_id": subID, "approved_records": len(approvedItems), "skipped_records": skipped, "approved_by": actor, "authority": "MANAGER_REVIEWED_FACTORY_REFERENCES_DEV_ONLY", "operational_master_updated": false})
+	docJSON(w, 200, map[string]any{
+		"submission_id":              subID,
+		"approved_records":           len(approvedItems),
+		"skipped_records":            skipped,
+		"approved_by":                actor,
+		"authority":                  "MANAGER_REVIEWED_FACTORY_REFERENCES_DEV_ONLY",
+		"operational_master_updated": true,
+		"operational_published":      pubResult,
+	})
 }
 
 // Pending count excludes already reviewed items and already submitted documents.

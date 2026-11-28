@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -22,8 +23,6 @@ import (
 const sop2Advisory = "ADVISORY_ONLY_NO_PHYSICAL_OR_SIGNED_AUTHORITY"
 
 func registerCuttingSOP2Routes(mux *http.ServeMux, s *EdgeServer) {
-	// Author: Sunil Jain, 2026-11-12 — Loopback-only operator training simulation.
-	// All cutter demo state lives in the browser; this route grants NO production authority.
 	mux.HandleFunc("/cutting/demo", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
@@ -67,6 +66,15 @@ func registerCuttingSOP2Routes(mux *http.ServeMux, s *EdgeServer) {
 	mux.HandleFunc("/api/v1/cutting/sop2/targets", s.handleSOP2Targets)
 	mux.HandleFunc("/api/v1/cutting/sop2/control-tower", s.handleSOP2ControlTower)
 	mux.HandleFunc("/api/v1/cutting/sop2/inspections", s.handleSOP2Inspections)
+	mux.HandleFunc("/api/v1/cutting/sop2/roll-overrides", s.handleSOP2RollOverride)
+	mux.HandleFunc("/api/v1/cutting/sop2/style-settings", s.handleSOP2StyleSettings)
+	mux.HandleFunc("/api/v1/cutting/sop2/cut-plans", s.handleSOP2CutPlans)
+	mux.HandleFunc("/api/v1/cutting/sop2/schedules", s.handleSOP2PersistSchedule)
+	mux.HandleFunc("/api/v1/cutting/sop2/nfc-pool", s.handleSOP2NFCPool)
+	mux.HandleFunc("/api/v1/cutting/sop2/bundle-issues", s.handleSOP2BundleIssues)
+	mux.HandleFunc("/api/v1/cutting/sop2/recuts", s.handleSOP2Recuts)
+	mux.HandleFunc("/api/v1/cutting/sop2/reconciliations", s.handleSOP2PersistReconcile)
+	mux.HandleFunc("/api/v1/cutting/sop2/change-requests", s.handleSOP2ChangeRequests)
 }
 
 func sop2Decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -104,8 +112,6 @@ func sop2Ready(s *EdgeServer, w http.ResponseWriter) (string, bool) {
 }
 
 func sop2WriteEnabled(w http.ResponseWriter) bool {
-	// The existing cutting chapter does not yet have an authenticated
-	// production command. No client-provided actor or claimed proof may grant it.
 	if os.Getenv("ENV") != "development" || os.Getenv("AGIPAREL_CUT_SOP2_WRITES_ENABLED") != "true" {
 		docJSON(w, 403, map[string]string{"error": "SOP2_WRITES_DISABLED_PENDING_PRODUCTION_IDENTITY"})
 		return false
@@ -125,6 +131,7 @@ func (s *EdgeServer) handleSOP2Solve(w http.ResponseWriter, r *http.Request) {
 	}
 	docJSON(w, 200, map[string]any{"result": out, "authority": sop2Advisory, "warning": "Unverified marker templates, rolls and cutter capacities require independent admission before freezing or execution"})
 }
+
 func (s *EdgeServer) handleSOP2Rolls(w http.ResponseWriter, r *http.Request) {
 	var input sop2.RollAllocationRequest
 	if !sop2Decode(w, r, &input) {
@@ -137,6 +144,7 @@ func (s *EdgeServer) handleSOP2Rolls(w http.ResponseWriter, r *http.Request) {
 	}
 	docJSON(w, 200, map[string]any{"result": out, "authority": sop2Advisory})
 }
+
 func (s *EdgeServer) handleSOP2Schedule(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Needs    []sop2.SewingNeed  `json:"needs"`
@@ -152,6 +160,7 @@ func (s *EdgeServer) handleSOP2Schedule(w http.ResponseWriter, r *http.Request) 
 	}
 	docJSON(w, 200, map[string]any{"result": out, "authority": sop2Advisory, "warning": "Caller-supplied sewing frozen flags are not authenticated; this is NOT a frozen production daily cut plan"})
 }
+
 func (s *EdgeServer) handleSOP2Family(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		SubBundles []sop2.SubBundle    `json:"sub_bundles"`
@@ -168,6 +177,7 @@ func (s *EdgeServer) handleSOP2Family(w http.ResponseWriter, r *http.Request) {
 	}
 	docJSON(w, 200, map[string]any{"result": out, "authority": sop2Advisory, "warning": "Scans in this endpoint are simulations; only the signed EPC release workflow can issue to sewing"})
 }
+
 func (s *EdgeServer) handleSOP2Reconcile(w http.ResponseWriter, r *http.Request) {
 	var input sop2.FabricBalance
 	if !sop2Decode(w, r, &input) {
@@ -182,20 +192,27 @@ func (s *EdgeServer) handleSOP2Reconcile(w http.ResponseWriter, r *http.Request)
 }
 
 type sop2TargetLine struct {
-	Color      string `json:"color_code"`
-	Size       string `json:"size_code"`
-	MinExtraBP int64  `json:"min_extra_bp"`
-	MaxExtraBP int64  `json:"max_extra_bp"`
-	Target     int64  `json:"target"`
+	Color       string `json:"color_code"`
+	Size        string `json:"size_code"`
+	MinExtraPcs int64  `json:"min_extra_pcs"`
+	MaxExtraPcs int64  `json:"max_extra_pcs"`
+	MinExtraBP  int64  `json:"min_extra_bp,omitempty"`
+	MaxExtraBP  int64  `json:"max_extra_bp,omitempty"`
+	Target      int64  `json:"target"`
 }
+
 type sop2FreezeRequest struct {
-	IntakeID     string           `json:"intake_id"`
-	RequestKey   string           `json:"request_key"`
-	POMinExtraBP int64            `json:"po_min_extra_bp"`
-	POMaxExtraBP int64            `json:"po_max_extra_bp"`
-	Lines        []sop2TargetLine `json:"lines"`
-	Reason       string           `json:"reason"`
-	ActorNote    string           `json:"actor_note"`
+	IntakeID      string           `json:"intake_id"`
+	RequestKey    string           `json:"request_key"`
+	POMinExtraPcs int64            `json:"po_min_extra_pcs"`
+	POMaxExtraPcs int64            `json:"po_max_extra_pcs"`
+	POMinExtraBP  int64            `json:"po_min_extra_bp,omitempty"`
+	POMaxExtraBP  int64            `json:"po_max_extra_bp,omitempty"`
+	GroupByShade  bool             `json:"group_by_shade"`
+	ColourOrder   []string         `json:"colour_order"`
+	Lines         []sop2TargetLine `json:"lines"`
+	Reason        string           `json:"reason"`
+	ActorNote     string           `json:"actor_note"`
 }
 
 func sop2Hash(v any) string {
@@ -244,9 +261,6 @@ func (s *EdgeServer) handleSOP2Targets(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Freeze only the first version. All later target changes require a separately
-// authenticated, stakeholder-approved change request; we deliberately do not
-// expose a shortcut that silently amends quantities after physical work.
 func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2FreezeRequest) (map[string]any, int, error) {
 	if !passportID.MatchString(v.IntakeID) || !storesRequestKey.MatchString(v.RequestKey) || len(v.Lines) == 0 || len(v.Lines) > 500 || len(strings.TrimSpace(v.Reason)) < 12 || len(v.Reason) > 1000 || len(strings.TrimSpace(v.ActorNote)) < 3 || len(v.ActorNote) > 128 {
 		return nil, 400, errors.New("SOP2_TARGET_REQUEST_INVALID")
@@ -311,7 +325,7 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 	if len(ordered) != len(v.Lines) {
 		return nil, 422, errors.New("TARGET_SKU_MATRIX_DOES_NOT_MATCH_BUYER_ORDER")
 	}
-	skuList := make([]sop2.SKU, 0, len(v.Lines))
+	skuBands := make([]sop2.SKUPieceBand, 0, len(v.Lines))
 	targets := map[string]int64{}
 	for _, line := range v.Lines {
 		key := line.Color + "\x00" + line.Size
@@ -323,16 +337,28 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 			return nil, 422, errors.New("DUPLICATE_TARGET_SKU")
 		}
 		targets[key] = line.Target
-		skuList = append(skuList, sop2.SKU{Key: key, Ordered: o, MinExtraBP: line.MinExtraBP, MaxExtraBP: line.MaxExtraBP})
+		skuBands = append(skuBands, sop2.SKUPieceBand{
+			Key:         key,
+			Ordered:     o,
+			MinExtraPcs: line.MinExtraPcs,
+			MaxExtraPcs: line.MaxExtraPcs,
+		})
 	}
-	if err = sop2.ValidateFrozenTargets(skuList, targets, v.POMinExtraBP, v.POMaxExtraBP); err != nil {
+	if err = sop2.ValidateFrozenTargetsPcs(skuBands, targets, v.POMinExtraPcs, v.POMaxExtraPcs); err != nil {
 		return nil, 422, err
 	}
-	// Existing latest draft quantities must also fit the new frozen ceiling.
-	rows, err := tx.QueryContext(ctx, `SELECT p.color_code,p.size_code,COALESCE(sum(d.reported_plies),0)::bigint
- FROM cut_lay_positions_v8 p JOIN cut_lay_drafts_v8 d ON d.tenant_id=p.tenant_id AND d.id=p.lay_draft_id
- WHERE d.tenant_id=$1 AND d.intake_id=$2 AND d.revision=(SELECT max(x.revision) FROM cut_lay_drafts_v8 x WHERE x.tenant_id=d.tenant_id AND x.intake_id=d.intake_id AND x.cut_no=d.cut_no)
- GROUP BY p.color_code,p.size_code`, tenant, v.IntakeID)
+	rows, err := tx.QueryContext(ctx, `
+		WITH pos_counts AS (
+			SELECT tenant_id, lay_draft_id, color_code, size_code, COUNT(*)::bigint AS pos_mult
+			FROM cut_lay_positions_v8
+			GROUP BY tenant_id, lay_draft_id, color_code, size_code
+		)
+		SELECT pc.color_code, pc.size_code, COALESCE(SUM(d.reported_plies * pc.pos_mult), 0)::bigint
+		FROM cut_lay_drafts_v8 d
+		JOIN pos_counts pc ON pc.tenant_id=d.tenant_id AND pc.lay_draft_id=d.id
+		WHERE d.tenant_id=$1 AND d.intake_id=$2
+		  AND d.revision=(SELECT max(x.revision) FROM cut_lay_drafts_v8 x WHERE x.tenant_id=d.tenant_id AND x.intake_id=d.intake_id AND x.cut_no=d.cut_no)
+		GROUP BY pc.color_code, pc.size_code`, tenant, v.IntakeID)
 	if err != nil {
 		return nil, 503, err
 	}
@@ -354,13 +380,29 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 	if err != nil {
 		return nil, 409, err
 	}
+	colourOrderJSON, _ := json.Marshal(v.ColourOrder)
 	var id string
-	err = tx.QueryRowContext(ctx, `INSERT INTO cut_sop2_target_versions_v46(tenant_id,intake_id,version,po_min_extra_bp,po_max_extra_bp,source_order_sha256,request_key,request_sha256,actor_note,reason) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9) RETURNING id::text`, tenant, v.IntakeID, v.POMinExtraBP, v.POMaxExtraBP, sourceHash, v.RequestKey, h, v.ActorNote, v.Reason).Scan(&id)
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO cut_sop2_target_versions_v46(
+			tenant_id, intake_id, version, po_min_extra_bp, po_max_extra_bp,
+			po_min_extra_pcs, po_max_extra_pcs, group_by_shade, colour_order,
+			source_order_sha256, request_key, request_sha256, actor_note, reason
+		) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
+		RETURNING id::text`,
+		tenant, v.IntakeID, v.POMinExtraBP, v.POMaxExtraBP,
+		v.POMinExtraPcs, v.POMaxExtraPcs, v.GroupByShade, string(colourOrderJSON),
+		sourceHash, v.RequestKey, h, v.ActorNote, v.Reason).Scan(&id)
 	if err != nil {
 		return nil, 503, err
 	}
 	for _, line := range v.Lines {
-		_, err = tx.ExecContext(ctx, `INSERT INTO cut_sop2_target_skus_v46(tenant_id,target_id,color_code,size_code,ordered_qty,min_extra_bp,max_extra_bp,frozen_target) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8)`, tenant, id, line.Color, line.Size, ordered[line.Color+"\x00"+line.Size], line.MinExtraBP, line.MaxExtraBP, line.Target)
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO cut_sop2_target_skus_v46(
+				tenant_id, target_id, color_code, size_code, ordered_qty,
+				min_extra_bp, max_extra_bp, min_extra_pcs, max_extra_pcs, frozen_target
+			) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			tenant, id, line.Color, line.Size, ordered[line.Color+"\x00"+line.Size],
+			line.MinExtraBP, line.MaxExtraBP, line.MinExtraPcs, line.MaxExtraPcs, line.Target)
 		if err != nil {
 			return nil, 503, err
 		}
@@ -371,8 +413,6 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 	return map[string]any{"id": id, "version": 1, "replayed": false}, 201, nil
 }
 
-// Reconciliation of signed released garments is separate from draft-planned
-// and operator-reported plies; no preview value is presented as physical truth.
 func (s *EdgeServer) loadSOP2Board(ctx context.Context, tenant, id string) (map[string]any, error) {
 	tx, err := s.docTransaction(ctx, tenant)
 	if err != nil {
@@ -415,19 +455,31 @@ func (s *EdgeServer) loadSOP2Board(ctx context.Context, tenant, id string) (map[
 			return nil, e
 		}
 	}
-	// A signed release is stronger than spread operator testimony; it still
-	// does not prove defect-free garments or final QC acceptance.
 	type quantities struct{ Planned, Reported, Signed int64 }
 	qmap := map[string]*quantities{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.color_code,p.size_code,
- COALESCE(sum(d.reported_plies),0)::bigint,
- COALESCE(sum(CASE WHEN s.id IS NOT NULL THEN s.reported_actual_plies ELSE 0 END),0)::bigint,
- COALESCE(sum(CASE WHEN rel.id IS NOT NULL THEN s.reported_actual_plies ELSE 0 END),0)::bigint
- FROM cut_lay_positions_v8 p JOIN cut_lay_drafts_v8 d ON d.tenant_id=p.tenant_id AND d.id=p.lay_draft_id
- LEFT JOIN cut_spread_reports_v8 s ON s.tenant_id=d.tenant_id AND s.lay_draft_id=d.id
- LEFT JOIN cut_sewing_releases_v8 rel ON rel.tenant_id=s.tenant_id AND rel.spread_report_id=s.id
- WHERE d.tenant_id=$1 AND d.intake_id=$2 AND d.revision=(SELECT MAX(x.revision) FROM cut_lay_drafts_v8 x WHERE x.tenant_id=d.tenant_id AND x.intake_id=d.intake_id AND x.cut_no=d.cut_no)
- GROUP BY p.color_code,p.size_code`, tenant, id)
+	rows, err := tx.QueryContext(ctx, `
+		WITH pos_counts AS (
+			SELECT tenant_id, lay_draft_id, color_code, size_code, COUNT(*)::bigint AS pos_mult
+			FROM cut_lay_positions_v8
+			GROUP BY tenant_id, lay_draft_id, color_code, size_code
+		),
+		latest_drafts AS (
+			SELECT d.*
+			FROM cut_lay_drafts_v8 d
+			WHERE d.tenant_id=$1 AND d.intake_id=$2
+			  AND d.revision=(SELECT MAX(x.revision) FROM cut_lay_drafts_v8 x WHERE x.tenant_id=d.tenant_id AND x.intake_id=d.intake_id AND x.cut_no=d.cut_no)
+		)
+		SELECT
+			pc.color_code,
+			pc.size_code,
+			COALESCE(SUM(d.reported_plies * pc.pos_mult), 0)::bigint,
+			COALESCE(SUM(CASE WHEN s.id IS NOT NULL THEN s.reported_actual_plies * pc.pos_mult ELSE 0 END), 0)::bigint,
+			COALESCE(SUM(CASE WHEN rel.id IS NOT NULL THEN s.reported_actual_plies * pc.pos_mult ELSE 0 END), 0)::bigint
+		FROM latest_drafts d
+		JOIN pos_counts pc ON pc.tenant_id=d.tenant_id AND pc.lay_draft_id=d.id
+		LEFT JOIN cut_spread_reports_v8 s ON s.tenant_id=d.tenant_id AND s.lay_draft_id=d.id
+		LEFT JOIN cut_sewing_releases_v8 rel ON rel.tenant_id=s.tenant_id AND rel.spread_report_id=s.id
+		GROUP BY pc.color_code, pc.size_code`, tenant, id)
 	if err != nil {
 		return nil, err
 	}
@@ -492,6 +544,29 @@ func (s *EdgeServer) loadSOP2Board(ctx context.Context, tenant, id string) (map[
 	if err != nil {
 		return nil, err
 	}
+
+	var reconDiffs int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_material_reconciliations_v46
+		WHERE tenant_id=$1 AND intake_id=$2 AND NOT balanced`, tenant, id).Scan(&reconDiffs)
+	if reconDiffs > 0 {
+		alerts = append(alerts, fmt.Sprintf("FABRIC_RECONCILIATION_VARIANCE:%d", reconDiffs))
+	}
+	var blockedIssues int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_bundle_issues_v54
+		WHERE tenant_id=$1 AND intake_id=$2 AND event_kind='BLOCKED'`, tenant, id).Scan(&blockedIssues)
+	if blockedIssues > 0 {
+		alerts = append(alerts, fmt.Sprintf("INCOMPLETE_BUNDLE_ISSUE_BLOCKED:%d", blockedIssues))
+	}
+	var rejectedRolls int
+	_ = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int FROM cut_sop2_roll_inspections_v46
+		WHERE tenant_id=$1 AND decision='REJECTED'`, tenant).Scan(&rejectedRolls)
+	if rejectedRolls > 0 {
+		alerts = append(alerts, fmt.Sprintf("ROLL_REJECTED_OVER_40_PTS:%d", rejectedRolls))
+	}
+
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -522,8 +597,6 @@ func (s *EdgeServer) handleSOP2ControlTower(w http.ResponseWriter, r *http.Reque
 	docJSON(w, 200, out)
 }
 
-// Inspections are append-only evidence, not warehouse PASS admission.
-// The acceptance standard must already exist in the tenant's policy register.
 func (s *EdgeServer) handleSOP2Inspections(w http.ResponseWriter, r *http.Request) {
 	tenant, ok := sop2Ready(s, w)
 	if !ok {
@@ -615,7 +688,7 @@ func (s *EdgeServer) handleSOP2Inspections(w http.ResponseWriter, r *http.Reques
 		docJSON(w, 409, map[string]string{"error": "ACCEPTANCE_POLICY_REQUIRED_NO_UNVERIFIED_DEFAULT"})
 		return
 	}
-	decision, err := sop2.InspectRoll(input.Inspection, policy)
+	decision, err := sop2.InspectRoll4Point(input.Inspection, policy)
 	if err != nil {
 		docJSON(w, 422, map[string]string{"error": err.Error()})
 		return

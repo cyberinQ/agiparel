@@ -1,200 +1,435 @@
-// Factory-first onboarding. No extracted document becomes an approved business fact.
 (() => {
  'use strict';
  const el = id => document.getElementById(id);
- let model = null, selected = null;
+ let model = null, selected = null, rosterCounts = { machines: 0, workers: 0 };
  const skippedQuestions = new Set();
+ const dismissedGaps = new Set();
  let activeQuestion = null;
- const topics = ['Factory','Machines','People & skills','Materials & stores','Costs & rates','Calendar','Quality'];
- const stateText = {CONFIRMED:'You confirmed',PROVISIONAL:'Estimate · check later'};
+ const topics = ['Factory', 'Calendar', 'Machines', 'People & skills', 'Costs & rates', 'Materials & stores', 'Quality'];
+ const stateText = { CONFIRMED: 'Confirmed · Live', PROVISIONAL: 'Draft' };
+
  function node(tag, className, text) {
   const x = document.createElement(tag);
   if (className) x.className = className;
   if (text !== undefined) x.textContent = text;
   return x;
  }
- function clear(parent) { parent.replaceChildren(); }
- function button(text,handler) {
-  const b=node('button','',text);b.type='button';b.addEventListener('click',handler);return b;
+ function clear(parent) { if (parent) parent.replaceChildren(); }
+ function button(text, handler, cls = 'btn secondary') {
+  const b = node('button', cls, text);
+  b.type = 'button';
+  b.addEventListener('click', handler);
+  return b;
  }
- function desc(text) {return node('p','',text);}
+ function desc(text) { return node('p', '', text); }
+
+ // 3-Step Wizard Tab Switcher
+ if (document.querySelectorAll) {
+  const tabs = document.querySelectorAll('.wizard-step');
+  const panels = document.querySelectorAll('.step-panel');
+  tabs.forEach(tab => {
+   tab.addEventListener('click', () => {
+    tabs.forEach(t => { t.classList.remove('active'); t.setAttribute('aria-selected', 'false'); });
+    panels.forEach(p => { p.hidden = true; });
+    tab.classList.add('active');
+    tab.setAttribute('aria-selected', 'true');
+    const target = el(tab.dataset.step);
+    if (target) target.hidden = false;
+   });
+  });
+ }
+
  async function apiJSON(path, options) {
-  const res=await fetch(path,Object.assign({credentials:'same-origin',headers:{Accept:'application/json'}},options || {}));
-  if(!res.ok) { const error = await res.text(); throw new Error(error.slice(0,200) || `HTTP ${res.status}`); }
+  const res = await fetch(path, Object.assign({ credentials: 'same-origin', headers: { Accept: 'application/json' } }, options || {}));
+  if (!res.ok) { const error = await res.text(); throw new Error(error.slice(0, 200) || `HTTP ${res.status}`); }
   return res.json();
  }
- async function refresh() {
+
+ async function loadPublishedRosterCounts() {
   try {
-   model=await apiJSON('/api/v1/factory-onboarding');
-   render();
-  } catch(err) {
-   el('next-question').textContent = 'We could not open your factory records yet. Verify migration 0010 and your development tenant.';
-   el('readiness').textContent = `Cannot load factory readiness: ${err.message}`;
-   el('documents').textContent = 'Document suggestions are temporarily unavailable.';
+   const refs = await apiJSON('/api/v1/factory-onboarding/references');
+   const current = refs.current || [];
+   rosterCounts = {
+    machines: current.filter(r => r.entity_type === 'MACHINE').length,
+    workers: current.filter(r => r.entity_type === 'SKILL').length
+   };
+  } catch {
+   rosterCounts = { machines: 0, workers: 0 };
   }
  }
+
+ async function refresh() {
+  try {
+   const [onboarding] = await Promise.all([
+    apiJSON('/api/v1/factory-onboarding'),
+    loadPublishedRosterCounts()
+   ]);
+   model = onboarding;
+   render();
+  } catch (err) {
+   el('next-question').textContent = 'Unable to load factory setup. Check database connection.';
+   el('readiness').textContent = `Cannot load factory readiness: ${err.message}`;
+  }
+ }
+
  function render() {
   const known = model.known_fields || 0, total = model.total_fields || 1;
-  el('progress-value').textContent = `${known} / ${total}`;
-  el('progress-bar').style.width = `${100*known/total}%`;
-  el('progress-description').textContent = `${model.confirmed_fields} checked · ${known-model.confirmed_fields} provisional. You can keep adding information anytime.`;
-  el('fact-count').textContent = `${model.confirmed_fields} confirmed · ${known-model.confirmed_fields} provisional`;
-  renderQuestion();renderReadiness();renderTopics();renderDocuments();
+  el('progress-value').textContent = `${model.confirmed_fields || 0} / ${total}`;
+  el('progress-bar').style.width = `${100 * (model.confirmed_fields || 0) / total}%`;
+  el('progress-description').textContent = `${known} entered · ${model.confirmed_fields || 0} live`;
+  el('fact-count').textContent = `${model.confirmed_fields || 0} of ${total} confirmed`;
+  renderQuestion();
+  renderReconciliationBanner();
+  renderReadiness();
+  renderTopics();
+  renderDocuments();
  }
+
  function renderQuestion() {
   const questions = model.next_questions || [];
   activeQuestion = questions.find(q => !skippedQuestions.has(q.field_key)) || null;
   const answer = el('answer-next'), skip = el('skip-next');
   if (activeQuestion) {
    el('next-question').textContent = activeQuestion.question;
-   answer.textContent = model.facts[activeQuestion.field_key] ? 'Check answer' : 'Add answer';
+   answer.textContent = model.facts[activeQuestion.field_key] ? 'Confirm answer' : 'Add answer';
    answer.disabled = false;
    skip.textContent = 'Skip for now';
    skip.disabled = false;
   } else if (questions.length) {
-   el('next-question').textContent = 'You skipped the outstanding questions for this visit. Your answers were not changed.';
+   el('next-question').textContent = 'You skipped the remaining questions for now.';
    answer.disabled = true;
    skip.textContent = 'Review skipped questions';
    skip.disabled = false;
   } else {
-   el('next-question').textContent = model.next_question;
+   el('next-question').textContent = 'All baseline details are on file. Click any saved item below only if you need to correct it.';
    answer.disabled = true;
-   skip.textContent = 'All basics checked';
+   skip.textContent = 'All basics complete';
    skip.disabled = true;
   }
  }
+
+ async function quickUpdateFact(fieldKey, newValue, note) {
+  const old = model.facts[fieldKey] || {};
+  await apiJSON('/api/v1/factory-onboarding/facts', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({
+    field_key: fieldKey,
+    value: String(newValue),
+    state: 'CONFIRMED',
+    source_document_id: old.source_document_id || '',
+    note: note || 'Aligned with uploaded factory CSV roster',
+    expected_revision: old.revision || 0
+   })
+  });
+  await refresh();
+ }
+
+ function renderReconciliationBanner() {
+  const step1 = el('step-1');
+  if (!step1) return;
+  let host = el('roster-reconcile-banner');
+  if (!host) {
+   host = node('div', '');
+   host.id = 'roster-reconcile-banner';
+   const detailsSection = el('factory-details');
+   step1.insertBefore(host, detailsSection);
+  }
+  clear(host);
+
+  const gaps = [];
+  const declaredMachines = Number(model.facts['machines.sewing_count']?.value || 0);
+  if (rosterCounts.machines > 0 && declaredMachines !== rosterCounts.machines && !dismissedGaps.has('machines.sewing_count')) {
+   gaps.push({
+    key: 'machines.sewing_count',
+    label: declaredMachines
+     ? `Machine roster CSV has ${rosterCounts.machines} machines, while Step 1 says ${declaredMachines}.`
+     : `Machine roster CSV has ${rosterCounts.machines} machines ready to apply.`,
+    csvVal: rosterCounts.machines,
+    manualVal: declaredMachines
+   });
+  }
+  const declaredWorkers = Number(model.facts['workforce.headcount']?.value || 0);
+  if (rosterCounts.workers > 0 && declaredWorkers !== rosterCounts.workers && !dismissedGaps.has('workforce.headcount')) {
+   gaps.push({
+    key: 'workforce.headcount',
+    label: declaredWorkers
+     ? `Workforce CSV has ${rosterCounts.workers} operators, while Step 1 says ${declaredWorkers}.`
+     : `Workforce CSV has ${rosterCounts.workers} operators ready to apply.`,
+    csvVal: rosterCounts.workers,
+    manualVal: declaredWorkers
+   });
+  }
+
+  for (const g of gaps) {
+   const banner = node('div', 'compact-banner');
+   banner.style.background = '#fffbeb';
+   banner.style.borderColor = '#f59e0b';
+   const copy = node('div');
+   copy.append(
+    node('span', 'section-kicker', 'ROSTER CHECK'),
+    node('p', '', g.label)
+   );
+   copy.lastChild.style.margin = '4px 0 0';
+   copy.lastChild.style.fontWeight = '600';
+
+   const actions = node('div', 'next-question-actions');
+   actions.append(
+    button(`Use CSV (${g.csvVal})`, async () => {
+     await quickUpdateFact(g.key, g.csvVal);
+    }, 'btn primary'),
+    button(g.manualVal ? `Keep ${g.manualVal}` : 'Dismiss', () => {
+     dismissedGaps.add(g.key);
+     renderReconciliationBanner();
+    })
+   );
+   banner.append(copy, actions);
+   host.append(banner);
+  }
+ }
+
  function renderReadiness() {
-  const parent=el('readiness');clear(parent);
-  const areas = new Set(['capacity_baseline','costing_baseline','material_baseline']);
-  for(const r of model.readiness.filter(item=>areas.has(item.key))) {
-   const style = r.status==='FOUNDATION_PRESENT'?'ok':'review';
-   const c=node('article',`readiness-card ${style}`);
-   c.append(node('span','status',r.status==='FOUNDATION_PRESENT'?'BASICS CHECKED':'NEEDS EVIDENCE'),node('strong','',r.label));
-   if(r.missing.length){
-    c.append(desc('Check next:'));
-    const list=node('ul');for(const missing of r.missing){list.append(node('li','',missing));}c.append(list);
-   } else {c.append(desc('Inputs checked for an initial estimate. Not an operational approval.'));}
-   c.append(node('p','readiness-explanation',r.explanation));
+  const parent = el('readiness'); clear(parent);
+  const areas = new Set(['capacity_baseline', 'costing_baseline', 'material_baseline']);
+  for (const r of model.readiness.filter(item => areas.has(item.key))) {
+   const ok = r.status === 'FOUNDATION_PRESENT';
+   const c = node('article', `readiness-card ${ok ? 'ok' : 'review'}`);
+   c.append(node('span', 'status', ok ? 'READY' : 'NEEDS INPUT'), node('strong', '', r.label));
+   if (r.missing.length) {
+    const list = node('ul');
+    for (const missing of r.missing) list.append(node('li', '', missing));
+    c.append(list);
+   } else {
+    c.append(desc('Published and available to downstream chapters.'));
+   }
    parent.append(c);
   }
  }
+
+ function renderFactRow(spec, f) {
+  const row = node('div', 'fact-row');
+  const left = node('div');
+  left.append(
+   node('div', 'label', spec.label),
+   node('span', 'value', f ? f.value + (spec.unit ? ` ${spec.unit}` : '') : 'Not set')
+  );
+  if (f) {
+   left.append(node('span', `state ${f.state === 'PROVISIONAL' ? 'provisional' : ''}`, stateText[f.state] || f.state));
+   const source = model.documents.find(d => d.id === f.source_document_id);
+   left.append(node('small', 'fact-source', `Rev ${f.revision} · ${source ? source.filename : (f.source_document_id ? 'Source attached' : 'On file')}`));
+  }
+  row.append(left, button(f ? 'Correct' : 'Add', () => openEdit(spec)));
+  return row;
+ }
+
  function renderTopics() {
-  const host=el('topics');clear(host);
-  for(const name of topics){
-   const fields=model.fields.filter(f=>f.group===name);
-   const done=fields.filter(f=>model.facts[f.key]?.state==='CONFIRMED').length;
-   const panel=node('details','topic');const header=node('summary','topic-header');header.append(node('strong','',name),node('span','',`${done}/${fields.length} checked`));panel.append(header);
-   for(const spec of fields){
-    const f=model.facts[spec.key];const row=node('div','fact-row');const left=node('div');
-    left.append(node('div','label',spec.label),node('span','value',f ? f.value+(spec.unit?` ${spec.unit}`:'') : 'Not added yet'));
-    if(f){
-     left.append(node('span',`state ${f.state==='PROVISIONAL'?'provisional':''}`,stateText[f.state]||f.state));
-     const source = model.documents.find(d=>d.id===f.source_document_id);
-     left.append(node('small','fact-source',`Revision ${f.revision} · ${source?`Source: ${source.filename}`:(f.source_document_id?'Source attached (outside recent file list)':'No document attached')}`));
-    } else {left.append(node('span','hint','You can add this later.'));}
-    row.append(left,button(f?'Update':'Add',()=>openEdit(spec)));panel.append(row);
+  const host = el('topics'); clear(host);
+  const missingSpecs = [];
+  const confirmedSpecs = [];
+
+  for (const name of topics) {
+   for (const spec of model.fields.filter(f => f.group === name)) {
+    const f = model.facts[spec.key];
+    if (f && f.state === 'CONFIRMED') confirmedSpecs.push({ spec, f });
+    else missingSpecs.push({ spec, f });
    }
-   host.append(panel);
+  }
+
+  // 1. Primary focus: Only show remaining details still needing input or confirmation
+  if (missingSpecs.length > 0) {
+   const pendingPanel = node('details', 'topic');
+   pendingPanel.open = true;
+   const header = node('summary', 'topic-header');
+   header.append(
+    node('strong', '', 'Remaining details needed'),
+    node('span', '', `${missingSpecs.length} remaining`)
+   );
+   pendingPanel.append(header);
+   for (const { spec, f } of missingSpecs) {
+    pendingPanel.append(renderFactRow(spec, f));
+   }
+   host.append(pendingPanel);
+  }
+
+  // 2. Compact reference: Collapse already-confirmed items so user never has to re-enter them
+  if (confirmedSpecs.length > 0) {
+   const savedPanel = node('details', 'topic');
+   savedPanel.open = missingSpecs.length === 0;
+   const header = node('summary', 'topic-header');
+   header.append(
+    node('strong', '', 'Already on file (click to review or correct)'),
+    node('span', '', `${confirmedSpecs.length} live`)
+   );
+   savedPanel.append(header);
+   for (const { spec, f } of confirmedSpecs) {
+    savedPanel.append(renderFactRow(spec, f));
+   }
+   host.append(savedPanel);
   }
  }
+
  function renderDocuments() {
-  const host=el('documents');clear(host);
-  if(!model.documents.length){host.append(node('p','empty','No documents uploaded yet. Use the single Document Intelligence inbox when you are ready.'));return;}
-  for(const d of model.documents){
-   const item=node('article','doc-row');const body=node('div','doc-body');
-   body.append(node('strong','',d.filename),node('small','',`${d.status} · ${d.reason}`));
-   const link=node('a','', 'Review →');link.href=`/documents`;
-   item.append(body,node('span','doc-pill',d.suggested_area),link);host.append(item);
+  const host = el('documents'); clear(host);
+  if (!model.documents.length) { host.append(node('p', 'empty', 'No documents uploaded yet.')); return; }
+  for (const d of model.documents) {
+   const item = node('article', 'doc-row');
+   const body = node('div', 'doc-body');
+   body.append(node('strong', '', d.filename), node('small', '', `${d.status} · ${d.reason}`));
+   const link = node('a', '', 'Open →'); link.href = '/documents';
+   item.append(body, node('span', 'doc-pill', d.suggested_area), link);
+   host.append(item);
   }
  }
- function openEdit(spec){
-  selected=spec;const old=model.facts[spec.key]||{};
-  el('dialog-title').textContent=spec.label;
-  el('dialog-help').textContent=spec.help+(spec.unit?` Unit: ${spec.unit}.`:'');
-  const host=el('value-host');clear(host);
+
+ function openEdit(spec) {
+  selected = spec;
+  const old = model.facts[spec.key] || {};
+  el('dialog-title').textContent = spec.label;
+  el('dialog-help').textContent = spec.help + (spec.unit ? ` (${spec.unit})` : '');
+  const host = el('value-host'); clear(host);
+
   let input;
-  if(spec.kind==='CHOICE'){
-   input=node('select');for(const [value,label] of [['UNKNOWN','I do not know'],['ESTIMATED','Estimated quantity'],['COUNTED','Physically counted'],['INSPECTED','Counted and inspected']]){const opt=node('option','',label);opt.value=value;input.append(opt)}input.value=old.value||'UNKNOWN';
-  } else if(spec.kind==='TEXT' && (spec.key.endsWith('skills')||spec.key.endsWith('capabilities')||spec.key.endsWith('categories')||spec.key.endsWith('maintenance')||spec.key.endsWith('product_types')||spec.key.endsWith('inspection_policy'))){
-   input=node('textarea');input.rows=3;input.value=old.value||'';
+  if (spec.kind === 'CHOICE') {
+   input = node('select');
+   for (const [value, label] of [['UNKNOWN', 'Not yet counted'], ['ESTIMATED', 'Estimated'], ['COUNTED', 'Physically counted'], ['INSPECTED', 'Counted & inspected']]) {
+    const opt = node('option', '', label); opt.value = value; input.append(opt);
+   }
+   input.value = old.value || 'UNKNOWN';
+  } else if (spec.kind === 'TEXT' && (spec.key.endsWith('skills') || spec.key.endsWith('capabilities') || spec.key.endsWith('categories') || spec.key.endsWith('maintenance') || spec.key.endsWith('product_types') || spec.key.endsWith('inspection_policy'))) {
+   input = node('textarea'); input.rows = 2; input.value = old.value || '';
   } else {
-   input=node('input');input.type=spec.kind==='INTEGER'?'number':spec.kind==='DECIMAL'?'text':'text';
-   input.value=old.value||'';input.autocomplete='off';
-   if(spec.kind==='INTEGER'){input.min='0';input.step='1';}if(spec.kind==='DECIMAL'){input.inputMode='decimal';}
+   input = node('input');
+   input.type = spec.kind === 'INTEGER' ? 'number' : 'text';
+   input.value = old.value || '';
+   input.autocomplete = 'off';
+   if (spec.kind === 'INTEGER') { input.min = '0'; input.step = '1'; }
+   if (spec.kind === 'DECIMAL') { input.inputMode = 'decimal'; }
   }
-  input.id='fact-value';input.name='fact-value';input.required=true;input.maxLength=2000;host.append(input);
-  el('fact-state').value=old.state||'PROVISIONAL';
-  const sources=el('fact-source');sources.replaceChildren();const none=node('option','', 'No source yet / personal observation');none.value='';sources.append(none);
-  for(const d of model.documents){const opt=node('option','',d.filename);opt.value=d.id;sources.append(opt);}
-  // The discovery feed shows only the newest 40 files; never erase a fact's
-  // older source link just because it is not in that recent-file dropdown.
-  if (old.source_document_id && !model.documents.some(d=>d.id===old.source_document_id)) {
-   const retained=node('option','',`Previously attached document · ${old.source_document_id} (outside recent list)`);
-   retained.value=old.source_document_id;sources.append(retained);
+  input.id = 'fact-value'; input.name = 'fact-value'; input.required = true; input.maxLength = 2000;
+  host.append(input);
+
+  el('fact-state').value = old.state || 'CONFIRMED';
+
+  const sources = el('fact-source'); sources.replaceChildren();
+  const none = node('option', '', 'Manual entry'); none.value = ''; sources.append(none);
+  for (const d of model.documents) {
+   const opt = node('option', '', d.filename); opt.value = d.id; sources.append(opt);
   }
-  sources.value=old.source_document_id||'';
-  el('fact-note').value=old.note||'';
-  el('dialog-error').hidden=true;
+  if (old.source_document_id && !model.documents.some(d => d.id === old.source_document_id)) {
+   const retained = node('option', '', `Attached file · ${old.source_document_id}`);
+   retained.value = old.source_document_id; sources.append(retained);
+  }
+  sources.value = old.source_document_id || '';
+  el('fact-note').value = old.note || '';
+  el('dialog-error').hidden = true;
   el('edit-dialog').showModal();
   input.focus();
  }
- function closeDialog(){el('edit-dialog').close();}
- async function save(event){
-  event.preventDefault();if(!selected)return;
-  const old=model.facts[selected.key]||{};
-  const body={field_key:selected.key,value:el('fact-value').value,
-   state:el('fact-state').value,source_document_id:el('fact-source').value,
-   note:el('fact-note').value,expected_revision:old.revision||0};
-  const submit=el('save-fact');submit.disabled=true;
-  try{
-   await apiJSON('/api/v1/factory-onboarding/facts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-   closeDialog();await refresh();
-  }catch(err){el('dialog-error').textContent=`We couldn't save that yet: ${err.message}. Check the value or refresh if someone else updated it.`;el('dialog-error').hidden=false;}
-  finally{submit.disabled=false;}
- }
- const approvals=el('approval-dialog');
- // Review & Submit links to /documents#review-submit; not a dialog button.
- // The earlier evidence, conflict and reference tools remain available on demand.
- if(new URLSearchParams(window.location.search).get('advanced-review')==='1'){
-  document.addEventListener('DOMContentLoaded',()=>{if(!approvals.open)approvals.showModal();},{once:true});
- }
- el('approval-close').addEventListener('click',()=>approvals.close());
- const inlineTrigger=el('open-inline-review');
- if(inlineTrigger){inlineTrigger.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(!approvals.open)approvals.showModal();});}
- const sourceFilter=el('fact-source-filter');
- if(sourceFilter){sourceFilter.addEventListener('input',()=>{
-  const q=sourceFilter.value.trim().toLowerCase();
-  for(const opt of el('fact-source').options){
-   if(!opt.value)continue;
-   opt.hidden=Boolean(q)&&!opt.textContent.toLowerCase().includes(q)&&!opt.value.toLowerCase().includes(q);
-  }
- });}
- // Show the real outstanding count, including saved reviews and submitted files.
- const badge=el('approval-count');
- async function updateBadge(){
+
+ function closeDialog() { el('edit-dialog').close(); }
+
+ async function save(event) {
+  event.preventDefault();
+  if (!selected) return;
+  const old = model.facts[selected.key] || {};
+  const body = {
+   field_key: selected.key,
+   value: el('fact-value').value,
+   state: el('fact-state').value,
+   source_document_id: el('fact-source').value,
+   note: el('fact-note').value,
+   expected_revision: old.revision || 0
+  };
+  const submit = el('save-fact'); submit.disabled = true;
   try {
-   const response=await apiJSON('/api/v1/factory-onboarding/approvals/pending');
-   const count=response.pending_records;
-   badge.textContent=String(count);
-   badge.hidden=count===0;
-   badge.setAttribute('aria-label',`${count} records awaiting review`);
-  } catch {badge.hidden=true;}
+   await apiJSON('/api/v1/factory-onboarding/facts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+   });
+   closeDialog();
+   await refresh();
+  } catch (err) {
+   el('dialog-error').textContent = `Could not save: ${err.message}`;
+   el('dialog-error').hidden = false;
+  } finally {
+   submit.disabled = false;
+  }
  }
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)void updateBadge();});
+
+ // Wire Step 2 One-Click Sync & Publish All button
+ const reconcileAllBtn = el('reconcile-all-btn');
+ if (reconcileAllBtn) {
+  reconcileAllBtn.addEventListener('click', async () => {
+   reconcileAllBtn.disabled = true;
+   const statusEl = el('reconcile-all-status');
+   if (statusEl) statusEl.textContent = 'Scanning uploaded factory files and publishing to operational masters…';
+   try {
+    const out = await apiJSON('/api/v1/factory-onboarding/reconcile-all', { method: 'POST' });
+    const pub = out.operational_published || {};
+    if (statusEl) {
+     statusEl.textContent = `Synced ${out.documents_scanned} files · ${pub.machines_published || 0} machines, ${pub.workers_published || 0} workers, and cost rates live for Chapters 02–10.`;
+    }
+    await refresh();
+    void updateBadge();
+   } catch (err) {
+    if (statusEl) statusEl.textContent = `Sync error: ${err.message}`;
+   } finally {
+    reconcileAllBtn.disabled = false;
+   }
+  });
+ }
+
+ const approvals = el('approval-dialog');
+ if (new URLSearchParams(window.location.search).get('advanced-review') === '1') {
+  document.addEventListener('DOMContentLoaded', () => { if (!approvals.open) approvals.showModal(); }, { once: true });
+ }
+ el('approval-close').addEventListener('click', () => approvals.close());
+ const inlineTrigger = el('open-inline-review');
+ if (inlineTrigger) {
+  inlineTrigger.addEventListener('click', e => {
+   e.preventDefault(); e.stopPropagation();
+   if (!approvals.open) approvals.showModal();
+  });
+ }
+
+ const sourceFilter = el('fact-source-filter');
+ if (sourceFilter) {
+  sourceFilter.addEventListener('input', () => {
+   const q = sourceFilter.value.trim().toLowerCase();
+   for (const opt of el('fact-source').options) {
+    if (!opt.value) continue;
+    opt.hidden = Boolean(q) && !opt.textContent.toLowerCase().includes(q) && !opt.value.toLowerCase().includes(q);
+   }
+  });
+ }
+
+ const badge = el('approval-count');
+ async function updateBadge() {
+  try {
+   const response = await apiJSON('/api/v1/factory-onboarding/approvals/pending');
+   const count = response.pending_records;
+   badge.textContent = String(count);
+   badge.hidden = count === 0;
+   badge.setAttribute('aria-label', `${count} records awaiting review`);
+  } catch { badge.hidden = true; }
+ }
+ document.addEventListener('visibilitychange', () => { if (!document.hidden) void updateBadge(); });
  void updateBadge();
- el('answer-next').addEventListener('click',()=>{
+
+ el('answer-next').addEventListener('click', () => {
   if (!activeQuestion || !model) return;
-  const spec = model.fields.find(f=>f.key===activeQuestion.field_key);
+  const spec = model.fields.find(f => f.key === activeQuestion.field_key);
   if (spec) openEdit(spec);
  });
- el('skip-next').addEventListener('click',()=>{
+ el('skip-next').addEventListener('click', () => {
   if (activeQuestion) skippedQuestions.add(activeQuestion.field_key);
   else skippedQuestions.clear();
   if (model) renderQuestion();
  });
- el('close-dialog').addEventListener('click',closeDialog);
- el('cancel-dialog').addEventListener('click',closeDialog);
- el('fact-form').addEventListener('submit',save);
- document.addEventListener('agiparel-factory-evidence-updated',refresh);
+ el('close-dialog').addEventListener('click', closeDialog);
+ el('cancel-dialog').addEventListener('click', closeDialog);
+ el('fact-form').addEventListener('submit', save);
+ document.addEventListener('agiparel-factory-evidence-updated', refresh);
  refresh();
 })();

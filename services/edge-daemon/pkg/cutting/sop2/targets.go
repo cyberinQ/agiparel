@@ -300,3 +300,134 @@ func Remaining(targets, confirmed map[string]int64) (map[string]int64, error) {
 	}
 	return result, nil
 }
+
+// Append to services/edge-daemon/pkg/cutting/sop2/targets.go
+
+type SKUPieceBand struct {
+	Key         string `json:"key"`
+	Ordered     int64  `json:"ordered"`
+	MinExtraPcs int64  `json:"min_extra_pcs"`
+	MaxExtraPcs int64  `json:"max_extra_pcs"`
+}
+
+// ValidateFrozenTargetsPcs enforces SOP-2 §4.1 integer-piece bands per SKU and PO total.
+func ValidateFrozenTargetsPcs(skus []SKUPieceBand, targets map[string]int64, poMinExtraPcs, poMaxExtraPcs int64) error {
+	if len(skus) == 0 || len(skus) != len(targets) || poMinExtraPcs < 0 || poMaxExtraPcs < poMinExtraPcs {
+		return errors.New("TARGET_MATRIX_INVALID")
+	}
+	var ordered, total int64
+	for _, s := range skus {
+		if s.Key == "" || s.Ordered <= 0 || s.MinExtraPcs < 0 || s.MaxExtraPcs < s.MinExtraPcs {
+			return errors.New("TARGET_BAND_INVALID")
+		}
+		t, ok := targets[s.Key]
+		if !ok || t < s.Ordered+s.MinExtraPcs || t > s.Ordered+s.MaxExtraPcs {
+			return errors.New("TARGET_OUTSIDE_SKU_PIECE_BAND")
+		}
+		ordered += s.Ordered
+		total += t
+	}
+	if total < ordered+poMinExtraPcs || total > ordered+poMaxExtraPcs {
+		return errors.New("TARGET_OUTSIDE_PO_PIECE_BAND")
+	}
+	return nil
+}
+
+// SplitPliesSOP2 implements SOP-2 §7.1: split plies into bundles within [minBundle, maxBundle],
+// merging and equally splitting the last two bundles if the remainder falls below minBundle.
+func SplitPliesSOP2(plies, minBundle, maxBundle int) ([]int, error) {
+	if plies <= 0 || minBundle <= 0 || maxBundle < minBundle {
+		return nil, errors.New("BUNDLE_SIZE_BOUNDS_INVALID")
+	}
+	if plies < minBundle {
+		return nil, errors.New("PLIES_BELOW_MIN_BUNDLE_SIZE")
+	}
+	if plies <= maxBundle {
+		return []int{plies}, nil
+	}
+	full := plies / maxBundle
+	rem := plies % maxBundle
+	out := make([]int, 0, full+1)
+	for i := 0; i < full; i++ {
+		out = append(out, maxBundle)
+	}
+	if rem == 0 {
+		return out, nil
+	}
+	if rem >= minBundle {
+		return append(out, rem), nil
+	}
+	// Last bundle is < minBundle: merge with preceding bundle and split equally (§7.1).
+	combined := out[len(out)-1] + rem
+	left := (combined + 1) / 2
+	right := combined / 2
+	if left > maxBundle || right < minBundle {
+		return nil, errors.New("BUNDLE_TAIL_SPLIT_OUT_OF_BOUNDS")
+	}
+	out[len(out)-1] = left
+	out = append(out, right)
+	return out, nil
+}
+
+type PlannedCutInput struct {
+	ColourCode      string   `json:"colour_code"`
+	CutSeq          int      `json:"cut_seq"`
+	Plies           int      `json:"plies"`
+	BundleMinPcs    int      `json:"bundle_min_pcs"`
+	BundleMaxPcs    int      `json:"bundle_max_pcs"`
+	OrderedSizesL2R []string `json:"ordered_sizes_l2r"` // position 1 (smallest) -> position N (largest)
+}
+
+type AllocatedBundle struct {
+	CutSeq         int    `json:"cut_seq"`
+	ColourCode     string `json:"colour_code"`
+	MarkerPosition int    `json:"marker_position"`
+	SizeCode       string `json:"size_code"`
+	BundleNo       int    `json:"bundle_no"`
+	PlyStart       int    `json:"ply_start"`
+	PlyEnd         int    `json:"ply_end"`
+	GarmentStart   int64  `json:"garment_start"`
+	GarmentEnd     int64  `json:"garment_end"`
+	Quantity       int    `json:"quantity"`
+}
+
+// AllocatePOBundlesAndNumbers allocates continuous garment numbers (1..N) and bundle numbers (1..M)
+// across all cuts and colours of a PO upon freeze (§4.3, §7.1, §7.2).
+func AllocatePOBundlesAndNumbers(cuts []PlannedCutInput) ([]AllocatedBundle, error) {
+	if len(cuts) == 0 {
+		return nil, errors.New("NO_CUTS_TO_ALLOCATE")
+	}
+	nextBundle := 1
+	nextGarment := int64(1)
+	var out []AllocatedBundle
+
+	for _, c := range cuts {
+		chunks, err := SplitPliesSOP2(c.Plies, c.BundleMinPcs, c.BundleMaxPcs)
+		if err != nil {
+			return nil, fmt.Errorf("cut %d: %w", c.CutSeq, err)
+		}
+		for posIdx, sz := range c.OrderedSizesL2R {
+			plyCursor := 1
+			for _, qty := range chunks {
+				gStart := nextGarment
+				gEnd := nextGarment + int64(qty) - 1
+				out = append(out, AllocatedBundle{
+					CutSeq:         c.CutSeq,
+					ColourCode:     c.ColourCode,
+					MarkerPosition: posIdx + 1,
+					SizeCode:       sz,
+					BundleNo:       nextBundle,
+					PlyStart:       plyCursor,
+					PlyEnd:         plyCursor + qty - 1,
+					GarmentStart:   gStart,
+					GarmentEnd:     gEnd,
+					Quantity:       qty,
+				})
+				nextBundle++
+				nextGarment = gEnd + 1
+				plyCursor += qty
+			}
+		}
+	}
+	return out, nil
+}

@@ -116,7 +116,10 @@ func (s *EdgeServer) handleFactoryCandidateScan(w http.ResponseWriter, r *http.R
 		return
 	}
 	if approved {
-		docJSON(w, 409, map[string]any{"error": "This document was already submitted. Upload a new version to review changes."})
+		docJSON(w, 409, map[string]any{
+			"already_submitted": true,
+			"message":           "This file is already uploaded, scanned, and published to operational masters. Upload a new version in Chapter 10 to reconcile changes.",
+		})
 		return
 	}
 	if status != "EXTRACTED" && status != "PARTIAL" {
