@@ -47,19 +47,23 @@
 
  async function loadPublishedRosterCounts() {
   try {
-   const dm = await apiJSON('/api/v1/factory-onboarding/draft-masters');
+   const [dm, docsRes] = await Promise.all([
+    apiJSON('/api/v1/factory-onboarding/draft-masters'),
+    apiJSON('/api/v1/documents').catch(() => ({ items: [] }))
+   ]);
    const approved = (dm.groups || []).filter(g => g.status === 'APPROVED');
-   const uniqueWorkers = new Set(
-    approved.filter(g => g.entity_type === 'SKILL').map(g => String(g.entity_key || '').split(':')[0])
-   );
+   const skillRows = approved.filter(g => g.entity_type === 'SKILL');
+   const uniqueWorkers = new Set(skillRows.map(g => String(g.entity_key || '').split(':')[0]));
+   const matDocs = (docsRes.items || []).filter(d => d.current_version !== false && /04_raw_material|raw_material_catalog/i.test(d.filename || ''));
+   const catalogSkus = matDocs.reduce((acc, d) => acc + (Number(d.segment_count) > 1 ? Number(d.segment_count) - 1 : 0), 0);
    rosterCounts = {
     machines: approved.filter(g => g.entity_type === 'MACHINE').length,
-    skills: approved.filter(g => g.entity_type === 'SKILL').length,
+    skills: skillRows.length,
     workers: uniqueWorkers.size,
-    rates: approved.filter(g => g.entity_type === 'RATE').length
+    catalogSkus
    };
   } catch {
-   rosterCounts = { machines: 0, skills: 0, workers: 0, rates: 0 };
+   rosterCounts = { machines: 0, skills: 0, workers: 0, catalogSkus: 0 };
   }
  }
 
@@ -273,32 +277,36 @@
   const workdays = numVal('calendar.workdays_week');
   const headcount = numVal('workforce.headcount');
   const sewingCount = numVal('machines.sewing_count');
-  const liveMachines = rosterCounts.machines || sewingCount;
-  const liveOperators = rosterCounts.workers || headcount;
-  const liveSkills = rosterCounts.skills || 0;
-  const liveRates = rosterCounts.rates || 0;
-  const dailyMins = (liveOperators && shiftHrs) ? Math.round(liveOperators * shiftHrs * 60) : 0;
+  const liveMachines = rosterCounts.machines;
+  const liveOperators = rosterCounts.workers;
+  const liveSkills = rosterCounts.skills;
+  const catalogSkus = rosterCounts.catalogSkus;
+  const effectiveOperators = liveOperators || headcount;
+  const dailyMins = (effectiveOperators && shiftHrs) ? Math.round(effectiveOperators * shiftHrs * 60) : 0;
   const currency = fVal('costs.currency') || 'USD';
   const laborRate = fVal('costs.labor_rate');
   const overheadRate = fVal('costs.overhead_rate');
   const matCats = fVal('materials.categories');
   const stockStatus = fVal('materials.stock_status');
-  const matDoc = (model.documents || []).find(d => /04_raw_material|raw_material_catalog/i.test(d.filename || ''));
-  const matSkus = matDoc && matDoc.segment_count > 1 ? matDoc.segment_count - 1 : 0;
+
+  const operatorLine = liveOperators > 0
+   ? (liveSkills > liveOperators ? `${liveOperators} certified operators (${liveSkills} skill-operation matrix rows)` : `${liveOperators} certified operator-skill records (declared headcount: ${headcount || liveOperators})`)
+   : (headcount ? `${headcount} declared production headcount` : null);
 
   const concreteMetrics = {
    capacity_baseline: [
-    `${liveMachines} live machines (${sewingCount || liveMachines} baseline sewing) · ${liveOperators} operators (${liveSkills} skill assignments)`,
-    `${shiftPattern || 'Configured shifts'} · ${shiftHrs || 8} hrs/shift · ${workdays || 6} days/week`,
-    dailyMins ? `${dailyMins.toLocaleString()} available operator-minutes / shift` : null
+    liveMachines > 0 ? `${liveMachines} live machines in pool (declared sewing count: ${sewingCount || liveMachines})` : (sewingCount ? `${sewingCount} declared sewing machines` : null),
+    operatorLine,
+    shiftHrs ? `${shiftPattern || 'Shift schedule'} · ${shiftHrs} hrs/shift · ${workdays || '—'} days/week` : null,
+    dailyMins ? `${dailyMins.toLocaleString()} available operator-minutes / shift across concurrent POs` : null
    ].filter(Boolean),
    costing_baseline: [
-    laborRate ? `Direct labor: ${laborRate} ${currency}/hr` : null,
-    overheadRate ? `Factory overhead: ${overheadRate} ${currency}/hr` : null,
-    liveRates ? `${liveRates} approved Operation Bulletin (OB) standard rate rows` : null
+    laborRate ? `Plant direct labor rate: ${laborRate} ${currency}/hr` : null,
+    overheadRate ? `Plant overhead rate: ${overheadRate} ${currency}/hr` : null,
+    'Style-specific SAMs & operation sequences bind per PO in Costing & Planning'
    ].filter(Boolean),
    material_baseline: [
-    matSkus ? `${matSkus} cataloged raw material SKUs in Stores` : null,
+    catalogSkus > 0 ? `${catalogSkus} cataloged raw material SKUs on file` : null,
     matCats ? `Categories: ${matCats}` : null,
     stockStatus ? `Opening inventory status: ${stockStatus}` : null
    ].filter(Boolean)
@@ -551,30 +559,3 @@
  document.addEventListener('agiparel-factory-evidence-updated', refresh);
  refresh();
 })();
-
- if (el('activate-go-live')) {
-  el('activate-go-live').addEventListener('click', async () => {
-   const btn = el('activate-go-live');
-   const sum = el('go-live-summary');
-   btn.disabled = true;
-   if (sum) sum.textContent = 'Synchronizing confirmed factory basics and approved rosters to live Costing, Planning, and Sewing…';
-   try {
-    const res = await apiJSON('/api/v1/factory-onboarding/reconcile-all', {
-     method: 'POST',
-     headers: { 'Content-Type': 'application/json' },
-     body: JSON.stringify({})
-    });
-    await refresh();
-    const mCount = res.published_machines ?? rosterCounts.machines ?? 0;
-    const wCount = res.published_workers ?? rosterCounts.workers ?? 0;
-    if (sum) {
-     sum.style.color = '#166534';
-     sum.textContent = `✓ Live baseline active: ${model.confirmed_fields || 0} confirmed parameters, ${mCount} machines, and ${wCount} operators synchronized to Costing, Planning, and Sewing.`;
-    }
-   } catch (err) {
-    if (sum) { sum.style.color = '#b91c1c'; sum.textContent = `Activation error: ${err.message}`; }
-   } finally {
-    btn.disabled = false;
-   }
-  });
- }
