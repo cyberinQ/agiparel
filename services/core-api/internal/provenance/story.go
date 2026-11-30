@@ -1,13 +1,16 @@
-// Author: Sunil Jain, CyberinQ LLC, 2026-10-30.
 package provenance
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -32,11 +35,44 @@ type ProvenanceStory struct {
 }
 
 type StoryService struct {
-	db *sql.DB
+	db         *sql.DB
+	signingKey ed25519.PrivateKey
 }
 
-func NewStoryService(db *sql.DB) *StoryService {
-	return &StoryService{db: db}
+func NewStoryService(db *sql.DB, privKey ...ed25519.PrivateKey) *StoryService {
+	var key ed25519.PrivateKey
+	if len(privKey) > 0 && len(privKey[0]) == ed25519.PrivateKeySize {
+		key = privKey[0]
+	} else if rawHex := strings.TrimSpace(os.Getenv("PROVENANCE_ED25519_PRIVATE_KEY_HEX")); rawHex != "" {
+		if b, err := hex.DecodeString(rawHex); err == nil {
+			switch len(b) {
+			case ed25519.SeedSize:
+				key = ed25519.NewKeyFromSeed(b)
+			case ed25519.PrivateKeySize:
+				key = ed25519.PrivateKey(b)
+			}
+		}
+	}
+	return &StoryService{db: db, signingKey: key}
+}
+
+func (s *StoryService) SignDigest(hashHex string) (string, error) {
+	if len(s.signingKey) != ed25519.PrivateKeySize {
+		return "", errors.New("ERR_PROVENANCE_SIGNING_KEY_REQUIRED: valid 32-byte or 64-byte Ed25519 private key not configured")
+	}
+	sig := ed25519.Sign(s.signingKey, []byte("AGIPAREL_PROVENANCE_V45:"+hashHex))
+	return hex.EncodeToString(sig), nil
+}
+
+func VerifyStorySignature(pubKey ed25519.PublicKey, hashHex, sigHex string) bool {
+	if len(pubKey) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := hex.DecodeString(strings.TrimSpace(sigHex))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return false
+	}
+	return ed25519.Verify(pubKey, []byte("AGIPAREL_PROVENANCE_V45:"+hashHex), sig)
 }
 
 func (s *StoryService) GenerateAndSignStory(ctx context.Context, tenantID, plantID, garmentID, epcHex, signer string) (*ProvenanceStory, string, error) {
@@ -53,7 +89,10 @@ func (s *StoryService) GenerateAndSignStory(ctx context.Context, tenantID, plant
 
 	h := sha256.Sum256(rawJSON)
 	hashHex := hex.EncodeToString(h[:])
-	mockSigHex := fmt.Sprintf("sig_ed25519_%s_%s", signer, hashHex[:16])
+	sigHex, err := s.SignDigest(hashHex)
+	if err != nil {
+		return nil, "", err
+	}
 
 	insertQuery := `
 		INSERT INTO public.garment_provenance_stories_v45
@@ -66,7 +105,7 @@ func (s *StoryService) GenerateAndSignStory(ctx context.Context, tenantID, plant
 			signature_hex = EXCLUDED.signature_hex,
 			generated_at = clock_timestamp()`
 
-	if _, err := s.db.ExecContext(ctx, insertQuery, tenantID, plantID, garmentID, epcHex, rawJSON, hashHex, signer, mockSigHex); err != nil {
+	if _, err := s.db.ExecContext(ctx, insertQuery, tenantID, plantID, garmentID, epcHex, rawJSON, hashHex, signer, sigHex); err != nil {
 		return nil, "", fmt.Errorf("ERR_PERSIST_STORY: %w", err)
 	}
 

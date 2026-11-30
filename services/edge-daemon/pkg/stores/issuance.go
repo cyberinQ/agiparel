@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/cutting/sop2"
 )
 
 type RollStock struct {
@@ -18,7 +20,7 @@ type RollStock struct {
 	RemainingLength float64 `json:"remaining_length_m"`
 	ReservedOrderID string  `json:"reserved_order_id"`
 	ReservedCutNo   int     `json:"reserved_cut_no"`
-	Status          string  `json:"status"` // AVAILABLE, RESERVED, ISSUED, DEPLETED
+	Status          string  `json:"status"`
 }
 
 type IssuanceRecord struct {
@@ -67,7 +69,6 @@ func (s *StoresEngine) DoubleWitnessIssue(rollID, orderID string, cutNo int, iss
 		return nil, errors.New("ERR_ROLL_NOT_FOUND: Roll does not exist in store catalog")
 	}
 
-	// Round to nearest millimeter to eliminate IEEE-754 representation drift
 	availMM := math.Round(roll.RemainingLength * 1000)
 	reqMM := math.Round(issueLen * 1000)
 
@@ -109,8 +110,6 @@ func (s *StoresEngine) DoubleWitnessIssue(rollID, orderID string, cutNo int, iss
 	return record, nil
 }
 
-// VerifyIssuanceSignature allows offline downstream stations (e.g., cutting tables)
-// to cryptographically verify double-witness signatures without reaching the cloud.
 func VerifyIssuanceSignature(record IssuanceRecord, secretKey string) bool {
 	claim := fmt.Sprintf("%s:%s:%d:%.3f:%s:%s:%d",
 		record.RollID,
@@ -129,16 +128,13 @@ func VerifyIssuanceSignature(record IssuanceRecord, secretKey string) bool {
 	return hmac.Equal([]byte(record.DigitalSigHash), []byte(expectedHash))
 }
 
-// CalculateFourPointScore computes the ASTM D5430 fabric defect score per 100 sq. yards.
-// A roll fails if points exceed threshold (standard: 28 to 40 points per 100 sq. yards).
 func CalculateFourPointScore(totalDefectPoints int, rollLengthMeters, fabricWidthCm float64) (float64, bool) {
-	if rollLengthMeters <= 0 || fabricWidthCm <= 0 {
+	if totalDefectPoints < 0 || rollLengthMeters <= 0 || fabricWidthCm <= 0 {
 		return 0.0, false
 	}
-	widthInches := fabricWidthCm / 2.54
-	lengthYards := rollLengthMeters * 1.09361
-	pointsPer100SqYards := (float64(totalDefectPoints) * 3600.0) / (widthInches * lengthYards)
-	// Industry threshold: <= 28 points per 100 sq. yd passes
-	isAcceptable := pointsPer100SqYards <= 28.0
+	lengthMM := int64(math.Round(rollLengthMeters * 1000.0))
+	widthMM := int64(math.Round(fabricWidthCm * 10.0))
+	pointsPer100SqYards := sop2.ComputePointsPer100SqYd(int64(totalDefectPoints), lengthMM, widthMM)
+	isAcceptable := pointsPer100SqYards <= 40.0
 	return math.Round(pointsPer100SqYards*10) / 10, isAcceptable
 }

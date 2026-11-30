@@ -2,7 +2,8 @@ package cutting
 
 import (
 	"errors"
-	"math"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/costing"
 )
 
 type CutPlanTarget struct {
@@ -14,31 +15,19 @@ type CutPlanTarget struct {
 	MaxAllowedLays  int    `json:"max_allowed_lays"`
 }
 
-// CalculateCutTarget computes the over-cut allowance using the clamped 2% formula.
 func CalculateCutTarget(orderID, sizeVariant string, orderQty int) (CutPlanTarget, error) {
 	if orderQty <= 0 {
 		return CutPlanTarget{}, errors.New("ERR_INVALID_ORDER_QTY: Order quantity must be greater than zero")
 	}
 
-	// Real-world apparel cutting: 2% allowance with realistic tiered thresholds
-	extra := int(math.Round(0.02 * float64(orderQty)))
-	if extra < 1 {
-		extra = 1
-	}
-	// Scale over-cut allowance proportionally: allow up to 3% for small orders, capped at 300 for huge runs
-	maxAllowedExtra := int(math.Max(15.0, float64(orderQty)*0.03))
-	if maxAllowedExtra > 500 {
-		maxAllowedExtra = 500
-	}
-	if extra > maxAllowedExtra {
-		extra = maxAllowedExtra
-	}
+	targetVol := costing.ComputeCutAllowance(orderQty, 0.02, 1, 15)
+	extra := targetVol - orderQty
 	return CutPlanTarget{
 		OrderID:         orderID,
 		SizeVariant:     sizeVariant,
 		OrderQty:        orderQty,
 		ClampedExtra:    extra,
-		TargetCutVolume: orderQty + extra,
+		TargetCutVolume: targetVol,
 		MaxAllowedLays:  210,
 	}, nil
 }
@@ -58,7 +47,6 @@ type SequentialBundleSpec struct {
 	SerialEnd          int    `json:"serial_end"`
 }
 
-// GeneratePOSequentialBundles creates sequential bundle cards 1..N based on actual cut plies
 func GeneratePOSequentialBundles(orderID string, cutNo, pantPositions int, parts []string, totalPlies, bundleSize int) []SequentialBundleSpec {
 	if pantPositions <= 0 || totalPlies <= 0 || bundleSize <= 0 || len(parts) == 0 {
 		return []SequentialBundleSpec{}
