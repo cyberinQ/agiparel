@@ -163,7 +163,7 @@ func (s *EdgeServer) handleFactoryCandidateScan(w http.ResponseWriter, r *http.R
    VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10::jsonb,$11,$12)
    ON CONFLICT(tenant_id,fingerprint) DO NOTHING`, tenant, id, p.DocumentID, p.SourceOrdinal, string(p.Locator), p.EntityType, p.EntityKey, p.FieldKey, p.Value, string(p.Attributes), p.Explanation, p.Fingerprint)
 		if e != nil {
-			http.Error(w, "Unable to stage candidates; apply migration 0011", 503)
+			http.Error(w, "Unable to stage candidates: "+e.Error(), 503)
 			return
 		}
 		n, _ := result.RowsAffected()

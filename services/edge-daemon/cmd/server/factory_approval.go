@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const maxApprovalCandidates = 500
+const maxApprovalCandidates = 2500
 
 type approvalCandidate struct {
 	ID            string            `json:"id"`

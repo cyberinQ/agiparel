@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const draftReviewLimit = 500
+const draftReviewLimit = 2500
 
 type factoryDraftSource struct {
 	CandidateID   string          `json:"candidate_id"`

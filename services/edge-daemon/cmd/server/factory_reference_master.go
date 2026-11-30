@@ -109,9 +109,9 @@ func (s *EdgeServer) handleFactoryReferenceMasters(w http.ResponseWriter, r *htt
 		http.Error(w, "Database unavailable", 503)
 		return
 	}
-	truncated := len(items) > 500
+	truncated := len(items) > 2500
 	if truncated {
-		items = items[:500]
+		items = items[:2500]
 	}
 	docJSON(w, 200, map[string]any{"items": items, "history": history, "truncated": truncated, "authority": "FACTORY_REFERENCE_ONLY", "meaning": "Published reference records support onboarding review, not machine dispatch, personnel access, payroll, stock, purchase orders, or approved costing."})
 }
