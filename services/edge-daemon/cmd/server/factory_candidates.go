@@ -170,7 +170,7 @@ func (s *EdgeServer) handleFactoryCandidateScan(w http.ResponseWriter, r *http.R
 		inserted += int(n)
 	}
 	if err = tx.Commit(); err != nil {
-		http.Error(w, "Unable to commit proposed candidates", 503)
+		http.Error(w, "Unable to commit proposed candidates: "+err.Error(), 503)
 		return
 	}
 	docJSON(w, 200, map[string]any{"document_id": req.DocumentID, "source_status": status, "matched": len(proposed), "new_candidates": inserted, "review_state": "UNREVIEWED", "explanation": "Suggestions based on explicit source labels, not verified machine, skills, material balances or costs. Unrecognized data needs manual entry."})
@@ -210,7 +210,7 @@ func (s *EdgeServer) handleFactoryCandidates(w http.ResponseWriter, r *http.Requ
  FROM factory_document_candidates_v65b2 c
  JOIN document_sources_v65 d ON d.tenant_id=c.tenant_id AND d.id=c.document_id
  LEFT JOIN factory_candidate_reviews_v65b2 v ON v.tenant_id=c.tenant_id AND v.candidate_id=c.candidate_id
- WHERE c.tenant_id=$1 ORDER BY c.captured_at DESC,c.candidate_id DESC LIMIT 300`, tenant)
+ WHERE c.tenant_id=$1 ORDER BY c.captured_at DESC,c.candidate_id DESC LIMIT 2500`, tenant)
 	if err != nil {
 		http.Error(w, "Candidate query unavailable; apply migration 0011", 503)
 		return
@@ -373,7 +373,7 @@ func (s *EdgeServer) handleFactoryRegisterProposals(w http.ResponseWriter, r *ht
   FROM factory_proposed_register_v65b2 r
   JOIN factory_document_candidates_v65b2 c ON c.tenant_id=r.tenant_id AND c.candidate_id=r.candidate_id
   JOIN document_sources_v65 d ON d.tenant_id=c.tenant_id AND d.id=c.document_id
-  WHERE r.tenant_id=$1 ORDER BY r.recorded_at DESC LIMIT 200`, tenant)
+  WHERE r.tenant_id=$1 ORDER BY r.recorded_at DESC LIMIT 2500`, tenant)
 	if err != nil {
 		http.Error(w, "Register proposals unavailable", 503)
 		return

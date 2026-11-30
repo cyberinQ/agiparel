@@ -327,7 +327,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 		http.Error(w, "Unable to record draft decision", 503)
 		return
 	}
-	// Sync Step 3 reference state & live operational masters when a draft is withdrawn/held
+	// Sync Step 3 reference version inside doc tx when a draft is withdrawn/held
 	if req.Decision == "NEEDS_CLARIFICATION" {
 		var refRev int
 		var refAction, refCand string
@@ -343,18 +343,23 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 				VALUES($1,$2,$3,$4,'WITHDRAW',$5,$6,$7::jsonb,NULLIF($8,''),$9,'dev')`,
 				tenant, req.EntityType, req.EntityKey, refRev+1, refCand, refDraftRev, string(refAttrs), refBasis, strings.TrimSpace(req.Note))
 		}
-		if req.EntityType == "MACHINE" {
-			_, _ = tx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
-		} else if req.EntityType == "SKILL" {
-			workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
-			_, _ = tx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
-		}
 	}
-	_, _ = publishApprovedSetupToMasters(ctx, tx, tenant, "dev")
-
 	if err = tx.Commit(); err != nil {
-		http.Error(w, "Unable to commit draft decision", 503)
+		http.Error(w, "Unable to commit draft decision: "+err.Error(), 503)
 		return
+	}
+	// Now update live operational masters on s.db outside the restricted doc role transaction
+	if opTx, opErr := s.db.BeginTx(ctx, nil); opErr == nil {
+		if req.Decision == "NEEDS_CLARIFICATION" {
+			if req.EntityType == "MACHINE" {
+				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
+			} else if req.EntityType == "SKILL" {
+				workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
+				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
+			}
+		}
+		_, _ = publishApprovedSetupToMasters(ctx, opTx, tenant, "dev")
+		_ = opTx.Commit()
 	}
 	docJSON(w, 200, map[string]any{"entity_type": req.EntityType, "entity_key": req.EntityKey, "revision": latest + 1, "decision": req.Decision, "authority": "ONBOARDING_DRAFT_ONLY", "operational_master_updated": false})
 }

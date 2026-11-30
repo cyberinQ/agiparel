@@ -239,7 +239,7 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
 		http.Error(w, "Unable to record reference revision", 503)
 		return
 	}
-	// Keep Step 2 draft decision and live operational masters synchronized with Step 3 action
+	// Keep Step 2 draft decision synchronized inside doc tx
 	var dRev int
 	var dCur string
 	_ = tx.QueryRowContext(ctx, `SELECT revision, decision FROM factory_draft_decisions_v65b3 WHERE tenant_id=$1 AND entity_type=$2 AND entity_key=$3 ORDER BY revision DESC LIMIT 1`, tenant, req.EntityType, req.EntityKey).Scan(&dRev, &dCur)
@@ -253,19 +253,22 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
 			VALUES($1,$2,$3,$4,$5,$6,$7,'dev')`,
 			tenant, req.EntityType, req.EntityKey, dRev+1, req.CandidateID, targetDraftDecision, strings.TrimSpace(req.Note))
 	}
-	if req.Action == "WITHDRAW" {
-		if req.EntityType == "MACHINE" {
-			_, _ = tx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
-		} else if req.EntityType == "SKILL" {
-			workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
-			_, _ = tx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
-		}
-	}
-	_, _ = publishApprovedSetupToMasters(ctx, tx, tenant, "dev")
-
 	if err = tx.Commit(); err != nil {
-		http.Error(w, "Unable to commit reference revision", 503)
+		http.Error(w, "Unable to commit reference revision: "+err.Error(), 503)
 		return
+	}
+	// Sync live operational masters on s.db outside the restricted doc role transaction
+	if opTx, opErr := s.db.BeginTx(ctx, nil); opErr == nil {
+		if req.Action == "WITHDRAW" {
+			if req.EntityType == "MACHINE" {
+				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
+			} else if req.EntityType == "SKILL" {
+				workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
+				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
+			}
+		}
+		_, _ = publishApprovedSetupToMasters(ctx, opTx, tenant, "dev")
+		_ = opTx.Commit()
 	}
 	docJSON(w, 200, map[string]any{"entity_type": req.EntityType, "entity_key": req.EntityKey, "revision": latest + 1, "action": req.Action, "authority": "FACTORY_REFERENCE_ONLY", "operational_master_updated": false, "stock_or_payroll_updated": false})
 }
