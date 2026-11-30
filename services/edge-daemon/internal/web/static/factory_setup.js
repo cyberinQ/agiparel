@@ -261,17 +261,56 @@
 
  function renderReadiness() {
   const parent = el('readiness'); clear(parent);
+  const fVal = k => (model.facts && model.facts[k] && model.facts[k].value) ? String(model.facts[k].value).trim() : '';
+  const numVal = k => { const v = parseFloat(fVal(k).replace(/[^0-9.]/g, '')); return Number.isFinite(v) ? v : 0; };
+  const lines = numVal('sewing_lines') || numVal('line_count');
+  const shifts = numVal('shifts_per_day');
+  const shiftHrs = numVal('hours_per_shift') || numVal('shift_hours');
+  const operators = rosterCounts.workers || numVal('operator_headcount') || numVal('total_operators');
+  const machines = rosterCounts.machines || numVal('machine_count') || numVal('total_machines');
+  const dailyMins = (operators && shifts && shiftHrs) ? Math.round(operators * shifts * shiftHrs * 60) : 0;
+  const currency = fVal('currency') || 'USD';
+  const laborRate = fVal('direct_labor_rate') || fVal('hourly_labor_rate');
+  const overhead = fVal('overhead_rate') || fVal('factory_overhead_pct');
+  const eff = fVal('target_efficiency') || fVal('line_efficiency_target');
+  const matDoc = (model.documents || []).find(d => /04_raw_material|raw_material_catalog/i.test(d.filename || ''));
+  const matSkus = matDoc && matDoc.segment_count > 1 ? matDoc.segment_count - 1 : 0;
+  const leadDays = fVal('material_lead_time') || fVal('fabric_lead_time_days');
+  const wastage = fVal('fabric_wastage') || fVal('wastage_allowance_pct');
+
+  const concreteMetrics = {
+   capacity_baseline: [
+    `${machines} active machines · ${operators} skilled operators`,
+    lines ? `${lines} sewing line(s) · ${shifts || 1} shift(s)/day × ${shiftHrs || 8} hrs` : `${shifts || 1} shift(s)/day × ${shiftHrs || 8} hrs`,
+    dailyMins ? `${dailyMins.toLocaleString()} available operator-minutes / day` : null
+   ].filter(Boolean),
+   costing_baseline: [
+    laborRate ? `Direct labor: ${laborRate} ${currency}/hr` : 'Direct labor rate on file',
+    overhead ? `Factory overhead: ${overhead}` : null,
+    eff ? `Target line efficiency: ${eff}` : null
+   ].filter(Boolean),
+   material_baseline: [
+    matSkus ? `${matSkus} cataloged raw material SKUs in Stores` : 'Opening material parameters on file',
+    leadDays ? `Standard procurement lead time: ${leadDays}` : null,
+    wastage ? `Fabric wastage allowance: ${wastage}` : null
+   ].filter(Boolean)
+  };
+
   const areas = new Set(['capacity_baseline', 'costing_baseline', 'material_baseline']);
   for (const r of model.readiness.filter(item => areas.has(item.key))) {
    const ok = r.status === 'FOUNDATION_PRESENT';
    const c = node('article', `readiness-card ${ok ? 'ok' : 'review'}`);
-   c.append(node('span', 'status', ok ? 'READY' : 'NEEDS INPUT'), node('strong', '', r.label));
+   c.append(node('span', 'status', ok ? 'LIVE' : 'NEEDS INPUT'), node('strong', '', r.label.replace(/^Draft\s+/i, 'Live ')));
    if (r.missing.length) {
     const list = node('ul');
     for (const missing of r.missing) list.append(node('li', '', missing));
     c.append(list);
    } else {
-    c.append(desc('Published and available to downstream chapters.'));
+    const metrics = concreteMetrics[r.key] || [];
+    const ul = node('ul');
+    ul.style.cssText = 'margin:8px 0 0;padding-left:18px;color:#1e293b;font-size:13px;line-height:1.55;';
+    for (const line of metrics) ul.append(node('li', '', line));
+    c.append(ul);
    }
    parent.append(c);
   }
@@ -504,3 +543,30 @@
  document.addEventListener('agiparel-factory-evidence-updated', refresh);
  refresh();
 })();
+
+ if (el('activate-go-live')) {
+  el('activate-go-live').addEventListener('click', async () => {
+   const btn = el('activate-go-live');
+   const sum = el('go-live-summary');
+   btn.disabled = true;
+   if (sum) sum.textContent = 'Synchronizing confirmed factory basics and approved rosters to live Costing, Planning, and Sewing…';
+   try {
+    const res = await apiJSON('/api/v1/factory-onboarding/reconcile-all', {
+     method: 'POST',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify({})
+    });
+    await refresh();
+    const mCount = res.published_machines ?? rosterCounts.machines ?? 0;
+    const wCount = res.published_workers ?? rosterCounts.workers ?? 0;
+    if (sum) {
+     sum.style.color = '#166534';
+     sum.textContent = `✓ Live baseline active: ${model.confirmed_fields || 0} confirmed parameters, ${mCount} machines, and ${wCount} operators synchronized to Costing, Planning, and Sewing.`;
+    }
+   } catch (err) {
+    if (sum) { sum.style.color = '#b91c1c'; sum.textContent = `Activation error: ${err.message}`; }
+   } finally {
+    btn.disabled = false;
+   }
+  });
+ }

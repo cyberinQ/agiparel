@@ -56,8 +56,8 @@
       <small>Upload &amp; approve machine, skill or OB files</small>
      </button>
      <button type="button" class="wizard-step" data-step="step-3" role="tab" aria-selected="false">
-      <strong>3. Go Live (Chapters 02–10)</strong>
-      <small>Check what is active for costing &amp; planning</small>
+      <strong>3. Go Live</strong>
+      <small>Activate &amp; inspect live factory baseline</small>
      </button>
     </div>
    </section>
@@ -113,12 +113,16 @@
     <section class="status-area" id="decision-readiness" aria-labelledby="readiness-title">
      <div class="section-heading">
       <div>
-       <h2 id="readiness-title">Active baseline for Chapters 02–10</h2>
-       <p>Confirmed facts and approved rosters automatically populate Costing, Planning, and Sewing.</p>
+       <h2 id="readiness-title">Live factory baseline</h2>
+       <p id="go-live-summary">Confirmed setup parameters and approved rosters feed Costing, Line Balancing, and Sewing execution.</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+       <button class="btn primary" id="activate-go-live" type="button">Activate Live Baseline →</button>
       </div>
      </div>
      <div id="readiness" class="readiness" aria-live="polite"><p>Checking factory records…</p></div>
      <p class="quiet-footnote">Production release and material issuance still require separate checks and sign-offs on the shop floor.</p>
+     <p class="quiet-footnote">Production release and material issuance still require separate sign-offs on the shop floor.</p>
     </section>
    </div>
   </main>
