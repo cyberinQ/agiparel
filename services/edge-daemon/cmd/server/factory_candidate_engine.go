@@ -32,7 +32,7 @@ type factoryCandidateProposal struct {
 }
 
 const maxCandidateSegments = 1200
-const maxCandidateProposals = 150
+const maxCandidateProposals = 500
 
 // Scan only explicitly labeled source facts. No cross-row arithmetic, predicted
 // balances, inferred SAM, missing quantities or fictitious people are generated.

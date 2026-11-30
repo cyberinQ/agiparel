@@ -1,13 +1,16 @@
-operation_code,operation_name,canonical_class,default_sam_min,piece_rate_bdt,rate_basis,predecessors
-OP-01,Front Pocket Hemming,SINGLE_NEEDLE_LOCKSTITCH,0.450,1.80,PIECE,NONE
-OP-02,Pocket Bag Overlock,OVERLOCK_4_THREAD,0.620,2.48,PIECE,OP-01
-OP-03,Front Pocket Attach to Panel,SINGLE_NEEDLE_LOCKSTITCH,0.850,3.40,PIECE,OP-02
-OP-04,Back Yoke Join,OVERLOCK_4_THREAD,0.550,2.20,PIECE,NONE
-OP-05,Back Pocket Positioning & Attach,SINGLE_NEEDLE_LOCKSTITCH,1.100,4.40,PIECE,OP-04
-OP-06,Inseam Double Needle Join,FEED_OFF_THE_ARM,0.780,3.12,PIECE,OP-03;OP-05
-OP-07,Outseam Safety Stitch,OVERLOCK_4_THREAD,0.920,3.68,PIECE,OP-06
-OP-08,Waistband Band-Attach,SINGLE_NEEDLE_LOCKSTITCH,1.250,5.00,PIECE,OP-07
-OP-09,Belt Loop Make & Attach,BARTACK,0.650,2.60,PIECE,OP-08
-OP-10,Buttonhole Eyelet Punch & Stitch,BUTTONHOLE_INDEXER,0.380,1.52,PIECE,OP-08
-OP-11,Button Shank Attach,BUTTON_SEWER,0.320,1.28,PIECE,OP-10
-OP-12,End-Line Inspection & Trim,QUALITY_INSPECTION,1.400,5.60,PIECE,OP-09;OP-11
+operation_code,operation_name,piece_rate,default_sam_min,currency
+OP-101,Front Rise Join & Overlock,0.14,0.42,USD
+OP-102,Left & Right Fly Zipper Attach,0.28,0.85,USD
+OP-103,Front Scoop Pocket Bag & Topstitch,0.32,0.95,USD
+OP-104,Back Welt Pocket Cut & Bone Set,0.48,1.45,USD
+OP-105,Back Rise Join & Chainstitch,0.18,0.52,USD
+OP-106,Side Seam Join & Safety Overlock,0.24,0.72,USD
+OP-107,Inseam Join & Press Open,0.22,0.65,USD
+OP-108,Waistband Folder Attach & Kansai,0.36,1.10,USD
+OP-109,Belt Loop Prep & 7-Loop Bartack,0.25,0.75,USD
+OP-110,Keyhole Buttonhole & Shank Button,0.16,0.48,USD
+OP-111,Bottom Hem Blindstitch / Lockstitch,0.15,0.45,USD
+OP-112,"Collar Runstitch, Turn & Topstitch",0.38,1.15,USD
+OP-113,Cuff Assembly & Sleeve Placket,0.34,1.02,USD
+OP-114,Sleeve Set & Armhole Topstitch,0.30,0.90,USD
+OP-115,Final Thread Trim & 100% Endline QC,0.20,0.60,USD

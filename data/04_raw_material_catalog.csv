@@ -1,9 +1,10 @@
-material_sku,description,category,uom,default_width_mm,standard_gsm,approved_supplier,shrinkage_tolerance_pct
-FAB-DNM-12OZ-IND,12.5oz Indigo Ring Denim,FABRIC,METER,1520,380,Apex Textile Mills Ltd,3.5
-FAB-TWL-8OZ-KHK,8.0oz Cotton Twill Khaki,FABRIC,METER,1480,240,Pacific Fabrics Corp,2.0
-FAB-KNT-SJR-180,Single Jersey 100% Combed Cotton,FABRIC,KG,1850,180,Square Textiles,4.5
-TRM-THR-COR-IND,Core Spun Poly-Poly Thread Indigo #40,TRIM,CONE,5000,0,Coats Bangladesh,0.0
-TRM-BTN-MTL-24L,24L Antique Brass Shank Buttons,TRIM,PIECE,0,0,YKK Bangladesh Ltd,0.0
-TRM-RVT-COP-09M,9mm Copper Dome Rivets,TRIM,PIECE,0,0,YKK Bangladesh Ltd,0.0
-TRM-ZIP-MTL-05Y,5# Metal Brass Zipper 16cm,TRIM,PIECE,160,0,YKK Bangladesh Ltd,0.0
-TRM-LBL-SAT-WVN,Main Woven Brand Satin Label,TRIM,PIECE,55,0,Avery Dennison BD,0.0
+material_code,description,unit,stock_qty,shade,lot
+MAT-TWILL-260,100% Cotton Peached Chino Twill 260 GSM Navy,M,12500,SH-A1,LOT-2026-01
+MAT-DENIM-12OZ,Stretch Ring-Spun Denim 12oz Indigo,M,9800,SH-B2,LOT-2026-02
+MAT-POPLIN-135,Combed Cotton Oxford Poplin 135 GSM White,M,14200,SH-W1,LOT-2026-03
+MAT-INTERLINE-F80,Woven Fusible Collar & Waistband Interlining,M,6500,SH-N0,LOT-2026-04
+MAT-ZIP-YKK-18,YKK #4 Brass Auto-Lock Trouser Zipper 18cm,PCS,25000,SH-BR,LOT-2026-05
+MAT-BTN-COROZO-18,4-Hole Corozo Trouser & Shirt Button 18L,PCS,80000,SH-NV,LOT-2026-06
+MAT-THD-TEX40,Core-Spun Poly-Poly Sewing Thread Tex 40,CONES,1200,SH-NV,LOT-2026-07
+MAT-LBL-WOVEN,High-Density Satin Main & Care Label Set,PCS,30000,SH-STD,LOT-2026-08
+MAT-CTN-EXPORT,5-Ply Kraft Export Carton 60x40x35cm,PCS,4500,SH-KR,LOT-2026-09
