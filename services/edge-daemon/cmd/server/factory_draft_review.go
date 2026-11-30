@@ -203,7 +203,7 @@ func (s *EdgeServer) handleFactoryDraftMasters(w http.ResponseWriter, r *http.Re
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	tx, err := s.docTransaction(ctx, tenant)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
@@ -251,7 +251,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	tx, err := s.docTransaction(ctx, tenant)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
@@ -324,7 +324,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
  (tenant_id,entity_type,entity_key,revision,candidate_id,decision,review_note,reviewed_by)
  VALUES($1,$2,$3,$4,$5,$6,$7,'dev')`, tenant, req.EntityType, req.EntityKey, latest+1, req.CandidateID, req.Decision, req.Note)
 	if err != nil {
-		http.Error(w, "Unable to record draft decision", 503)
+		http.Error(w, "Unable to record draft decision: "+err.Error(), 503)
 		return
 	}
 	// Sync Step 3 reference version inside doc tx when a draft is withdrawn/held

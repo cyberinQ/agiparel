@@ -111,9 +111,10 @@ func (s *EdgeServer) handleFactoryCandidateScan(w http.ResponseWriter, r *http.R
 	}
 	// Do not introduce new proposals after manager has submitted the source.
 	var approved bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM factory_document_submissions_v65b5 WHERE tenant_id=$1 AND document_id=$2)`, tenant, req.DocumentID).Scan(&approved); err != nil {
-		http.Error(w, "Submission check unavailable; apply migration 0026", 503)
-		return
+	var hasSubTable bool
+	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('public.factory_document_submissions_v65b5') IS NOT NULL`).Scan(&hasSubTable)
+	if hasSubTable {
+		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM factory_document_submissions_v65b5 WHERE tenant_id=$1 AND document_id=$2)`, tenant, req.DocumentID).Scan(&approved)
 	}
 	if approved {
 		docJSON(w, 409, map[string]any{

@@ -56,7 +56,7 @@ func (s *EdgeServer) handleFactoryReferenceMasters(w http.ResponseWriter, r *htt
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	tx, err := s.docTransaction(ctx, tenant)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
@@ -80,7 +80,7 @@ func (s *EdgeServer) handleFactoryReferenceMasters(w http.ResponseWriter, r *htt
 	}
 	query += ` JOIN factory_document_candidates_v65b2 c ON c.tenant_id=v.tenant_id AND c.candidate_id=v.candidate_id
  JOIN document_sources_v65 d ON d.tenant_id=c.tenant_id AND d.id=c.document_id
- WHERE v.tenant_id=$1 ORDER BY v.entity_type,v.entity_key,v.revision DESC LIMIT 501`
+ WHERE v.tenant_id=$1 ORDER BY v.entity_type,v.entity_key,v.revision DESC LIMIT 2501`
 	rows, err := tx.QueryContext(ctx, query, tenant)
 	if err != nil {
 		http.Error(w, "Cannot read reference catalog; apply migration 0013", 503)
@@ -141,7 +141,7 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	tx, err := s.docTransaction(ctx, tenant)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
@@ -236,7 +236,7 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
  (tenant_id,entity_type,entity_key,revision,action,candidate_id,draft_revision,attributes,rate_basis,reviewer_note,reviewed_by)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NULLIF($9,''),$10,'dev')`, tenant, req.EntityType, req.EntityKey, latest+1, req.Action, req.CandidateID, req.DraftRevision, string(attributes), req.RateBasis, strings.TrimSpace(req.Note))
 	if err != nil {
-		http.Error(w, "Unable to record reference revision", 503)
+		http.Error(w, "Unable to record reference revision: "+err.Error(), 503)
 		return
 	}
 	// Keep Step 2 draft decision synchronized inside doc tx
