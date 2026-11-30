@@ -60,7 +60,7 @@
 
  async function importSetupDocument(docId, statusNode) {
   if (!docId) return;
-  if (statusNode) statusNode.textContent = 'Importing 17 factory baseline parameters & publishing operational masters…';
+  if (statusNode) statusNode.textContent = 'Importing factory baseline parameters & publishing operational masters…';
   const res = await apiJSON('/api/v1/factory-onboarding/import-document', {
    method: 'POST',
    headers: { 'Content-Type': 'application/json' },
@@ -77,7 +77,13 @@
     loadPublishedRosterCounts()
    ]);
    model = onboarding;
-   const setupDocs = (model.documents || []).filter(d => /factory|setup|onboarding|\.csv$|\.json$/i.test(d.filename || ''));
+   const isRosterOrCatalog = n => /^(01_machine|02_workforce|03_operation|04_raw_material)|machine_roster|skills_matrix|operation_bulletin_rates|raw_material_catalog/i.test(n || '');
+   const setupDocs = (model.documents || []).filter(d => !isRosterOrCatalog(d.filename) && /factory|setup|onboarding|baseline|\.csv$|\.json$/i.test(d.filename || ''));
+   const countFactsForDoc = doc => {
+    if (!doc) return (model.facts || []).length;
+    const segs = Number(doc.segment_count) || 0;
+    return segs > 1 ? segs - 1 : (model.facts || []).length;
+   };
    let bar = el('import-setup-doc-bar');
    if (!bar && el('factory-details')) {
     bar = node('div', 'panel-card');
@@ -91,9 +97,13 @@
      bar.hidden = true;
     } else {
      bar.hidden = false;
+     const initialCount = countFactsForDoc(setupDocs[0]);
      const left = node('div');
-     left.append(node('strong', '', 'Chapter 10 Uploaded Baseline Available: '), node('span', '', `${setupDocs[0].filename} (${setupDocs.length} file${setupDocs.length > 1 ? 's' : ''})`));
-     const st = node('div', 'muted', 'Populates all 17 baseline fields across Chapters 01–10. Click Edit on any field below for authorized manager override.');
+     const titleFile = node('span', '', `${setupDocs[0].filename} (${setupDocs.length} file${setupDocs.length > 1 ? 's' : ''})`);
+     left.append(node('strong', '', 'Chapter 10 Uploaded Baseline Available: '), titleFile);
+     const st = node('div', 'muted', initialCount > 0
+      ? `Populates ${initialCount} baseline fields from the selected file across Chapters 01–10. Click Edit on any field below for authorized manager override.`
+      : 'Populates baseline fields from the selected file across Chapters 01–10. Click Edit on any field below for authorized manager override.');
      st.style.fontSize = '12px';
      left.append(st);
      const right = node('div');
@@ -103,15 +113,25 @@
      for (const d of setupDocs) {
       const opt = document.createElement('option');
       opt.value = d.id;
-      opt.textContent = d.filename;
+      const n = countFactsForDoc(d);
+      opt.textContent = n > 0 ? `${d.filename} (${n} fields)` : d.filename;
       sel.append(opt);
      }
-     const btn = button('Populate 17 Baseline Facts →', async () => {
+     const btn = button(initialCount > 0 ? `Populate ${initialCount} Baseline Facts →` : 'Populate Baseline Facts →', async () => {
       btn.disabled = true;
       try { await importSetupDocument(sel.value, st); }
       catch (err) { st.textContent = `Import error: ${err.message}`; }
       finally { btn.disabled = false; }
      }, 'btn primary');
+     sel.addEventListener('change', () => {
+      const chosen = setupDocs.find(x => x.id === sel.value);
+      const n = countFactsForDoc(chosen);
+      if (chosen) titleFile.textContent = `${chosen.filename} (${setupDocs.length} file${setupDocs.length > 1 ? 's' : ''})`;
+      btn.textContent = n > 0 ? `Populate ${n} Baseline Facts →` : 'Populate Baseline Facts →';
+      st.textContent = n > 0
+       ? `Populates ${n} baseline fields from the selected file across Chapters 01–10. Click Edit on any field below for authorized manager override.`
+       : 'Populates baseline fields from the selected file across Chapters 01–10. Click Edit on any field below for authorized manager override.';
+     });
      right.append(sel, btn);
      bar.append(left, right);
     }
