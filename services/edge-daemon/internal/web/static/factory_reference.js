@@ -21,8 +21,6 @@
    const res = await fetchJSON(url + '/revise', { method: 'POST', body: JSON.stringify(payload) });
    feedback(`✓ ${res.entity_key} → ${res.action === 'PUBLISH' ? 'APPROVED · LIVE' : 'WITHDRAWN'}`);
    await load();
-   window.dispatchEvent(new Event('agiparel:factory-references-updated'));
-   document.dispatchEvent(new Event('agiparel-factory-evidence-updated'));
   } catch (e) { feedback(e.message, true); } finally { busy = false; }
  };
 

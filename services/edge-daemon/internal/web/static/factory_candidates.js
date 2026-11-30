@@ -56,18 +56,22 @@
    for (const f of files) {
     const fileCands = cands.filter(c => c.document_id === f.id);
     const stagedCount = fileCands.filter(c => c.status !== 'PENDING').length;
+    const isMaterialFile = String(f.filename || '').toUpperCase().includes('MATERIAL');
     const tr = create('tr', '');
     tr.style.borderBottom = '1px solid #f1f5f9';
 
     const tdName = create('td', ''); tdName.style.padding = '10px 12px';
     tdName.append(srcLink(f));
 
-    const tdRows = create('td', '', fileCands.length ? `${stagedCount} / ${fileCands.length} staged` : 'Ready to parse');
+    const rowLabel = fileCands.length
+     ? `${stagedCount} / ${fileCands.length} staged`
+     : (isMaterialFile && f.segment_count > 1 ? `${f.segment_count - 1} items (Stores)` : 'Ready to parse');
+    const tdRows = create('td', '', rowLabel);
     tdRows.style.padding = '10px 12px';
 
     const tdStatus = create('td', ''); tdStatus.style.padding = '10px 12px';
-    const isReady = stagedCount > 0;
-    const pill = create('span', '', isReady ? 'RECONCILED' : f.status);
+    const isReady = stagedCount > 0 || (isMaterialFile && f.status === 'EXTRACTED');
+    const pill = create('span', '', isReady ? (isMaterialFile ? 'RECONCILED · STORES' : 'RECONCILED') : f.status);
     pill.style.cssText = isReady
      ? 'background:#dcfce7;color:#166534;font-weight:700;padding:2px 8px;border-radius:999px;font-size:11px;'
      : 'background:#e0f2fe;color:#075985;font-weight:700;padding:2px 8px;border-radius:999px;font-size:11px;';

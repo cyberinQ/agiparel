@@ -120,6 +120,15 @@
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   if (page >= pages) page = pages - 1;
   root.replaceChildren();
+  if (!filtered.length) {
+   const note = filterType === 'MATERIAL'
+    ? 'Raw materials are managed in the Stores Inventory register (0 items in this list).'
+    : 'No master records match the current filter.';
+   const emptyBox = el('p', 'empty', note);
+   emptyBox.style.cssText = 'grid-column:1 / -1;padding:18px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;color:#475569;';
+   root.append(emptyBox);
+   return;
+  }
   for (const g of filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) root.append(buildCard(g));
   if (pages > 1) {
    const pager = el('div', 'draft-actions'); pager.style.gridColumn = '1 / -1';
@@ -149,7 +158,6 @@
   } catch (e) { msg(e.message, true); }
  }
  find('refresh-factory-drafts')?.addEventListener('click', load);
- window.addEventListener('agiparel:factory-references-updated', load);
- document.addEventListener('agiparel-factory-evidence-updated', load);
+  document.addEventListener('agiparel-factory-evidence-updated', load);
  void load();
 })();
