@@ -1,7 +1,3 @@
-// Author: Sunil Jain, CyberinQ LLC
-// Package extract performs universal, source-preserving, bounded document text segmentation
-// across PDF, XLSX, legacy binary XLS (OLE2/BIFF8), ODS, DOCX, ODT, RTF, CSV, TSV, JSON, XML, HTML, TXT, and Images.
-// It does not assert that extracted text is an approved order, BOM, or factory fact.
 package extract
 
 import (
@@ -141,6 +137,20 @@ func (r *Result) add(kind string, locator any, content string) {
 	}
 }
 
+func (r *Result) addLinesBounded(s string) {
+	lineNo := 0
+	for len(s) > 0 && len(r.Segments) < MaxSegments {
+		lineNo++
+		idx := strings.IndexByte(s, '\n')
+		if idx < 0 {
+			r.add("LINE", map[string]any{"line": lineNo}, s)
+			break
+		}
+		r.add("LINE", map[string]any{"line": lineNo}, s[:idx])
+		s = s[idx+1:]
+	}
+}
+
 func Process(ctx context.Context, filename string, raw []byte) Result {
 	f, _ := Detect(filename, raw)
 	out := Result{Format: f, Status: "EXTRACTED", Segments: []Segment{}}
@@ -159,7 +169,7 @@ func Process(ctx context.Context, filename string, raw []byte) Result {
 		rd.Comma = comma
 		rd.FieldsPerRecord = -1
 		rd.LazyQuotes = true
-		for row := 1; row <= MaxSegments; row++ {
+		for row := 1; row <= MaxSegments && len(out.Segments) < MaxSegments; row++ {
 			cols, e := rd.Read()
 			if e == io.EOF {
 				break
@@ -173,20 +183,10 @@ func Process(ctx context.Context, filename string, raw []byte) Result {
 			out.add("ROW", map[string]any{"row": row}, string(b))
 		}
 	case "TEXT", "JSON", "XML":
-		for n, line := range strings.Split(string(raw), "\n") {
-			if n >= MaxSegments {
-				break
-			}
-			out.add("LINE", map[string]any{"line": n + 1}, line)
-		}
+		out.addLinesBounded(string(raw))
 	case "HTML", "RTF":
 		cleaned := stripMarkupOrRTF(f, string(raw))
-		for n, line := range strings.Split(cleaned, "\n") {
-			if n >= MaxSegments {
-				break
-			}
-			out.add("LINE", map[string]any{"line": n + 1}, line)
-		}
+		out.addLinesBounded(cleaned)
 	case "XLSX", "DOCX", "ODS", "ODT":
 		if e := extractOffice(&out, raw); e != nil {
 			out.Status = "PARTIAL"
@@ -230,7 +230,7 @@ func Process(ctx context.Context, filename string, raw []byte) Result {
 			data = data[:12<<20]
 		}
 		for p, page := range strings.Split(string(data), "\f") {
-			if p >= 500 {
+			if p >= 500 || len(out.Segments) >= MaxSegments {
 				out.Status = "PARTIAL"
 				out.Explanation = "PDF exceeded 500 extracted pages"
 				break
@@ -796,14 +796,22 @@ func extractOLE2WorkbookStream(data []byte) ([]byte, error) {
 		}
 	}
 	readChain := func(start uint32, maxBytes int) []byte {
+		if maxBytes > maxDecodedXML {
+			maxBytes = maxDecodedXML
+		}
 		var buf bytes.Buffer
 		cur := start
-		for steps := 0; cur < 0xFFFFFFFE && int(cur) < len(fat) && buf.Len() < maxBytes && steps < 60000; steps++ {
+		maxSteps := (maxBytes / sectorSize) + 2
+		for steps := 0; cur < 0xFFFFFFFE && int(cur) < len(fat) && buf.Len() < maxBytes && steps < maxSteps; steps++ {
 			pos := int(cur+1) * sectorSize
 			if pos < 0 || pos+sectorSize > len(data) {
 				break
 			}
-			buf.Write(data[pos : pos+sectorSize])
+			chunk := data[pos : pos+sectorSize]
+			if rem := maxBytes - buf.Len(); rem < len(chunk) {
+				chunk = chunk[:rem]
+			}
+			buf.Write(chunk)
 			cur = fat[cur]
 		}
 		return buf.Bytes()
@@ -822,7 +830,7 @@ func extractOLE2WorkbookStream(data []byte) ([]byte, error) {
 			if streamSize > maxDecodedXML {
 				streamSize = maxDecodedXML
 			}
-			stream := readChain(startSec, streamSize+sectorSize)
+			stream := readChain(startSec, streamSize)
 			if len(stream) > streamSize {
 				stream = stream[:streamSize]
 			}

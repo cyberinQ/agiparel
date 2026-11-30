@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// CheckpointWatermark models the durable Parquet state emitted by aerolake-agentd.
 type CheckpointWatermark struct {
 	TableName                string `json:"table_name"`
 	LastCompactedSequence    uint64 `json:"last_compacted_sequence"`
@@ -20,21 +24,28 @@ type CheckpointWatermark struct {
 	TotalCompactedRows       uint64 `json:"total_compacted_rows"`
 }
 
-// FlightProducer manages the client stream and watermark safety assertions.
 type FlightProducer struct {
 	endpoint string
 	conn     *grpc.ClientConn
 	mu       sync.Mutex
 }
 
-// NewFlightProducer creates a new managed flight producer client.
 func NewFlightProducer(endpoint string) *FlightProducer {
 	return &FlightProducer{
 		endpoint: endpoint,
 	}
 }
 
-// Connect dials the aerolake gRPC Arrow Flight endpoint with a fail-closed timeout.
+func resolveFlightCredentials() (credentials.TransportCredentials, error) {
+	if caPath := strings.TrimSpace(os.Getenv("AEROLAKE_FLIGHT_TLS_CA_CERT")); caPath != "" {
+		return credentials.NewClientTLSFromFile(caPath, strings.TrimSpace(os.Getenv("AEROLAKE_FLIGHT_TLS_SERVER_NAME")))
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("AEROLAKE_ALLOW_INSECURE_FLIGHT")), "true") {
+		return insecure.NewCredentials(), nil
+	}
+	return credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12}), nil
+}
+
 func (p *FlightProducer) Connect(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -43,22 +54,35 @@ func (p *FlightProducer) Connect(ctx context.Context) error {
 		return nil
 	}
 
+	creds, err := resolveFlightCredentials()
+	if err != nil {
+		return fmt.Errorf("aerolake flight tls configuration error: %w", err)
+	}
+
+	conn, err := grpc.NewClient(p.endpoint, grpc.WithTransportCredentials(creds))
+	if err != nil {
+		return fmt.Errorf("aerolake flight client init failed for %s: %w", p.endpoint, err)
+	}
+
 	dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	conn, err := grpc.DialContext(dialCtx, p.endpoint,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithBlock(),
-	)
-	if err != nil {
-		return fmt.Errorf("aerolake flight unreachable at %s: %w", p.endpoint, err)
+	conn.Connect()
+	for {
+		state := conn.GetState()
+		if state == connectivity.Ready {
+			break
+		}
+		if !conn.WaitForStateChange(dialCtx, state) {
+			_ = conn.Close()
+			return fmt.Errorf("aerolake flight unreachable at %s: %w", p.endpoint, dialCtx.Err())
+		}
 	}
 
 	p.conn = conn
 	return nil
 }
 
-// Close tears down active connection handles cleanly.
 func (p *FlightProducer) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -71,7 +95,6 @@ func (p *FlightProducer) Close() error {
 	return nil
 }
 
-// VerifyWatermarkGuard ensures local pruning does not advance past aerolake's durable Parquet timestamp.
 func (p *FlightProducer) VerifyWatermarkGuard(localPruneBefore time.Time, rawWatermarkJSON []byte) error {
 	if len(rawWatermarkJSON) == 0 || string(rawWatermarkJSON) == "{}" {
 		return fmt.Errorf("fail-closed: aerolake has not yet committed any durable parquet chunks")
@@ -96,7 +119,6 @@ func (p *FlightProducer) VerifyWatermarkGuard(localPruneBefore time.Time, rawWat
 	return nil
 }
 
-// CheckSocketLive probes whether the port listener is bound before streaming.
 func (p *FlightProducer) CheckSocketLive(timeout time.Duration) bool {
 	conn, err := net.DialTimeout("tcp", p.endpoint, timeout)
 	if err != nil {

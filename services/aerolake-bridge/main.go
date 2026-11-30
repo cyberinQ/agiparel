@@ -1,4 +1,3 @@
-// Author: Sunil Jain, 2026-11-12 — Fail-closed Aerolake diagnostics; block unsafe telemetry pruning.
 package main
 
 import (
@@ -6,7 +5,9 @@ import (
 	"database/sql"
 	"log"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -53,7 +54,6 @@ func loadConfig() Config {
 		pollInterval = 30
 	}
 
-	// Default must be safe even when an installer omits a variable.
 	killSwitch := os.Getenv("AEROLAKE_PRUNING_KILL_SWITCH") != "false"
 
 	return Config{
@@ -74,15 +74,25 @@ func main() {
 
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("[aerolake-bridge] Fatal: Failed to connect to PostgreSQL: %v", err)
+		log.Fatalf("[aerolake-bridge] Fatal: Failed to configure PostgreSQL client: %v", err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(5 * time.Minute)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
+	if err := db.PingContext(pingCtx); err != nil {
+		pingCancel()
+		log.Fatalf("[aerolake-bridge] Fatal: Failed to connect to PostgreSQL: %v", err)
+	}
+	pingCancel()
 
 	producer := NewFlightProducer(cfg.AerolakeEndpoint)
 	defer producer.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	ticker := time.NewTicker(time.Duration(cfg.PollIntervalSec) * time.Second)
 	defer ticker.Stop()
@@ -90,7 +100,7 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Println("[aerolake-bridge] Terminating bridge service loop")
+			log.Println("[aerolake-bridge] Terminating bridge service loop cleanly")
 			return
 		case <-ticker.C:
 			runCycle(db, producer, cfg)
@@ -98,10 +108,6 @@ func main() {
 	}
 }
 
-// runCycle is deliberately non-destructive in v50. A TCP listener is not a
-// durable Parquet watermark. Even explicit disabling of the kill switch cannot
-// authorize deletion until an authenticated, table-bound checkpoint verifier,
-// persisted replay evidence and rollback tests are implemented.
 func runCycle(db *sql.DB, producer *FlightProducer, cfg Config) {
 	if cfg.KillSwitch {
 		log.Println("[aerolake-bridge] Retention is OFF (default safe setting).")
