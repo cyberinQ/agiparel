@@ -26,7 +26,7 @@ function extractFileStyleAndRole(name=''){
  const u=String(name).toUpperCase();
  const norm=u.replace(/[_\s().-]+/g,' ');
  let role='OTHER';
- if(/\b(01 MACHINE|MACHINE ROSTER|02 WORKFORCE|SKILLS MATRIX|03 OPERATION BULLETIN RATES|04 RAW MATERIAL)/.test(norm))role='PLANT_MASTER';
+ if(/\b(01 MACHINE|MACHINE ROSTER|02 WORKFORCE|SKILLS MATRIX|03 OPERATION BULLETIN RATES|04 RAW MATERIAL|SYNTHETIC FACTORY|FACTORY SETUP)\b/.test(norm))role='PLANT_MASTER';
  else if(norm.includes('PO SHEET')||norm.includes('PURCHASE ORDER')||norm.includes('BUYER PO'))role='ANCHOR_PO';
  else if(` ${norm} `.includes(' OB ')||norm.includes('OPERATION BULLETIN')||(u.endsWith('.XLSX')&&(norm.includes('45PW')||norm.includes('PRINT')||norm.includes('SOLID'))))role='OPERATION_BULLETIN';
  else if(norm.includes('TECH PACK')||norm.includes('SAMPLE ENGLISH')||norm.includes('SPEC'))role='TECH_PACK';
@@ -68,11 +68,10 @@ function syncScopedBOMOptions(selectedPOId, showAll=false){
 async function loadSources(){
  try{
   const out=await api('/api/v1/documents');
-  sources=(out.items||[]).filter(x=>['EXTRACTED','PARTIAL'].includes(x.status));
-  // Sort PO / Order files to the top of #po-source, and hide Plant Master CSVs unless no other files exist.
-  const orderFiles=sources.filter(x=>extractFileStyleAndRole(x.filename).role!=='PLANT_MASTER');
-  const poList=orderFiles.length?orderFiles:sources;
-  poList.sort((a,b)=>{
+  const allReady=(out.items||[]).filter(x=>x.current_version!==false && ['EXTRACTED','PARTIAL'].includes(x.status));
+  // Strictly exclude Chapter 01 factory setup / master CSVs from Chapter 02 buyer order dropdowns
+  sources=allReady.filter(x=>extractFileStyleAndRole(x.filename).role!=='PLANT_MASTER');
+  const poList=[...sources].sort((a,b)=>{
    const ra=extractFileStyleAndRole(a.filename).role==='ANCHOR_PO'?0:1;
    const rb=extractFileStyleAndRole(b.filename).role==='ANCHOR_PO'?0:1;
    return ra-rb;
@@ -83,7 +82,16 @@ async function loadSources(){
    opt($('po-source'),item.id,prefix+item.filename);
   }
   for(const item of sources)opt($('bom-source'),item.id,item.filename);
+  if(!sources.length){
+   report('load-message','No buyer PO or tech pack uploaded yet. Click "Upload records ↗" to upload your PO and Tech Pack.');
+   return;
+  }
   if(sources.length===1){$('po-source').value=sources[0].id;$('bom-source').value=sources[0].id;}
+  const primaryPO=poList.find(x=>extractFileStyleAndRole(x.filename).role==='ANCHOR_PO')||poList[0];
+  if(primaryPO){
+   $('po-source').value=primaryPO.id;
+   syncScopedBOMOptions(primaryPO.id,false);
+  }
   // Check if user clicked "Check <Style> in Chapter 02" from Chapter 10
   if(typeof window!=='undefined'&&window.sessionStorage){
    try{
