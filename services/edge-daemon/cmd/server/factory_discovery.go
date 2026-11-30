@@ -583,37 +583,11 @@ func (s *EdgeServer) handleFactoryImportDocument(w http.ResponseWriter, r *http.
 	defer tx.Rollback()
 
 	var filename string
-	e = tx.QueryRowContext(ctx, `SELECT filename FROM document_sources_v65 WHERE tenant_id=$1 AND id=$2`, tenant, req.DocumentID).Scan(&filename)
+	var rawBytes []byte
+	e = tx.QueryRowContext(ctx, `SELECT filename, original FROM document_sources_v65 WHERE tenant_id=$1 AND id=$2`, tenant, req.DocumentID).Scan(&filename, &rawBytes)
 	if e != nil {
 		http.Error(w, "Uploaded source document not found in this tenant", 404)
 		return
-	}
-
-	// Reconstruct content from extracted segments or staging disk file
-	var rawBytes []byte
-	for _, candidate := range []string{
-		"/app/data/staging/docs/" + req.DocumentID + "/" + filename,
-		"/app/data/staging/docs/" + filename,
-	} {
-		if b, readErr := readBoundedSourceFile(candidate, 2*1024*1024); readErr == nil && len(b) > 0 {
-			rawBytes = b
-			break
-		}
-	}
-	if len(rawBytes) == 0 {
-		segRows, qErr := tx.QueryContext(ctx, `SELECT content FROM document_segments_v65 WHERE tenant_id=$1 AND document_id=$2 ORDER BY ordinal ASC`, tenant, req.DocumentID)
-		if qErr == nil {
-			var buf bytes.Buffer
-			for segRows.Next() {
-				var c string
-				if segRows.Scan(&c) == nil {
-					buf.WriteString(c)
-					buf.WriteByte('\n')
-				}
-			}
-			segRows.Close()
-			rawBytes = buf.Bytes()
-		}
 	}
 	if len(rawBytes) == 0 {
 		http.Error(w, "Source document content is empty or unreadable", 400)
