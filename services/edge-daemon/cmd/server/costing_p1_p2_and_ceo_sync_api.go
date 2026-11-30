@@ -54,6 +54,10 @@ func (s *EdgeServer) handleCostingCutTagPreviewV53(w http.ResponseWriter, r *htt
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_CUTTAG_PREVIEW_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT colour, size, upc, qty
@@ -162,6 +166,10 @@ func (s *EdgeServer) handleCostingCartonPreviewV53(w http.ResponseWriter, r *htt
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_CARTON_PREVIEW_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT colour, size, upc, qty
@@ -298,6 +306,12 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "merchandiser", "COSTING_SCENARIO_V1", "")
+	if authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
+	_ = actor
 	var req struct {
 		SheetID      string `json:"sheet_id"`
 		VersionNo    int    `json:"version_no"`
@@ -380,6 +394,10 @@ func (s *EdgeServer) handleCostingSamplingTNAV53(w http.ResponseWriter, r *http.
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "merchandiser", "COSTING_SAMPLING_TNA_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	var ordDate, cutDate time.Time
 	err = tx.QueryRowContext(ctx, `
@@ -481,6 +499,10 @@ func (s *EdgeServer) handleCostingOCRVarianceV53(w http.ResponseWriter, r *http.
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_OCR_VARIANCE_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
 		return
 	}
 	var req struct {
@@ -591,6 +613,10 @@ func (s *EdgeServer) handleFactoryToCloudSyncV53(w http.ResponseWriter, r *http.
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "factory.manage", "edge_sync_agent", "FACTORY_CLOUD_SYNC_V1", req.FactoryID); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	accepted := 0
 	duplicates := 0
@@ -672,6 +698,10 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 	defer tx.Rollback()
 
 	if r.Method == http.MethodPost {
+		if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "factory_planner", "CEO_STAGE_PLAN_V1", ""); authErr != nil {
+			docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+			return
+		}
 		var req struct {
 			FactoryID           string `json:"factory_id"`
 			FactoryName         string `json:"factory_name"`

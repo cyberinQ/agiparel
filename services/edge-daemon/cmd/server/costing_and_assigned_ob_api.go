@@ -50,9 +50,8 @@ func (s *EdgeServer) appendCostingAudit(ctx context.Context, tx *sql.Tx, tenant,
 }
 
 func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Request) {
-	tenant, err := intakeTenant()
-	if err != nil || s.db == nil {
-		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+	tenant, ok := sop2Ready(s, w)
+	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -147,6 +146,11 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 	if !candidateJSONBody(w, r, 262144, &req) {
 		return
 	}
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "orders.manage", "merchandiser", "COSTING_DRAFT_V1", req.ActorID)
+	if !authOK {
+		return
+	}
+	req.ActorID = actor
 	ordDate, err1 := time.Parse("2006-01-02", req.OrderDate)
 	shipDate, err2 := time.Parse("2006-01-02", req.RequestedShipDate)
 	tentDate, err3 := time.Parse("2006-01-02", req.TentativeConfirmationDate)
@@ -229,7 +233,11 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	actor := nonEmptyOr(strings.TrimSpace(req.ActorID), "merchandiser")
+	actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_DRAFT_V1", req.ActorID)
+	if authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 	var sheetID string
 	var verNo int
 	err = tx.QueryRowContext(ctx, `
@@ -407,6 +415,10 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_PREVIEW_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	var sheetID, unitID string
 	var ordDate, shipDate time.Time
@@ -606,6 +618,10 @@ func (s *EdgeServer) handleCostingReplanV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "planning_lead", "COSTING_REPLAN_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	bPart, err := json.Marshal(req.Participants)
 	if err != nil {
@@ -662,6 +678,12 @@ func (s *EdgeServer) handleCostingSubmitV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_SUBMIT_V1", req.ActorID)
+	if authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
+	req.ActorID = actor
 
 	var sheetID, obState, verdict string
 	var isStale bool
@@ -753,6 +775,12 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	approver, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "factory_head", "COSTING_DECIDE_V1", req.ApproverID)
+	if authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
+	req.ApproverID = approver
 
 	var sheetID, unitID string
 	var verNo, totalQty int
@@ -843,6 +871,12 @@ func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer tx.Rollback()
+	actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_CONFIRM_V1", req.ActorID)
+	if authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
+	req.ActorID = actor
 
 	var sheetID, poRef, styleID, buyerID, runID, verdict string
 	var isStale bool
@@ -980,6 +1014,11 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "ie_lead", "ASSIGNED_OB_WRITE_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
+
 	var req struct {
 		UnitID       string `json:"unit_id"`
 		POID         string `json:"po_id"`
@@ -1087,6 +1126,10 @@ func (s *EdgeServer) handleAssignedOBPieceScanoutV52(w http.ResponseWriter, r *h
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "sewing.complete", "sewing_operator", "ASSIGNED_OB_SCANOUT_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	var status string
 	var comp, tgt int
@@ -1178,6 +1221,10 @@ func (s *EdgeServer) handleWorkstationStoppageV52(w http.ResponseWriter, r *http
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "sewing.complete", "line_supervisor", "WORKSTATION_STOPPAGE_V1", req.OperatorID); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	var id string
 	err = tx.QueryRowContext(ctx, `
@@ -1307,6 +1354,10 @@ func (s *EdgeServer) handleOutsideProcessChallanV52(w http.ResponseWriter, r *ht
 		return
 	}
 	defer tx.Rollback()
+	if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "jobwork.outward", "jobwork_incharge", "OUTSIDE_PROCESS_CHALLAN_V1", ""); authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
 
 	var id string
 	err = tx.QueryRowContext(ctx, `
@@ -1360,6 +1411,12 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 		return
 	}
 	defer tx.Rollback()
+	actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "stores.move", "store_operator", "ROLL_TAG_INTERVAL_V1", req.ActorID)
+	if authErr != nil {
+		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
+		return
+	}
+	req.ActorID = actor
 
 	epc := strings.ToUpper(strings.TrimSpace(req.EPCHex))
 	if strings.ToUpper(req.Action) == "RELEASE" {

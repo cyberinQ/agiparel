@@ -23,6 +23,25 @@ func sop2RequirePOST(w http.ResponseWriter, r *http.Request) bool {
 	return sop2WriteEnabled(w)
 }
 
+func (s *EdgeServer) sop2AuthorizeTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	w http.ResponseWriter,
+	r *http.Request,
+	tenant string,
+	permission string,
+	role string,
+	challenge string,
+	fallbackActor string,
+) (string, bool) {
+	actor, code, err := s.authorizeV55Write(ctx, tx, r, tenant, permission, role, challenge, fallbackActor)
+	if err != nil {
+		docJSON(w, code, map[string]string{"error": err.Error()})
+		return "", false
+	}
+	return actor, true
+}
+
 func (s *EdgeServer) handleSOP2RollOverride(w http.ResponseWriter, r *http.Request) {
 	if !sop2RequirePOST(w, r) {
 		return
@@ -54,6 +73,11 @@ func (s *EdgeServer) handleSOP2RollOverride(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "stores.move", "store_incharge", "SOP2_ROLL_OVERRIDE_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var dbRoll, decision string
 	err = tx.QueryRowContext(ctx, `
@@ -124,6 +148,11 @@ func (s *EdgeServer) handleSOP2CommitRollAllocations(w http.ResponseWriter, r *h
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_COMMIT_ROLLS_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	for _, a := range in.Allocations {
 		// §3: Verify mandatory inspection (ACCEPTED/PASS or manual override) for shell fabric
@@ -209,6 +238,11 @@ func (s *EdgeServer) handleSOP2StyleSettings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_STYLE_SETTINGS_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var lastVer int
 	_ = tx.QueryRowContext(ctx, `
@@ -290,6 +324,11 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_CUT_PLANS_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var targetID string
 	var targetVer int
@@ -490,6 +529,11 @@ func (s *EdgeServer) handleSOP2PersistSchedule(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_SCHEDULE_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var ver int
 	_ = tx.QueryRowContext(ctx, `
@@ -551,6 +595,11 @@ func (s *EdgeServer) handleSOP2NFCPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_NFC_POOL_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var latestStatus string
 	err = tx.QueryRowContext(ctx, `
@@ -637,6 +686,11 @@ func (s *EdgeServer) handleSOP2NFCHandovers(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_NFC_HANDOVER_V1", in.CuttingReceiverBy)
+	if !authOK {
+		return
+	}
+	in.CuttingReceiverBy = actor
 
 	var id string
 	var deltaCards, deltaUHF int
@@ -685,6 +739,9 @@ func (s *EdgeServer) handleSOP2ConfirmMarriages(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer tx.Rollback()
+	if _, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_CONFIRM_MARRIAGES_V1", ""); !authOK {
+		return
+	}
 
 	for _, pair := range in.Pairs {
 		a, b := pair.Left, pair.Right
@@ -740,6 +797,9 @@ func (s *EdgeServer) handleSOP2SewingJoin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
+	if _, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_SEWING_JOIN_V1", ""); !authOK {
+		return
+	}
 
 	var label1, label2 string
 	if err = tx.QueryRowContext(ctx, `SELECT sub_bundle_code FROM cut_sop2_nfc_pool_events_v54 WHERE tenant_id=$1 AND nfc_uid=$2 AND status='BOUND' ORDER BY created_at DESC LIMIT 1`, tenant, in.FirstNFCUID).Scan(&label1); err != nil {
@@ -810,6 +870,11 @@ func (s *EdgeServer) handleSOP2LineStock(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_LINE_STOCK_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	colour := nonEmptyOr(in.ColourCode, "ALL")
 	_, err = tx.ExecContext(ctx, `
@@ -863,6 +928,11 @@ func (s *EdgeServer) handleSOP2BundleIssues(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_BUNDLE_ISSUES_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	if in.Action == "ISSUE" {
 		audit, err := sop2.VerifyFamily(in.SubBundles, in.Marriage, in.Scanned)
@@ -968,6 +1038,11 @@ func (s *EdgeServer) handleSOP2Recuts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_RECUTS_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var id string
 	err = tx.QueryRowContext(ctx, `
@@ -1021,6 +1096,11 @@ func (s *EdgeServer) handleSOP2PersistReconcile(w http.ResponseWriter, r *http.R
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", "cutting_master", "SOP2_RECONCILE_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	var spreadPtr any
 	if cutDraftUUID.MatchString(in.SpreadID) {
@@ -1082,6 +1162,11 @@ func (s *EdgeServer) handleSOP2ChangeRequests(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "cutting.release", in.ApproverRole, "SOP2_CHANGE_REQUEST_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	if in.Action == "RAISE" {
 		if len(in.AffectedRoles) == 0 || len(strings.TrimSpace(in.Reason)) < 12 {
@@ -1207,6 +1292,11 @@ func (s *EdgeServer) handleSOP2SewingPlanChanged(w http.ResponseWriter, r *http.
 		return
 	}
 	defer tx.Rollback()
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "planning.approve", "planning_lead", "SOP2_SEWING_PLAN_CHANGED_V1", in.ActorNote)
+	if !authOK {
+		return
+	}
+	in.ActorNote = actor
 
 	rolesJSON, _ := json.Marshal(roles)
 	h := sop2Hash(in)

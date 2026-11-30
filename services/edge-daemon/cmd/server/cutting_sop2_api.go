@@ -111,6 +111,12 @@ func sop2Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func sop2Ready(s *EdgeServer, w http.ResponseWriter) (string, bool) {
 	tenant, err := intakeTenant()
+	if err != nil && v55SignedActorRequired() {
+		cand := strings.TrimSpace(os.Getenv("AGIPAREL_OPERATOR_TENANT"))
+		if checkCode("AGIPAREL_OPERATOR_TENANT", cand, 64) == nil {
+			tenant, err = cand, nil
+		}
+	}
 	if err != nil || s.db == nil {
 		docJSON(w, 503, map[string]string{"error": "SOP2_REQUIRES_DEVELOPMENT_TENANT_AND_DATABASE"})
 		return "", false
@@ -119,7 +125,11 @@ func sop2Ready(s *EdgeServer, w http.ResponseWriter) (string, bool) {
 }
 
 func sop2WriteEnabled(w http.ResponseWriter) bool {
-	if os.Getenv("ENV") != "development" || os.Getenv("AGIPAREL_CUT_SOP2_WRITES_ENABLED") != "true" {
+	if os.Getenv("AGIPAREL_CUT_SOP2_WRITES_ENABLED") != "true" {
+		docJSON(w, 403, map[string]string{"error": "SOP2_WRITES_DISABLED_PENDING_PRODUCTION_IDENTITY"})
+		return false
+	}
+	if os.Getenv("ENV") != "development" && !v55SignedActorRequired() {
 		docJSON(w, 403, map[string]string{"error": "SOP2_WRITES_DISABLED_PENDING_PRODUCTION_IDENTITY"})
 		return false
 	}
