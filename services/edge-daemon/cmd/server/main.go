@@ -212,13 +212,15 @@ func main() {
 	registerRFIDAndDossierRoutesV51(mux, server)
 	registerCostingAndShopfloorRoutesV52(mux, server)
 	registerCostingP1P2AndCEOSyncRoutesV53(mux, server)
-	mux.HandleFunc("/ceo-dashboard", func(w http.ResponseWriter, r *http.Request) {
+	ceoRedirect := func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		http.Redirect(w, r, "/static/ceo_dashboard.html", http.StatusFound)
-	})
+	}
+	mux.HandleFunc("/ceo", ceoRedirect)
+	mux.HandleFunc("/ceo-dashboard", ceoRedirect)
 	mux.HandleFunc("/costing", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

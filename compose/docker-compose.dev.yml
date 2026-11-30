@@ -72,6 +72,11 @@ services:
       AGIPAREL_OPERATOR_TENANT: ${AGIPAREL_OPERATOR_TENANT:-dev}
       # Dev-only SOP-2 immutable target/inspection preview; never production authority.
       AGIPAREL_CUT_SOP2_WRITES_ENABLED: ${AGIPAREL_CUT_SOP2_WRITES_ENABLED:-false}
+      # V55 Ed25519 FIDO2/WebAuthn signed actor assertion gate for mutating APIs.
+      AGIPAREL_REQUIRE_SIGNED_ACTOR: ${AGIPAREL_REQUIRE_SIGNED_ACTOR:-false}
+      AGIPAREL_ACTOR_ED25519_PUBKEY: ${AGIPAREL_ACTOR_ED25519_PUBKEY:-}
+      AGIPAREL_ACTOR_JWT_ISSUER: ${AGIPAREL_ACTOR_JWT_ISSUER:-}
+      AGIPAREL_ACTOR_JWT_AUDIENCE: ${AGIPAREL_ACTOR_JWT_AUDIENCE:-}
       # Only a fictional, browser-memory teaching flow; OFF by default.
       AGIPAREL_PUBLIC_CUTTER_DEMO_ENABLED: ${AGIPAREL_PUBLIC_CUTTER_DEMO_ENABLED:-false}
       # Safety bridge: the older Planning uploader must capture, not auto-merge.
