@@ -239,6 +239,30 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
 		http.Error(w, "Unable to record reference revision", 503)
 		return
 	}
+	// Keep Step 2 draft decision and live operational masters synchronized with Step 3 action
+	var dRev int
+	var dCur string
+	_ = tx.QueryRowContext(ctx, `SELECT revision, decision FROM factory_draft_decisions_v65b3 WHERE tenant_id=$1 AND entity_type=$2 AND entity_key=$3 ORDER BY revision DESC LIMIT 1`, tenant, req.EntityType, req.EntityKey).Scan(&dRev, &dCur)
+	targetDraftDecision := "VERIFY_DRAFT"
+	if req.Action == "WITHDRAW" {
+		targetDraftDecision = "NEEDS_CLARIFICATION"
+	}
+	if dCur != targetDraftDecision {
+		_, _ = tx.ExecContext(ctx, `INSERT INTO factory_draft_decisions_v65b3
+			(tenant_id,entity_type,entity_key,revision,candidate_id,decision,review_note,reviewed_by)
+			VALUES($1,$2,$3,$4,$5,$6,$7,'dev')`,
+			tenant, req.EntityType, req.EntityKey, dRev+1, req.CandidateID, targetDraftDecision, strings.TrimSpace(req.Note))
+	}
+	if req.Action == "WITHDRAW" {
+		if req.EntityType == "MACHINE" {
+			_, _ = tx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
+		} else if req.EntityType == "SKILL" {
+			workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
+			_, _ = tx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
+		}
+	}
+	_, _ = publishApprovedSetupToMasters(ctx, tx, tenant, "dev")
+
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Unable to commit reference revision", 503)
 		return

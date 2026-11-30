@@ -128,16 +128,15 @@
  <dialog id="approval-dialog" class="approval-dialog" aria-labelledby="approval-title">
   <div class="approval-dialog-top">
    <div>
-    <span class="section-kicker">ROSTERS &amp; REFERENCES</span>
-    <h2 id="approval-title">Scan &amp; Reconcile Files</h2>
-    <p>Extract rows from uploaded files, resolve any conflicts, and publish to operational masters.</p>
+    <h2 id="approval-title">Rosters &amp; Rate Sheets</h2>
+    <p class="muted">Approve, hold, or withdraw factory records across live masters.</p>
    </div>
    <button type="button" id="approval-close" class="icon-button" aria-label="Close review">×</button>
   </div>
   <div class="approval-dialog-body">
    <section class="candidate-area" id="document-discovery" aria-labelledby="candidate-title">
     <div class="section-heading">
-     <div><h2 id="candidate-title">1. Extract rows from file</h2></div>
+     <div><h2 id="candidate-title">1. Source Files</h2></div>
      <a href="/documents" class="btn secondary">Upload files ↗</a>
     </div>
     <div class="candidate-toolbar">
@@ -146,7 +145,7 @@
      <button class="btn primary" type="button" id="scan-factory-doc">Scan file</button>
      <button class="btn secondary" type="button" id="refresh-factory-candidates">Refresh</button>
     </div>
-    <p id="candidate-feedback" class="candidate-feedback" role="status" aria-live="polite">Select an uploaded CSV or PDF to extract rows.</p>
+    <p id="candidate-feedback" class="candidate-feedback" role="status" aria-live="polite"></p>
     <div class="candidate-grid">
      <section class="candidate-panel"><div class="candidate-panel-head"><h3>Extracted rows</h3><span id="candidate-count">—</span></div><div id="candidate-items" class="candidate-items"><p class="empty">No extracted rows yet.</p></div></section>
      <section class="candidate-panel"><div class="candidate-panel-head"><h3>Staged for approval</h3><span id="register-count">—</span></div><div id="register-items" class="candidate-items"><p class="empty">No staged rows yet.</p></div></section>
@@ -155,7 +154,7 @@
 
    <section class="draft-section" id="factory-drafts" aria-labelledby="factory-drafts-title">
     <div class="section-heading">
-     <div><h2 id="factory-drafts-title">2. Resolve conflicts</h2></div>
+     <div><h2 id="factory-drafts-title">2. Master Records</h2></div>
      <button class="btn secondary" type="button" id="refresh-factory-drafts">Refresh</button>
     </div>
     <div class="draft-summary"><span id="draft-count">Loading…</span></div>
@@ -165,7 +164,7 @@
 
    <section class="reference-section" id="factory-references" aria-labelledby="factory-references-title">
     <div class="section-heading">
-     <div><h2 id="factory-references-title">3. Publish to operational masters</h2></div>
+     <div><h2 id="factory-references-title">3. Live Baseline</h2></div>
      <button class="btn secondary" id="reference-refresh" type="button">Refresh</button>
     </div>
     <p class="candidate-feedback" id="reference-feedback" role="status" aria-live="polite"></p>

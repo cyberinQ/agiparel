@@ -327,6 +327,31 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 		http.Error(w, "Unable to record draft decision", 503)
 		return
 	}
+	// Sync Step 3 reference state & live operational masters when a draft is withdrawn/held
+	if req.Decision == "NEEDS_CLARIFICATION" {
+		var refRev int
+		var refAction, refCand string
+		var refDraftRev int
+		var refAttrs []byte
+		var refBasis string
+		refErr := tx.QueryRowContext(ctx, `SELECT revision, action, candidate_id, draft_revision, attributes, COALESCE(rate_basis,'')
+			FROM factory_reference_versions_v65b4 WHERE tenant_id=$1 AND entity_type=$2 AND entity_key=$3
+			ORDER BY revision DESC LIMIT 1`, tenant, req.EntityType, req.EntityKey).Scan(&refRev, &refAction, &refCand, &refDraftRev, &refAttrs, &refBasis)
+		if refErr == nil && refAction == "PUBLISH" {
+			_, _ = tx.ExecContext(ctx, `INSERT INTO factory_reference_versions_v65b4
+				(tenant_id,entity_type,entity_key,revision,action,candidate_id,draft_revision,attributes,rate_basis,reviewer_note,reviewed_by)
+				VALUES($1,$2,$3,$4,'WITHDRAW',$5,$6,$7::jsonb,NULLIF($8,''),$9,'dev')`,
+				tenant, req.EntityType, req.EntityKey, refRev+1, refCand, refDraftRev, string(refAttrs), refBasis, strings.TrimSpace(req.Note))
+		}
+		if req.EntityType == "MACHINE" {
+			_, _ = tx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
+		} else if req.EntityType == "SKILL" {
+			workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
+			_, _ = tx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
+		}
+	}
+	_, _ = publishApprovedSetupToMasters(ctx, tx, tenant, "dev")
+
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Unable to commit draft decision", 503)
 		return
