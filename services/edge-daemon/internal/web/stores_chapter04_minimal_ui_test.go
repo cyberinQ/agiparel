@@ -15,7 +15,7 @@ func TestChapter04MinimalFabricStore(t *testing.T) {
 	html := string(raw)
 	for _, required := range []string{
 		`data-ag-phase="stores"`, `data-ag-simple-header="true"`,
-		`04 · FABRIC STORE`, `Know your fabric rolls.`, `id="passport-form"`,
+		`FABRIC STORE`, `Roll Inspection &amp; Pools`, `id="passport-form"`,
 		`id="roll-list"`, `id="passport-history"`, `id="message"`,
 		`id="observed"`, `id="passed"`, `id="held"`,
 		`id="verified"`, `id="reserved"`,

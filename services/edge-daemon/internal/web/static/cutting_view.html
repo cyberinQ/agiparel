@@ -41,6 +41,10 @@
       <label>Fabric SKU<input name="fabric_sku" maxlength="128" placeholder="Match buyer BOM" required></label></div>
     <div class="two"><label>Shade band<input name="shade_band" maxlength="32" placeholder="SHADE-A" required></label>
       <label>Planned plies (draft)<input name="reported_plies" type="number" min="1" max="210" placeholder="30" required></label></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0;">
+<label>Min Bundle Size (pcs)<input type="number" name="min_bundle_size" id="cut-min-bundle" min="1" value="10"></label>
+<label>Max Bundle Size (pcs)<input type="number" name="max_bundle_size" id="cut-max-bundle" min="1" value="25"></label>
+</div>
     <label>Plies per bundle group <small>Usually 20. The last group may be smaller.</small><input name="bundle_ply_group_size" type="number" min="1" max="210" value="20" required></label>
     <div class="two"><label>Marker length (mm)<input name="marker_length_mm" type="number" min="100" max="100000000" placeholder="6500" required></label>
       <label>Usable fabric width (mm)<input name="usable_width_mm" type="number" min="100" max="4000" placeholder="1450" required></label></div>
@@ -91,7 +95,45 @@
   <section><details class="ag-work-extra"><summary>See signed bundle reader checks</summary><h3>Bundle scan checks</h3><p class="hint">Only signed, strongly authenticated cutting-reader witnesses may register EPCs through the secure API. The dev login is read-only. Hardware RF presence is not verified by an operator signature alone.</p><div id="spread-scans" class="register">No signed bundle witnesses.</div></details></section></div>
   <p id="spread-message" role="status" aria-live="polite"></p>
  </section>
- <section class="panel detail" id="cut-release-workbench">
+ <section class="panel detail" id="sop2-bundle-nfc-panel" aria-label="Bundling, Marriages & Complete Issue">
+<div class="detail-head"><div><span class="eyebrow">STEP 3 · BUNDLING &amp; SEWING ISSUE</span><h2>NFC Marriage &amp; Complete Bundle Issue</h2></div></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:10px;">
+<div>
+<label>Sub-Bundle ID<input id="sop2-nfc-subbundle" placeholder="B-AG1023-01-M-004-LF"></label>
+<label>NFC Card UID<input id="sop2-nfc-uid" placeholder="04A2B19C881200"></label>
+<label>Action<select id="sop2-nfc-action"><option value="LINK">Link Card to Sub-Bundle</option><option value="REPLACE_FAULTY">Replace Faulty Card</option><option value="VENDOR_OUT">Vendor Challan Out</option><option value="VENDOR_IN">Vendor Return Scan</option><option value="LINE_RETURN">Line Card Return Tally</option></select></label>
+<button type="button" id="sop2-nfc-link-btn" style="margin-top:6px;">Record NFC Event</button>
+</div>
+<div>
+<label>Bundle Family ID<input id="sop2-issue-bundle" placeholder="FAM-AG1023-01-M-004"></label>
+<label>Part Marriages (Left:Right)<input id="sop2-marriage-pairs" placeholder="LEFT_POCKET:LEFT_FRONT,LEFT_SLEEVE:LEFT_FRONT"></label>
+<button type="button" class="secondary" id="sop2-marriage-confirm-btn" style="margin-top:6px;">Confirm Family Marriages</button>
+</div>
+<div>
+<label>Target Sewing Line<input id="sop2-issue-line" value="LINE-01"></label>
+<label>Scanned Sub-Bundle NFC UIDs (all required)<textarea id="sop2-issue-scans" rows="2" placeholder="Tap every sub-bundle card in family before issue"></textarea></label>
+<button type="button" id="sop2-issue-bundle-btn" style="margin-top:6px;">Issue Complete Bundle to Sewing</button>
+</div>
+</div>
+<p id="sop2-exec-msg" class="hint" role="status" aria-live="polite" style="margin-top:8px;">Partial bundle issue is blocked until 100% of family sub-bundles are scanned and married.</p>
+</section>
+
+<section class="panel detail" id="sop2-5way-reconcile-panel" aria-label="5-Way Roll Reconciliation">
+<div class="detail-head"><div><span class="eyebrow">ROLL BALANCE</span><h2>5-Way Roll Reconciliation (Every Cut)</h2></div></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px;">
+<label>Roll ID<input id="sop2-rec-roll" placeholder="ROLL-1001"></label>
+<label>Issued (m)<input id="sop2-rec-issued" type="number" step="0.001" placeholder="52.400"></label>
+<label>1. Plies Laid (m)<input id="sop2-rec-plies" type="number" step="0.001" placeholder="49.000"></label>
+<label>2. Recuts Used (m)<input id="sop2-rec-recuts" type="number" step="0.001" value="0.000"></label>
+<label>3. Short Lays (m)<input id="sop2-rec-shortlay" type="number" step="0.001" value="0.000"></label>
+<label>4. Returned Store (m)<input id="sop2-rec-return" type="number" step="0.001" value="0.000"></label>
+<label>5. Defect Cut-outs (m)<input id="sop2-rec-defect" type="number" step="0.001" value="0.000"></label>
+</div>
+<button type="button" id="sop2-reconcile-5way-btn" style="margin-top:8px;">Verify 5-Way Roll Balance</button>
+<p id="sop2-rec-msg" class="hint" role="status" aria-live="polite" style="margin-top:8px;">Formula: Issued = Plies + Recuts + Short Lays + Returned to Store + Defect Cut-outs.</p>
+</section>
+<script src="/static/sop2_floor_ui.js"></script>
+<section class="panel detail" id="cut-release-workbench">
   <div class="detail-head"><div><h2>Step 3 — Check bundles before sewing</h2>
    <p class="hint">Check reader records and approvals. A matching scan alone does not release bundles.</p></div>
    <button class="secondary" type="button" id="release-refresh">Refresh status</button></div>
