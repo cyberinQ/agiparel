@@ -1,0 +1,18 @@
+field_key,value,review_state,note
+factory.name,Apex Apparel Manufacturing Unit-02,CONFIRMED,Primary export woven & knit garment manufacturing plant
+factory.location,"Bengaluru, Karnataka",CONFIRMED,"Peenya Industrial Area Phase II, Unit 02"
+factory.product_types,"Woven trousers, chinos, Oxford dress shirts, and structured knit polo tops",CONFIRMED,Core export product lines
+machines.sewing_count,240,CONFIRMED,Active production floor sewing heads across 6 modular lines
+machines.capabilities,"Single-needle lockstitch (Juki DDL-9000C), 4-thread & 5-thread overlock, electronic bartack, keyhole & straight buttonhole, feed-off-the-arm, automatic pocket setter, CAD Gerber plotter & automatic spreader",CONFIRMED,Full woven & knit machine capability matrix
+machines.maintenance,232 operational on floor; 8 reserve/preventive maintenance spares in central mechanic bay; 96.7% fleet availability,CONFIRMED,Weekly TPM schedule active
+workforce.headcount,310,CONFIRMED,"240 sewing operators, 34 helpers/feeders, 22 inline/endline QC, 14 cutting/finishing/mechanics"
+workforce.skills,"Grade A critical-operation certified: waistband attachment, welt pocket, fly zipper, collar runstitch, sleeve set, and AQL 1.5/2.5 audit certified",CONFIRMED,Multi-skill matrix verified
+workforce.shifts,"Two shifts (Shift A: 06:00-14:30, Shift B: 14:30-23:00; 8.0 net production hours per shift)",CONFIRMED,Standard 6-day production roster
+materials.categories,"Woven cotton twill, stretch denim, poplin shirting, fusible interlining, YKK metal/coil zippers, corozo & resin buttons, core-spun sewing threads, woven main/care labels, and export polybags/cartons",CONFIRMED,All 9 core BOM categories tracked
+materials.stock_status,INSPECTED,CONFIRMED,100% 4-point ASTM D5430 fabric roll inspection and shade-band binning completed
+costs.currency,USD,CONFIRMED,Export buyer costing & standard minute valuation currency
+costs.labor_rate,2.8500,CONFIRMED,Direct operator & helper blended hourly wage + statutory benefits
+costs.overhead_rate,3.4000,CONFIRMED,"Factory power, maintenance, depreciation, and indirect supervision per production hour"
+calendar.shift_hours,8.0,CONFIRMED,Scheduled net productive hours per shift excluding meal break
+calendar.workdays_week,6,CONFIRMED,Monday through Saturday scheduled operating week
+quality.inspection_policy,"7-piece inline roving traffic-light audit every 2 hours per operation, 100% end-of-line measurement & visual check, and final pre-shipment AQL 1.5 Major / 2.5 Minor carton audit",CONFIRMED,Zero-defect gate before packing & SSCC sealing

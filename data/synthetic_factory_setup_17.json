@@ -1,0 +1,108 @@
+{
+  "document_type": "AGIPAREL_FACTORY_SETUP_BASELINE",
+  "version": "1.0",
+  "facts": [
+    {
+      "field_key": "factory.name",
+      "value": "Apex Apparel Manufacturing Unit-02",
+      "state": "CONFIRMED",
+      "note": "Primary export woven & knit garment manufacturing plant"
+    },
+    {
+      "field_key": "factory.location",
+      "value": "Bengaluru, Karnataka",
+      "state": "CONFIRMED",
+      "note": "Peenya Industrial Area Phase II, Unit 02"
+    },
+    {
+      "field_key": "factory.product_types",
+      "value": "Woven trousers, chinos, Oxford dress shirts, and structured knit polo tops",
+      "state": "CONFIRMED",
+      "note": "Core export product lines"
+    },
+    {
+      "field_key": "machines.sewing_count",
+      "value": "240",
+      "state": "CONFIRMED",
+      "note": "Active production floor sewing heads across 6 modular lines"
+    },
+    {
+      "field_key": "machines.capabilities",
+      "value": "Single-needle lockstitch (Juki DDL-9000C), 4-thread & 5-thread overlock, electronic bartack, keyhole & straight buttonhole, feed-off-the-arm, automatic pocket setter, CAD Gerber plotter & automatic spreader",
+      "state": "CONFIRMED",
+      "note": "Full woven & knit machine capability matrix"
+    },
+    {
+      "field_key": "machines.maintenance",
+      "value": "232 operational on floor; 8 reserve/preventive maintenance spares in central mechanic bay; 96.7% fleet availability",
+      "state": "CONFIRMED",
+      "note": "Weekly TPM schedule active"
+    },
+    {
+      "field_key": "workforce.headcount",
+      "value": "310",
+      "state": "CONFIRMED",
+      "note": "240 sewing operators, 34 helpers/feeders, 22 inline/endline QC, 14 cutting/finishing/mechanics"
+    },
+    {
+      "field_key": "workforce.skills",
+      "value": "Grade A critical-operation certified: waistband attachment, welt pocket, fly zipper, collar runstitch, sleeve set, and AQL 1.5/2.5 audit certified",
+      "state": "CONFIRMED",
+      "note": "Multi-skill matrix verified"
+    },
+    {
+      "field_key": "workforce.shifts",
+      "value": "Two shifts (Shift A: 06:00-14:30, Shift B: 14:30-23:00; 8.0 net production hours per shift)",
+      "state": "CONFIRMED",
+      "note": "Standard 6-day production roster"
+    },
+    {
+      "field_key": "materials.categories",
+      "value": "Woven cotton twill, stretch denim, poplin shirting, fusible interlining, YKK metal/coil zippers, corozo & resin buttons, core-spun sewing threads, woven main/care labels, and export polybags/cartons",
+      "state": "CONFIRMED",
+      "note": "All 9 core BOM categories tracked"
+    },
+    {
+      "field_key": "materials.stock_status",
+      "value": "INSPECTED",
+      "state": "CONFIRMED",
+      "note": "100% 4-point ASTM D5430 fabric roll inspection and shade-band binning completed"
+    },
+    {
+      "field_key": "costs.currency",
+      "value": "USD",
+      "state": "CONFIRMED",
+      "note": "Export buyer costing & standard minute valuation currency"
+    },
+    {
+      "field_key": "costs.labor_rate",
+      "value": "2.8500",
+      "state": "CONFIRMED",
+      "note": "Direct operator & helper blended hourly wage + statutory benefits"
+    },
+    {
+      "field_key": "costs.overhead_rate",
+      "value": "3.4000",
+      "state": "CONFIRMED",
+      "note": "Factory power, maintenance, depreciation, and indirect supervision per production hour"
+    },
+    {
+      "field_key": "calendar.shift_hours",
+      "value": "8.0",
+      "state": "CONFIRMED",
+      "note": "Scheduled net productive hours per shift excluding meal break"
+    },
+    {
+      "field_key": "calendar.workdays_week",
+      "value": "6",
+      "state": "CONFIRMED",
+      "note": "Monday through Saturday scheduled operating week"
+    },
+    {
+      "field_key": "quality.inspection_policy",
+      "value": "7-piece inline roving traffic-light audit every 2 hours per operation, 100% end-of-line measurement & visual check, and final pre-shipment AQL 1.5 Major / 2.5 Minor carton audit",
+      "state": "CONFIRMED",
+      "note": "Zero-defect gate before packing & SSCC sealing"
+    }
+  ]
+}

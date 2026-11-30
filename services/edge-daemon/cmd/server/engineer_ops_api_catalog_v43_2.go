@@ -42,6 +42,7 @@ var engineerOpsRegisteredAPIPathsV43_2 = []string{
 	"/api/v1/factory-onboarding/draft-masters",
 	"/api/v1/factory-onboarding/draft-masters/review",
 	"/api/v1/factory-onboarding/facts",
+	"/api/v1/factory-onboarding/import-document",
 	"/api/v1/factory-onboarding/proposed-register",
 	"/api/v1/factory-onboarding/reference-masters",
 	"/api/v1/factory-onboarding/reference-masters/revise",

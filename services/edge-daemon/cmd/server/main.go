@@ -253,6 +253,7 @@ func main() {
 	mux.HandleFunc("/factory-setup", server.handleFactorySetup)
 	mux.HandleFunc("/api/v1/factory-onboarding", server.handleFactoryDiscovery)
 	mux.HandleFunc("/api/v1/factory-onboarding/facts", server.handleFactoryFact)
+	mux.HandleFunc("/api/v1/factory-onboarding/import-document", server.handleFactoryImportDocument)
 	// Gate 06.5-B2: source-anchored proposals, explicit review, no operational writes.
 	mux.HandleFunc("/api/v1/factory-onboarding/candidates", server.handleFactoryCandidates)
 	mux.HandleFunc("/api/v1/factory-onboarding/candidates/scan", server.handleFactoryCandidateScan)

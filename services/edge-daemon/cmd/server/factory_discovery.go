@@ -5,10 +5,13 @@ package main
 
 import (
 	"context"
+	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -516,5 +519,244 @@ func (s *EdgeServer) getFactoryDiscovery(w http.ResponseWriter, r *http.Request)
 		"next_questions":        factoryGuidedQuestions(facts),
 		"allowed_now":           []string{"upload_documents", "explore_demo", "stage_buyer_documents"},
 		"production_authorized": false,
+	})
+}
+
+
+func readBoundedSourceFile(path string, maxBytes int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() > maxBytes {
+		return nil, errors.New("unreadable or oversized file")
+	}
+	return os.ReadFile(path)
+}
+
+
+// handleFactoryImportDocument parses an uploaded CSV or JSON factory setup file
+// (uploaded via Chapter 10 /documents) and populates the 17+ Chapter 01 baseline
+// facts with source_document_id provenance, publishing them to operational masters
+// while preserving per-field manual revision overrides by authorized managers.
+func (s *EdgeServer) handleFactoryImportDocument(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api/v1/factory-onboarding/import-document" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Method not allowed", 405)
+		return
+	}
+	tenant, e := intakeTenant()
+	if e != nil {
+		http.Error(w, "Development tenant is not configured", 503)
+		return
+	}
+	if s.db == nil {
+		http.Error(w, "PostgreSQL unavailable", 503)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	var req struct {
+		DocumentID string `json:"document_id"`
+		Mode       string `json:"mode"` // "ALL" (default) or "FILL_MISSING"
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid import request JSON", 400)
+		return
+	}
+	req.DocumentID = strings.TrimSpace(req.DocumentID)
+	if len(req.DocumentID) != 36 || !strings.HasPrefix(req.DocumentID, "DOC-") {
+		http.Error(w, "Valid source document_id is required", 400)
+		return
+	}
+	if req.Mode == "" {
+		req.Mode = "ALL"
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	tx, e := s.docTransaction(ctx, tenant)
+	if e != nil {
+		http.Error(w, "Database unavailable", 503)
+		return
+	}
+	defer tx.Rollback()
+
+	var filename, storageRel string
+	e = tx.QueryRowContext(ctx, `SELECT filename, COALESCE(storage_path,'') FROM document_sources_v65 WHERE tenant_id=$1 AND id=$2`, tenant, req.DocumentID).Scan(&filename, &storageRel)
+	if e != nil {
+		http.Error(w, "Uploaded source document not found in this tenant", 404)
+		return
+	}
+
+	// Read raw bytes from disk if available, else reconstruct from extracted segments
+	var rawBytes []byte
+	if storageRel != "" {
+		for _, candidate := range []string{storageRel, "/app/data/" + strings.TrimPrefix(storageRel, "/")} {
+			if b, readErr := readBoundedSourceFile(candidate, 2*1024*1024); readErr == nil && len(b) > 0 {
+				rawBytes = b
+				break
+			}
+		}
+	}
+	if len(rawBytes) == 0 {
+		segRows, qErr := tx.QueryContext(ctx, `SELECT content FROM document_segments_v65 WHERE tenant_id=$1 AND document_id=$2 ORDER BY ordinal ASC`, tenant, req.DocumentID)
+		if qErr == nil {
+			var buf bytes.Buffer
+			for segRows.Next() {
+				var c string
+				if segRows.Scan(&c) == nil {
+					buf.WriteString(c)
+					buf.WriteByte('\n')
+				}
+			}
+			segRows.Close()
+			rawBytes = buf.Bytes()
+		}
+	}
+	if len(rawBytes) == 0 {
+		http.Error(w, "Source document content is empty or unreadable", 400)
+		return
+	}
+
+	type parsedFact struct {
+		Key   string
+		Value string
+		State string
+		Note  string
+	}
+	var items []parsedFact
+
+	trimmed := bytes.TrimSpace(rawBytes)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var docObj struct {
+			Facts []struct {
+				FieldKey string `json:"field_key"`
+				Key      string `json:"key"`
+				Value    string `json:"value"`
+				State    string `json:"state"`
+				Note     string `json:"note"`
+			} `json:"facts"`
+		}
+		if err := json.Unmarshal(trimmed, &docObj); err != nil {
+			http.Error(w, "Invalid factory setup JSON structure: "+err.Error(), 400)
+			return
+		}
+		for _, f := range docObj.Facts {
+			k := strings.TrimSpace(f.FieldKey)
+			if k == "" {
+				k = strings.TrimSpace(f.Key)
+			}
+			st := strings.ToUpper(strings.TrimSpace(f.State))
+			if st != "PROVISIONAL" {
+				st = "CONFIRMED"
+			}
+			items = append(items, parsedFact{Key: k, Value: f.Value, State: st, Note: f.Note})
+		}
+	} else {
+		cr := csv.NewReader(bytes.NewReader(trimmed))
+		cr.FieldsPerRecord = -1
+		rows, err := cr.ReadAll()
+		if err != nil || len(rows) < 2 {
+			http.Error(w, "Expected CSV with header field_key,value,review_state,note", 400)
+			return
+		}
+		hdr := map[string]int{}
+		for idx, col := range rows[0] {
+			hdr[strings.ToLower(strings.TrimSpace(col))] = idx
+		}
+		kIdx, hasK := hdr["field_key"]
+		if !hasK {
+			kIdx, hasK = hdr["key"]
+		}
+		vIdx, hasV := hdr["value"]
+		if !hasK || !hasV {
+			http.Error(w, "CSV must contain field_key and value columns", 400)
+			return
+		}
+		sIdx, hasS := hdr["review_state"]
+		if !hasS {
+			sIdx, hasS = hdr["state"]
+		}
+		nIdx, hasN := hdr["note"]
+		for _, row := range rows[1:] {
+			if kIdx >= len(row) || vIdx >= len(row) {
+				continue
+			}
+			k := strings.TrimSpace(row[kIdx])
+			val := strings.TrimSpace(row[vIdx])
+			if k == "" || val == "" {
+				continue
+			}
+			st := "CONFIRMED"
+			if hasS && sIdx < len(row) && strings.EqualFold(strings.TrimSpace(row[sIdx]), "PROVISIONAL") {
+				st = "PROVISIONAL"
+			}
+			note := ""
+			if hasN && nIdx < len(row) {
+				note = strings.TrimSpace(row[nIdx])
+			}
+			items = append(items, parsedFact{Key: k, Value: val, State: st, Note: note})
+		}
+	}
+
+	if len(items) == 0 {
+		http.Error(w, "No valid factory setup facts found in document", 400)
+		return
+	}
+
+	actor := "dev"
+	applied := 0
+	skipped := 0
+	for _, it := range items {
+		spec, ok := factorySpec(it.Key)
+		if !ok {
+			skipped++
+			continue
+		}
+		normVal, normJSON, err := canonicalFactoryValue(spec, it.Value)
+		if err != nil {
+			http.Error(w, "Field "+it.Key+": "+err.Error(), 400)
+			return
+		}
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, it.Key); err != nil {
+			http.Error(w, "Database lock error", 503)
+			return
+		}
+		var rev int
+		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision),0) FROM factory_fact_events_v65b WHERE tenant_id=$1 AND field_key=$2`, tenant, it.Key).Scan(&rev)
+		if req.Mode == "FILL_MISSING" && rev > 0 {
+			skipped++
+			continue
+		}
+		note := it.Note
+		if note == "" {
+			note = "Imported from " + filename
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO factory_fact_events_v65b (tenant_id,field_key,revision,value_kind,value_text,normalized_value,review_state,source_document_id,review_note,recorded_by)
+			VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10)`,
+			tenant, it.Key, rev+1, spec.Kind, normVal, string(normJSON), it.State, req.DocumentID, note, actor); err != nil {
+			http.Error(w, "Unable to record imported fact "+it.Key, 503)
+			return
+		}
+		applied++
+	}
+
+	pubResult, pubErr := publishApprovedSetupToMasters(ctx, tx, tenant, actor)
+	if pubErr != nil {
+		http.Error(w, "Imported facts but failed publishing baseline to masters: "+pubErr.Error(), 503)
+		return
+	}
+	if e = tx.Commit(); e != nil {
+		http.Error(w, "Unable to commit factory setup import", 503)
+		return
+	}
+	docJSON(w, 200, map[string]any{
+		"ok":                    true,
+		"document_id":           req.DocumentID,
+		"filename":              filename,
+		"applied_count":         applied,
+		"skipped_count":         skipped,
+		"operational_published": pubResult,
 	})
 }

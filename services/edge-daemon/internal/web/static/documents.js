@@ -13,7 +13,9 @@ function classifyDocument(name=''){
  const u=String(name).toUpperCase();
  const norm=u.replace(/[_\s().-]+/g,' ');
  let role='OTHER_DOC', roleLabel='Supporting File';
- if(/\b(01 MACHINE|MACHINE ROSTER|02 WORKFORCE|SKILLS MATRIX|03 OPERATION BULLETIN RATES|04 RAW MATERIAL)/.test(norm)){
+ if(/\b(FACTORY SETUP|FACTORY_SETUP|SYNTHETIC_FACTORY_SETUP|01 FACTORY|ONBOARDING)/.test(norm)){
+  role='FACTORY_SETUP'; roleLabel='01 Factory Setup Baseline';
+ }else if(/\b(01 MACHINE|MACHINE ROSTER|02 WORKFORCE|SKILLS MATRIX|03 OPERATION BULLETIN RATES|04 RAW MATERIAL)/.test(norm)){
   role='PLANT_MASTER'; roleLabel='Plant Master Register';
  }else if(norm.includes('PO SHEET')||norm.includes('PURCHASE ORDER')||norm.includes('BUYER PO')){
   role='ANCHOR_PO'; roleLabel='1. Anchor Purchase Order (PO)';
@@ -267,6 +269,29 @@ async function inspect(id){
   text($('inspect-desc'),`${d.format} · ${d.status} · ${d.segment_count} source segments. ${d.outcome||'Still being processed.'}`);
   text($('inspect-sha'),d.sha256);text($('inspect-readiness'),'UNREVIEWED · HOLD');
   $('download-source').hidden=false;$('download-source').href=`/api/v1/documents/${encodeURIComponent(id)}/source`;
+  let setupBridge=$('factory-setup-bridge');
+  if(!setupBridge){
+   setupBridge=create('div','dossier-exp-box','', $('document-triage').parentNode);
+   setupBridge.id='factory-setup-bridge';
+   $('document-triage').after(setupBridge);
+  }
+  setupBridge.replaceChildren();
+  const isSetupCandidate=/FACTORY|SETUP|ONBOARDING|\.CSV$|\.JSON$/i.test(d.filename||'');
+  setupBridge.hidden=!isSetupCandidate;
+  if(isSetupCandidate){
+   const row=create('div','panel-head',null,setupBridge);
+   create('strong','','Chapter 01 Factory Setup Baseline Sync (17 Operational Facts)',row);
+   const btn=create('button','primary','Apply to 01 Factory Setup Baseline →',row);btn.type='button';
+   const msg=create('p','evidence-message','Populates all 17 factory baseline parameters in 01 Factory Setup and publishes to operational masters. Authorized managers retain full manual override on every field in 01.',setupBridge);
+   btn.addEventListener('click',async()=>{
+    btn.disabled=true;text(msg,'Importing 17 baseline parameters into 01 Factory Setup & publishing operational masters…');
+    try{
+     const res=await request('/api/v1/factory-onboarding/import-document',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({document_id:id,mode:'ALL'})});
+     text(msg,`✓ Imported ${res.applied_count} baseline facts into 01 Factory Setup & synced factory masters. Opening 01 Factory Setup for manager verification/override…`);
+     setTimeout(()=>{window.location.href='/factory-setup';},900);
+    }catch(err){text(msg,`Import error: ${err.message}`);btn.disabled=false;}
+   });
+  }
   document.dispatchEvent(new CustomEvent('agiparel-document-selected',{detail:{id}}));
   $('search').disabled=false;$('search').value='';renderSourcePage(payload,false);
   if(!deepLink.has('document'))$('source-details').scrollIntoView({behavior:'smooth',block:'start'});
