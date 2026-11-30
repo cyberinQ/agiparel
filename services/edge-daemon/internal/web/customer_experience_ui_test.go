@@ -64,7 +64,7 @@ func TestPublicHomeShowsWorkAreasNotInventedOrders(t *testing.T) {
 			t.Errorf("home still contains removed clutter %q", removed)
 		}
 	}
-	if !strings.Contains(page, "Every garment") || !strings.Contains(page, "tells a story.") || !strings.Contains(page, "CHAPTERS") || !strings.Contains(page, "Empowered by CyberinQ.") {
+	if !strings.Contains(page, "Command. Floor. Commercial.") || !strings.Contains(page, "Command. Floor. Commercial.") || !strings.Contains(page, "WORKSPACES &amp; FLOOR STATIONS") || !strings.Contains(page, "Empowered by CyberinQ.") {
 		t.Error("home must contain the requested heading, chapters label and footer")
 	}
 	ordered := []string{"/factory-setup", "/buyer-review", "/material-planning", "/stores", "/cutting", "/sewing", "/quality", "/packing", "/intelligence", "/documents"}

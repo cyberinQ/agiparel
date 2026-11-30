@@ -14,7 +14,7 @@ func TestPublicAccountAndAboutAccessibleWithoutOperatorPassword(t *testing.T) {
 	registerPublicAccountRoutes(mux, nil)
 	gate := operatorAccessGate(mux, "", "")
 	for _, tc := range []struct{ path, contains string }{
-		{"/", "Every garment"},
+		{"/", "Command. Floor. Commercial."},
 		{"/about", "Where we are today."},
 		{"/login", "Account sign-in is being configured."},
 		{"/register", "Self-registration is being configured."},

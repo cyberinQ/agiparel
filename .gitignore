@@ -61,3 +61,4 @@ compose/edge_wal_data/
 .env.factory-v50.*
 
 .env.backup.*
+.agiparel-patch-backup/
