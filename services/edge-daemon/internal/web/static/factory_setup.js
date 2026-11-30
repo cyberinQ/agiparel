@@ -275,7 +275,7 @@
    const item = node('article', 'doc-row');
    const body = node('div', 'doc-body');
    body.append(node('strong', '', d.filename), node('small', '', `${d.status} · ${d.reason}`));
-   const link = node('a', '', 'Open →'); link.href = '/documents';
+   const link = node('a', '', 'Open →'); link.href = '/documents#review-submit';
    item.append(body, node('span', 'doc-pill', d.suggested_area), link);
    host.append(item);
   }

@@ -1,4 +1,3 @@
-// Author: Sunil Jain, CyberinQ LLC
 package sqlguard
 
 import (
@@ -51,6 +50,9 @@ func (c *CatalogInspector) InspectCatalog(ctx context.Context, tableName string)
 				tables = append(tables, tbl)
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
 		out, _ := json.Marshal(map[string]interface{}{"public_tables": tables})
 		return string(out), nil
 	}
@@ -78,6 +80,9 @@ func (c *CatalogInspector) InspectCatalog(ctx context.Context, tableName string)
 			cols = append(cols, ColumnInfo{Column: col, Type: dtype, Nullable: nullable})
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
 	out, _ := json.Marshal(map[string]interface{}{
 		"table":   tableName,
 		"columns": cols,
@@ -94,13 +99,19 @@ func (c *CatalogInspector) ExecuteSafeSQL(ctx context.Context, query string) (st
 	cleanQuery = strings.TrimRight(cleanQuery, "; \t\n\r")
 	upper := strings.ToUpper(cleanQuery)
 
-	if !strings.HasPrefix(upper, "SELECT") {
-		return "", fmt.Errorf("SECURITY_ERROR: Only SELECT queries are permitted (received: %s)", cleanQuery)
+	if !strings.HasPrefix(upper, "SELECT") && !strings.HasPrefix(upper, "WITH") {
+		return "", fmt.Errorf("SECURITY_ERROR: Only SELECT or WITH...SELECT queries are permitted (received: %s)", cleanQuery)
+	}
+	if strings.HasPrefix(upper, "WITH") && !hasWholeWord(upper, "SELECT") {
+		return "", errors.New("SECURITY_ERROR: CTE query must terminate in a SELECT statement")
 	}
 
 	destructiveTokens := []string{
 		"INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", "GRANT", "REVOKE",
-		"PG_SLEEP", "PG_READ_FILE", "PG_STAT_FILE", "LO_IMPORT", "LO_EXPORT", "DBLINK", "SET_CONFIG",
+		"COPY", "EXECUTE", "PREPARE", "DEALLOCATE", "CALL", "DO", "LOCK", "VACUUM",
+		"PG_SLEEP", "PG_READ_FILE", "PG_READ_BINARY_FILE", "PG_STAT_FILE", "PG_LS_DIR",
+		"LO_IMPORT", "LO_EXPORT", "DBLINK", "SET_CONFIG", "QUERY_TO_XML", "XMLTABLE",
+		"PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", "PG_RELOAD_CONF",
 	}
 	for _, tok := range destructiveTokens {
 		if hasWholeWord(upper, tok) {
@@ -121,6 +132,12 @@ func (c *CatalogInspector) ExecuteSafeSQL(ctx context.Context, query string) (st
 	}
 	defer tx.Rollback()
 
+	if _, err := tx.ExecContext(queryCtx, "SET LOCAL statement_timeout = '4000ms'"); err != nil {
+		return "", fmt.Errorf("SQL_TIMEOUT_ERROR: %w", err)
+	}
+	if _, err := tx.ExecContext(queryCtx, "SET LOCAL lock_timeout = '1500ms'"); err != nil {
+		return "", fmt.Errorf("SQL_LOCK_TIMEOUT_ERROR: %w", err)
+	}
 	if _, err := tx.ExecContext(queryCtx, "SELECT set_config('app.current_tenant_id', $1, true)", c.tenantID); err != nil {
 		return "", fmt.Errorf("RLS_CONTEXT_ERROR: %w", err)
 	}
@@ -158,6 +175,9 @@ func (c *CatalogInspector) ExecuteSafeSQL(ctx context.Context, query string) (st
 		}
 		results = append(results, rowMap)
 	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
 
 	data, err := json.Marshal(results)
 	if err != nil {
@@ -168,7 +188,7 @@ func (c *CatalogInspector) ExecuteSafeSQL(ctx context.Context, query string) (st
 
 func hasWholeWord(s, word string) bool {
 	fields := strings.FieldsFunc(s, func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == '(' || r == ')' || r == ','
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '(' || r == ')' || r == ','
 	})
 	for _, f := range fields {
 		if f == word {

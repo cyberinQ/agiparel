@@ -1,9 +1,3 @@
-// Author: Sunil Jain, CyberinQ LLC (Generated 2026-11-24)
-// HTTP handlers for:
-//   - Costing with Planning Preview (Costing PRD v0.5, S1-S5, FR-1..FR-13, D1..D15, V1..V14)
-//   - Assigned OB Lifecycle & Absenteeism Shuffles (Costing PRD §4.3, D13-D15, V13-V14)
-//   - Shop-Floor Checker Back-Credit, Lost-Time Stoppages, Operator Skill Matrix & DHU,
-//     Outside-Process Challans & Billing Verification, and Reusable Roll RFID Intervals (Shop-Floor PRD §3-§8)
 package main
 
 import (
@@ -21,7 +15,6 @@ import (
 )
 
 func registerCostingAndShopfloorRoutesV52(mux *http.ServeMux, s *EdgeServer) {
-	// Costing Screens S1-S5 & APIs
 	mux.HandleFunc("/api/v1/costing/sheets", s.handleCostingSheetsV52)
 	mux.HandleFunc("/api/v1/costing/preview", s.handleCostingPreviewV52)
 	mux.HandleFunc("/api/v1/costing/replan", s.handleCostingReplanV52)
@@ -29,11 +22,9 @@ func registerCostingAndShopfloorRoutesV52(mux *http.ServeMux, s *EdgeServer) {
 	mux.HandleFunc("/api/v1/costing/decide", s.handleCostingDecideV52)
 	mux.HandleFunc("/api/v1/costing/confirm", s.handleCostingConfirmV52)
 
-	// Assigned OB Lifecycle & Absenteeism Shuffle (D13-D15, V13-V14)
 	mux.HandleFunc("/api/v1/planning/assigned-ob", s.handleAssignedOBV52)
 	mux.HandleFunc("/api/v1/planning/assigned-ob/piece-scanout", s.handleAssignedOBPieceScanoutV52)
 
-	// Shop-Floor Tracking Gaps Reconciled (Shop-Floor PRD §4.8, §4.9, §4.11, §5.5-§5.8)
 	mux.HandleFunc("/api/v1/shopfloor/checker-pass", s.handleCheckerStagePassV52)
 	mux.HandleFunc("/api/v1/shopfloor/stoppages", s.handleWorkstationStoppageV52)
 	mux.HandleFunc("/api/v1/shopfloor/skill-matrix", s.handleOperatorSkillMatrixV52)
@@ -42,9 +33,15 @@ func registerCostingAndShopfloorRoutesV52(mux *http.ServeMux, s *EdgeServer) {
 }
 
 func (s *EdgeServer) appendCostingAudit(ctx context.Context, tx *sql.Tx, tenant, entity, entityID, actor, role, action string, beforeObj, afterObj any, reason string) error {
-	bBefore, _ := json.Marshal(beforeObj)
-	bAfter, _ := json.Marshal(afterObj)
-	_, err := tx.ExecContext(ctx, `
+	bBefore, err := json.Marshal(beforeObj)
+	if err != nil {
+		return err
+	}
+	bAfter, err := json.Marshal(afterObj)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO costing_audit_events_v52 (
 			tenant_id, entity, entity_id, actor_id, role, action, before_state, after_state, reason
 		) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)`,
@@ -52,7 +49,6 @@ func (s *EdgeServer) appendCostingAudit(ctx context.Context, tx *sql.Tx, tenant,
 	return err
 }
 
-// handleCostingSheetsV52 (S1 Register & S2 Draft Save with V1-V5, V9 blocking validation)
 func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Request) {
 	tenant, err := intakeTenant()
 	if err != nil || s.db == nil {
@@ -96,16 +92,25 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 			var id, buyer, style, po, curr, ship, tent, valid, state, verdict string
 			var ver int
 			var fob, margin float64
-			if rows.Scan(&id, &buyer, &style, &po, &curr, &ship, &tent, &valid, &state, &ver, &fob, &margin, &verdict) == nil {
-				items = append(items, map[string]any{
-					"id": id, "buyer_id": buyer, "style_id": style, "po_ref": po, "currency": curr,
-					"requested_ship_date": ship, "tentative_confirmation_date": tent,
-					"quote_valid_until": valid, "state": state, "version_no": ver,
-					"fob_pc": fob, "margin_pct": margin, "verdict": verdict,
-				})
+			if err = rows.Scan(&id, &buyer, &style, &po, &curr, &ship, &tent, &valid, &state, &ver, &fob, &margin, &verdict); err != nil {
+				http.Error(w, "Failed to read costing register row", http.StatusServiceUnavailable)
+				return
 			}
+			items = append(items, map[string]any{
+				"id": id, "buyer_id": buyer, "style_id": style, "po_ref": po, "currency": curr,
+				"requested_ship_date": ship, "tentative_confirmation_date": tent,
+				"quote_valid_until": valid, "state": state, "version_no": ver,
+				"fob_pc": fob, "margin_pct": margin, "verdict": verdict,
+			})
 		}
-		_ = tx.Commit()
+		if err = rows.Err(); err != nil {
+			http.Error(w, "Costing register scan failed", http.StatusServiceUnavailable)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{"sheets": items})
 		return
 	}
@@ -151,22 +156,31 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// V3: Load existing buyer open UPCs from DB
 	openUPCs := map[string]string{}
 	upcRows, err := tx.QueryContext(ctx, `
 		SELECT m.upc, cs.po_ref
 		FROM costing_order_matrix_lines_v52 m
 		JOIN costing_sheets_v52 cs ON cs.tenant_id=m.tenant_id AND cs.id=m.sheet_id
 		WHERE m.tenant_id=$1 AND m.buyer_id=$2 AND m.sheet_active=true`, tenant, req.BuyerID)
-	if err == nil {
-		for upcRows.Next() {
-			var u, p string
-			if upcRows.Scan(&u, &p) == nil {
-				openUPCs[u] = p
-			}
-		}
-		upcRows.Close()
+	if err != nil {
+		http.Error(w, "Failed to query open UPCs", http.StatusServiceUnavailable)
+		return
 	}
+	for upcRows.Next() {
+		var u, p string
+		if err = upcRows.Scan(&u, &p); err != nil {
+			upcRows.Close()
+			http.Error(w, "Failed to read open UPC row", http.StatusServiceUnavailable)
+			return
+		}
+		openUPCs[u] = p
+	}
+	if err = upcRows.Err(); err != nil {
+		upcRows.Close()
+		http.Error(w, "Open UPC scan failed", http.StatusServiceUnavailable)
+		return
+	}
+	upcRows.Close()
 
 	matrixSummary, err := costing.ValidateOrderMatrix(costing.OrderMatrixInput{
 		BuyerID: req.BuyerID, StyleID: req.StyleID, PORef: req.PORef, Currency: req.Currency,
@@ -180,7 +194,6 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Read active CPM (D3/D3a locked: total_factory_expense / total_paid_work_minutes)
 	var cpm float64
 	var cpmPeriod string
 	err = tx.QueryRowContext(ctx, `
@@ -235,7 +248,6 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// V9: If current version is already frozen/submitted, mint a new version
 	var verID string
 	var isFrozen bool
 	err = tx.QueryRowContext(ctx, `
@@ -265,8 +277,10 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Replace draft lines & mark any prior preview stale (S2 rule)
-	_, _ = tx.ExecContext(ctx, `DELETE FROM costing_order_matrix_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, verID)
+	if _, err = tx.ExecContext(ctx, `DELETE FROM costing_order_matrix_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, verID); err != nil {
+		http.Error(w, "Failed to clear prior matrix lines", http.StatusServiceUnavailable)
+		return
+	}
 	for _, l := range req.Lines {
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO costing_order_matrix_lines_v52 (
@@ -280,7 +294,10 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	_, _ = tx.ExecContext(ctx, `DELETE FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, verID)
+	if _, err = tx.ExecContext(ctx, `DELETE FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, verID); err != nil {
+		http.Error(w, "Failed to clear prior BOM lines", http.StatusServiceUnavailable)
+		return
+	}
 	for _, b := range computedBOM {
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO costing_bom_lines_v52 (
@@ -330,12 +347,17 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Mark prior preview runs stale on any input edit
-	_, _ = tx.ExecContext(ctx, `
+	if _, err = tx.ExecContext(ctx, `
 		UPDATE costing_preview_runs_v52 SET is_stale=true, stale_reason='Inputs modified after preview'
-		WHERE tenant_id=$1 AND version_id=$2::uuid AND is_stale=false`, tenant, verID)
+		WHERE tenant_id=$1 AND version_id=$2::uuid AND is_stale=false`, tenant, verID); err != nil {
+		http.Error(w, "Failed to invalidate stale preview runs", http.StatusServiceUnavailable)
+		return
+	}
 
-	_ = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", verID, actor, "MERCHANDISER", "SAVE_DRAFT", nil, priceSummary, "Saved costing draft")
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", verID, actor, "MERCHANDISER", "SAVE_DRAFT", nil, priceSummary, "Saved costing draft"); err != nil {
+		http.Error(w, "Failed to write audit log", http.StatusServiceUnavailable)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 		return
@@ -352,7 +374,6 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// handleCostingPreviewV52 computes FR-5..FR-8 feasibility and persists an immutable PreviewRun snapshot.
 func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -401,21 +422,55 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Subtract active CapacityHold minutes from other quotes (D2 / FR-8)
 	var heldMinutes int
-	_ = tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(held_minutes), 0)
 		FROM costing_capacity_holds_v52
 		WHERE tenant_id=$1 AND unit_id=$2 AND sheet_id <> $3::uuid
 		  AND status='HELD' AND hold_until >= CURRENT_DATE`, tenant, unitID, sheetID).Scan(&heldMinutes)
+	if err != nil {
+		http.Error(w, "Failed to read active capacity holds", http.StatusServiceUnavailable)
+		return
+	}
 
-	// Load active Assigned OB blocks across other POs (§4.3)
 	blockedMach := map[string]int{}
 	blockedOps := map[string]int{}
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(DISTINCT machine_no)
+	obRows, err := tx.QueryContext(ctx, `
+		SELECT operation_id, COUNT(DISTINCT machine_no)::int AS blocked_m, COUNT(DISTINCT operator_id)::int AS blocked_o
 		FROM ob_assignments_v52
-		WHERE tenant_id=$1 AND unit_id=$2 AND status='ASSIGNED'`, tenant, unitID).Scan(new(int))
+		WHERE tenant_id=$1 AND unit_id=$2 AND status='ASSIGNED'
+		GROUP BY operation_id`, tenant, unitID)
+	if err != nil {
+		http.Error(w, "Failed to query active OB assignments", http.StatusServiceUnavailable)
+		return
+	}
+	opMachType := make(map[string]string, len(req.OBOperations))
+	opSkill := make(map[string]string, len(req.OBOperations))
+	for _, op := range req.OBOperations {
+		opMachType[op.OperationID] = op.MachineTypeID
+		opSkill[op.OperationID] = op.SkillGrade
+	}
+	for obRows.Next() {
+		var opID string
+		var bM, bO int
+		if err = obRows.Scan(&opID, &bM, &bO); err != nil {
+			obRows.Close()
+			http.Error(w, "Failed to read OB assignment row", http.StatusServiceUnavailable)
+			return
+		}
+		if mt := opMachType[opID]; mt != "" {
+			blockedMach[mt] += bM
+		}
+		if sk := opSkill[opID]; sk != "" {
+			blockedOps[sk] += bO
+		}
+	}
+	if err = obRows.Err(); err != nil {
+		obRows.Close()
+		http.Error(w, "OB assignment scan failed", http.StatusServiceUnavailable)
+		return
+	}
+	obRows.Close()
 
 	bomRows, err := tx.QueryContext(ctx, `
 		SELECT line_no, item_id, category, supplier_id, consumption::double precision, uom,
@@ -430,12 +485,20 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 	bomList := []costing.BOMLineComputed{}
 	for bomRows.Next() {
 		var b costing.BOMLineComputed
-		if bomRows.Scan(&b.LineNo, &b.ItemID, &b.Category, &b.SupplierID, &b.Consumption, &b.UOM,
+		if err = bomRows.Scan(&b.LineNo, &b.ItemID, &b.Category, &b.SupplierID, &b.Consumption, &b.UOM,
 			&b.WastagePct, &b.UnitPrice, &b.GrossQty, &b.AvailUnreservedStock, &b.StockSnapshotAt,
-			&b.NetQty, &b.LineCostPerPc) == nil {
-			b.LeadTimeDays = 21
-			bomList = append(bomList, b)
+			&b.NetQty, &b.LineCostPerPc); err != nil {
+			bomRows.Close()
+			http.Error(w, "Failed to read BOM line row", http.StatusServiceUnavailable)
+			return
 		}
+		b.LeadTimeDays = 21
+		bomList = append(bomList, b)
+	}
+	if err = bomRows.Err(); err != nil {
+		bomRows.Close()
+		http.Error(w, "BOM lines scan failed", http.StatusServiceUnavailable)
+		return
 	}
 	bomRows.Close()
 
@@ -468,8 +531,16 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	snapJSON, _ := json.Marshal(prevIn)
-	reasonsJSON, _ := json.Marshal(prevRes.Reasons)
+	snapJSON, err := json.Marshal(prevIn)
+	if err != nil {
+		http.Error(w, "Failed to encode preview snapshot", http.StatusInternalServerError)
+		return
+	}
+	reasonsJSON, err := json.Marshal(prevRes.Reasons)
+	if err != nil {
+		http.Error(w, "Failed to encode preview reasons", http.StatusInternalServerError)
+		return
+	}
 	var runID string
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO costing_preview_runs_v52 (
@@ -486,9 +557,12 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	_, _ = tx.ExecContext(ctx, `
+	if _, err = tx.ExecContext(ctx, `
 		UPDATE costing_sheets_v52 SET state='PREVIEWED', updated_at=clock_timestamp()
-		WHERE tenant_id=$1 AND id=$2::uuid AND state='DRAFT'`, tenant, sheetID)
+		WHERE tenant_id=$1 AND id=$2::uuid AND state='DRAFT'`, tenant, sheetID); err != nil {
+		http.Error(w, "Failed to advance sheet state to PREVIEWED", http.StatusServiceUnavailable)
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 		return
@@ -496,7 +570,6 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 	docJSON(w, http.StatusOK, map[string]any{"run_id": runID, "preview": prevRes})
 }
 
-// handleCostingReplanV52 records mandatory joint re-plans for Amber/Red verdicts (D5, V8).
 func (s *EdgeServer) handleCostingReplanV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -517,6 +590,10 @@ func (s *EdgeServer) handleCostingReplanV52(w http.ResponseWriter, r *http.Reque
 	if !candidateJSONBody(w, r, 65536, &req) {
 		return
 	}
+	if !cutDraftUUID.MatchString(req.SheetID) {
+		http.Error(w, "Valid sheet_id required", http.StatusBadRequest)
+		return
+	}
 	if len(strings.TrimSpace(req.Reason)) < 20 || len(req.Participants) < 2 {
 		http.Error(w, "ERR_D5_JOINT_REPLAN_REQUIRES_PARTICIPANTS_AND_20_CHAR_REASON", http.StatusUnprocessableEntity)
 		return
@@ -530,8 +607,16 @@ func (s *EdgeServer) handleCostingReplanV52(w http.ResponseWriter, r *http.Reque
 	}
 	defer tx.Rollback()
 
-	bPart, _ := json.Marshal(req.Participants)
-	bChg, _ := json.Marshal(req.Changes)
+	bPart, err := json.Marshal(req.Participants)
+	if err != nil {
+		http.Error(w, "Invalid participants payload", http.StatusBadRequest)
+		return
+	}
+	bChg, err := json.Marshal(req.Changes)
+	if err != nil {
+		http.Error(w, "Invalid changes payload", http.StatusBadRequest)
+		return
+	}
 	var id string
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO costing_replan_records_v52 (tenant_id, sheet_id, trigger_kind, participants, changes, reason)
@@ -541,12 +626,17 @@ func (s *EdgeServer) handleCostingReplanV52(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Failed to record joint replan: "+err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	_ = s.appendCostingAudit(ctx, tx, tenant, "COSTING_SHEET", req.SheetID, strings.Join(req.Participants, ","), "JOINT_TEAM", "REPLAN_RECORDED", nil, req.Changes, req.Reason)
-	_ = tx.Commit()
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_SHEET", req.SheetID, strings.Join(req.Participants, ","), "JOINT_TEAM", "REPLAN_RECORDED", nil, req.Changes, req.Reason); err != nil {
+		http.Error(w, "Failed to write replan audit event", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusCreated, map[string]any{"replan_id": id})
 }
 
-// handleCostingSubmitV52 enforces V7, V9, and D5 (no Amber/Red override) before freezing version for approval.
 func (s *EdgeServer) handleCostingSubmitV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -591,29 +681,40 @@ func (s *EdgeServer) handleCostingSubmitV52(w http.ResponseWriter, r *http.Reque
 	}
 
 	var replanReason string
-	_ = tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT reason FROM costing_replan_records_v52
 		WHERE tenant_id=$1 AND sheet_id=$2::uuid
 		ORDER BY recorded_at DESC LIMIT 1`, tenant, sheetID).Scan(&replanReason)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Failed to query replan records", http.StatusServiceUnavailable)
+		return
+	}
 
 	if err := costing.ValidateSubmitAndConfirmGate(isStale, obState, costing.Verdict(verdict), replanReason != "", replanReason); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 
-	// Freeze version (V9) & move sheet to SUBMITTED
 	_, err = tx.ExecContext(ctx, `UPDATE costing_versions_v52 SET frozen=true WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.VersionID)
 	if err != nil {
 		http.Error(w, "Failed to freeze version", http.StatusServiceUnavailable)
 		return
 	}
-	_, _ = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state='SUBMITTED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID)
-	_ = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, nonEmptyOr(req.ActorID, "merchandiser"), "MERCHANDISER", "SUBMIT_FOR_APPROVAL", nil, map[string]any{"verdict": verdict}, "Submitted with fresh preview")
-	_ = tx.Commit()
+	if _, err = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state='SUBMITTED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID); err != nil {
+		http.Error(w, "Failed to update sheet state to SUBMITTED", http.StatusServiceUnavailable)
+		return
+	}
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, nonEmptyOr(req.ActorID, "merchandiser"), "MERCHANDISER", "SUBMIT_FOR_APPROVAL", nil, map[string]any{"verdict": verdict}, "Submitted with fresh preview"); err != nil {
+		http.Error(w, "Failed to write submission audit event", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{"version_id": req.VersionID, "state": "SUBMITTED", "frozen": true})
 }
 
-// handleCostingDecideV52 (S4 Mobile/Desktop Approval) creates CapacityHold on approval (D2) or requires 20-char reason on reject (V8).
 func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -627,7 +728,7 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		VersionID  string `json:"version_id"`
 		ApproverID string `json:"approver_id"`
-		Decision   string `json:"decision"` // APPROVED or REJECTED
+		Decision   string `json:"decision"`
 		Reason     string `json:"reason"`
 		Device     string `json:"device"`
 	}
@@ -686,27 +787,37 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 	newState := "REJECTED"
 	if decision == "APPROVED" {
 		newState = "QUOTED"
-		// D2: Place CapacityHold until tentative_confirmation_date
 		days := int(sewEnd.Sub(sewStart).Hours()/24) + 1
 		if days < 1 {
 			days = 1
 		}
 		dailyMin := int((float64(totalQty) * totalSAM) / float64(days))
 		for d := 0; d < days; d++ {
-			_, _ = tx.ExecContext(ctx, `
+			if _, err = tx.ExecContext(ctx, `
 				INSERT INTO costing_capacity_holds_v52 (
 					tenant_id, sheet_id, version_no, unit_id, hold_date, held_minutes, hold_until, status
 				) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,'HELD')`,
-				tenant, sheetID, verNo, unitID, sewStart.AddDate(0, 0, d), dailyMin, tentDate)
+				tenant, sheetID, verNo, unitID, sewStart.AddDate(0, 0, d), dailyMin, tentDate); err != nil {
+				http.Error(w, "Failed to place capacity hold", http.StatusServiceUnavailable)
+				return
+			}
 		}
 	}
-	_, _ = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state=$3, updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID, newState)
-	_ = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, nonEmptyOr(req.ApproverID, "factory_head"), "APPROVER", decision, nil, map[string]any{"state": newState}, req.Reason)
-	_ = tx.Commit()
+	if _, err = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state=$3, updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID, newState); err != nil {
+		http.Error(w, "Failed to update sheet decision state", http.StatusServiceUnavailable)
+		return
+	}
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, nonEmptyOr(req.ApproverID, "factory_head"), "APPROVER", decision, nil, map[string]any{"state": newState}, req.Reason); err != nil {
+		http.Error(w, "Failed to write decision audit event", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{"version_id": req.VersionID, "state": newState})
 }
 
-// handleCostingConfirmV52 (S5 / FR-13) freezes PlanningBaseline & converts CapacityHolds in one transaction.
 func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -759,11 +870,15 @@ func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	payload, _ := json.Marshal(map[string]any{
+	payload, err := json.Marshal(map[string]any{
 		"po_ref": poRef, "style_id": styleID, "buyer_id": buyerID, "total_qty": totalQty,
 		"costed_fob_pc": fobPc, "costed_order_value": orderVal, "costed_material_pc": matPc,
 		"costed_cm_pc": cmPc, "verdict": verdict,
 	})
+	if err != nil {
+		http.Error(w, "Failed to encode baseline payload", http.StatusInternalServerError)
+		return
+	}
 	var baselineID string
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO planning_baselines_v52 (tenant_id, po_id, sheet_id, version_id, run_id, payload)
@@ -774,17 +889,29 @@ func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Convert CapacityHolds (D2) and mark matrix UPCs inactive on open-quote index
-	_, _ = tx.ExecContext(ctx, `UPDATE costing_capacity_holds_v52 SET status='CONVERTED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND sheet_id=$2::uuid AND status='HELD'`, tenant, sheetID)
-	_, _ = tx.ExecContext(ctx, `UPDATE costing_order_matrix_lines_v52 SET sheet_active=false WHERE tenant_id=$1 AND sheet_id=$2::uuid`, tenant, sheetID)
-	_, _ = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state='CONFIRMED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID)
-
-	_ = s.appendCostingAudit(ctx, tx, tenant, "PLANNING_BASELINE", baselineID, nonEmptyOr(req.ActorID, "merchandiser"), "MERCHANDISER", "CONFIRM_ORDER_HANDOFF", nil, json.RawMessage(payload), "Confirmed order and froze baseline")
-	_ = tx.Commit()
+	if _, err = tx.ExecContext(ctx, `UPDATE costing_capacity_holds_v52 SET status='CONVERTED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND sheet_id=$2::uuid AND status='HELD'`, tenant, sheetID); err != nil {
+		http.Error(w, "Failed to convert capacity holds", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE costing_order_matrix_lines_v52 SET sheet_active=false WHERE tenant_id=$1 AND sheet_id=$2::uuid`, tenant, sheetID); err != nil {
+		http.Error(w, "Failed to deactivate open UPC lines", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state='CONFIRMED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID); err != nil {
+		http.Error(w, "Failed to confirm costing sheet", http.StatusServiceUnavailable)
+		return
+	}
+	if err = s.appendCostingAudit(ctx, tx, tenant, "PLANNING_BASELINE", baselineID, nonEmptyOr(req.ActorID, "merchandiser"), "MERCHANDISER", "CONFIRM_ORDER_HANDOFF", nil, json.RawMessage(payload), "Confirmed order and froze baseline"); err != nil {
+		http.Error(w, "Failed to write confirmation audit event", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{"baseline_id": baselineID, "po_id": poRef, "state": "CONFIRMED"})
 }
 
-// handleAssignedOBV52 implements §4.3, D14, D15, V13, V14 (versioned operator/machine OB blocks & absenteeism shuffles).
 func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request) {
 	tenant, err := intakeTenant()
 	if err != nil || s.db == nil {
@@ -821,20 +948,29 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 			var obVer, planVer, opSeq, tgt, comp int
 			var sam float64
 			var chgAt time.Time
-			if rows.Scan(&id, &unit, &po, &obID, &obVer, &planVer, &opID, &opSeq, &sam, &tgt, &comp,
-				&empID, &empName, &mID, &mNo, &mName, &bFrom, &bTo, &status, &chgBy, &role, &reason, &chgAt) == nil {
-				out = append(out, map[string]any{
-					"id": id, "unit_id": unit, "po_id": po, "ob_id": obID, "ob_version": obVer,
-					"plan_version": planVer, "operation_id": opID, "operation_seq": opSeq,
-					"sam": sam, "target_qty": tgt, "completed_qty": comp,
-					"operator_id": empID, "operator_name": empName,
-					"machine_id": mID, "machine_no": mNo, "machine_name": mName,
-					"block_from": bFrom, "block_to": bTo, "status": status,
-					"changed_by": chgBy, "changer_role": role, "change_reason": reason, "changed_at": chgAt,
-				})
+			if err = rows.Scan(&id, &unit, &po, &obID, &obVer, &planVer, &opID, &opSeq, &sam, &tgt, &comp,
+				&empID, &empName, &mID, &mNo, &mName, &bFrom, &bTo, &status, &chgBy, &role, &reason, &chgAt); err != nil {
+				http.Error(w, "Failed to read assigned OB row", http.StatusServiceUnavailable)
+				return
 			}
+			out = append(out, map[string]any{
+				"id": id, "unit_id": unit, "po_id": po, "ob_id": obID, "ob_version": obVer,
+				"plan_version": planVer, "operation_id": opID, "operation_seq": opSeq,
+				"sam": sam, "target_qty": tgt, "completed_qty": comp,
+				"operator_id": empID, "operator_name": empName,
+				"machine_id": mID, "machine_no": mNo, "machine_name": mName,
+				"block_from": bFrom, "block_to": bTo, "status": status,
+				"changed_by": chgBy, "changer_role": role, "change_reason": reason, "changed_at": chgAt,
+			})
 		}
-		_ = tx.Commit()
+		if err = rows.Err(); err != nil {
+			http.Error(w, "Assigned OB scan failed", http.StatusServiceUnavailable)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{"assigned_ob": out})
 		return
 	}
@@ -850,7 +986,7 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 		OBID         string `json:"ob_id"`
 		OBVersion    int    `json:"ob_version"`
 		ChangedBy    string `json:"changed_by"`
-		ChangerRole  string `json:"changer_role"` // V14: IE, FACTORY_MANAGER, SUPERVISOR, PLANNING_MANAGER
+		ChangerRole  string `json:"changer_role"`
 		ChangeReason string `json:"change_reason"`
 		Operations   []struct {
 			OperationID  string  `json:"operation_id"`
@@ -880,17 +1016,22 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 	}
 
 	var curPlanVer int
-	_ = tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(plan_version), 0) FROM ob_assignments_v52
 		WHERE tenant_id=$1 AND po_id=$2`, tenant, req.POID).Scan(&curPlanVer)
+	if err != nil {
+		http.Error(w, "Failed to query current plan version", http.StatusServiceUnavailable)
+		return
+	}
 	nextPlanVer := curPlanVer + 1
 
-	// Supersede prior active version (read-only history preserved)
-	_, _ = tx.ExecContext(ctx, `
+	if _, err = tx.ExecContext(ctx, `
 		UPDATE ob_assignments_v52 SET status='SUPERSEDED'
-		WHERE tenant_id=$1 AND po_id=$2 AND status='ASSIGNED'`, tenant, req.POID)
+		WHERE tenant_id=$1 AND po_id=$2 AND status='ASSIGNED'`, tenant, req.POID); err != nil {
+		http.Error(w, "Failed to supersede prior OB assignments", http.StatusServiceUnavailable)
+		return
+	}
 
-	// D15: No fixed skill-grade blocking rule on reassignment
 	for _, op := range req.Operations {
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO ob_assignments_v52 (
@@ -908,12 +1049,17 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	_ = s.appendCostingAudit(ctx, tx, tenant, "ASSIGNED_OB", req.POID, req.ChangedBy, role, "PUBLISH_PLAN_VERSION", nil, map[string]any{"plan_version": nextPlanVer}, req.ChangeReason)
-	_ = tx.Commit()
+	if err = s.appendCostingAudit(ctx, tx, tenant, "ASSIGNED_OB", req.POID, req.ChangedBy, role, "PUBLISH_PLAN_VERSION", nil, map[string]any{"plan_version": nextPlanVer}, req.ChangeReason); err != nil {
+		http.Error(w, "Failed to write OB assignment audit event", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusCreated, map[string]any{"po_id": req.POID, "plan_version": nextPlanVer, "status": "ASSIGNED"})
 }
 
-// handleAssignedOBPieceScanoutV52 increments completed_qty; DB trigger auto-releases block on last piece (D13).
 func (s *EdgeServer) handleAssignedOBPieceScanoutV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -954,7 +1100,10 @@ func (s *EdgeServer) handleAssignedOBPieceScanoutV52(w http.ResponseWriter, r *h
 		http.Error(w, "Active OB assignment not found", http.StatusNotFound)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{
 		"po_id": req.POID, "operation_id": req.OperationID,
 		"completed_qty": comp, "target_qty": tgt,
@@ -962,7 +1111,6 @@ func (s *EdgeServer) handleAssignedOBPieceScanoutV52(w http.ResponseWriter, r *h
 	})
 }
 
-// handleCheckerStagePassV52 implements Shop-Floor PRD §5.5 (checker PASS confirms behind-stage ops & logs missed reads).
 func (s *EdgeServer) handleCheckerStagePassV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1001,7 +1149,6 @@ func (s *EdgeServer) handleCheckerStagePassV52(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// handleWorkstationStoppageV52 records automated lost-time stoppages & escalations (Shop-Floor PRD §5.7).
 func (s *EdgeServer) handleWorkstationStoppageV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1018,7 +1165,7 @@ func (s *EdgeServer) handleWorkstationStoppageV52(w http.ResponseWriter, r *http
 		StationID   string `json:"station_id"`
 		OperatorID  string `json:"operator_id"`
 		OperationID string `json:"operation_id"`
-		Category    string `json:"category"` // MACHINE_BREAKDOWN, NO_WIP, OPERATOR_OWN_ISSUE
+		Category    string `json:"category"`
 	}
 	if !candidateJSONBody(w, r, 16384, &req) {
 		return
@@ -1045,11 +1192,13 @@ func (s *EdgeServer) handleWorkstationStoppageV52(w http.ResponseWriter, r *http
 		http.Error(w, "Failed to log stoppage: "+err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusCreated, map[string]any{"stoppage_id": id, "supervisor_alerted": true})
 }
 
-// handleOperatorSkillMatrixV52 computes Speed Against Standard & DHU per (operator, operation) (§5.8).
 func (s *EdgeServer) handleOperatorSkillMatrixV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1097,23 +1246,31 @@ func (s *EdgeServer) handleOperatorSkillMatrixV52(w http.ResponseWriter, r *http
 		var opID, opName, operation string
 		var pcs, defects, openAlt int
 		var earnedMin float64
-		if rows.Scan(&opID, &opName, &operation, &pcs, &earnedMin, &defects, &openAlt) == nil {
-			dhu := 0.0
-			if pcs > 0 {
-				dhu = (float64(defects) / float64(pcs)) * 100.0
-			}
-			matrix = append(matrix, map[string]any{
-				"operator_id": opID, "operator_name": opName, "operation_id": operation,
-				"pieces_completed": pcs, "earned_sam_minutes": earnedMin,
-				"dhu": dhu, "open_alterations": openAlt,
-			})
+		if err = rows.Scan(&opID, &opName, &operation, &pcs, &earnedMin, &defects, &openAlt); err != nil {
+			http.Error(w, "Failed to read skill matrix row", http.StatusServiceUnavailable)
+			return
 		}
+		dhu := 0.0
+		if pcs > 0 {
+			dhu = (float64(defects) / float64(pcs)) * 100.0
+		}
+		matrix = append(matrix, map[string]any{
+			"operator_id": opID, "operator_name": opName, "operation_id": operation,
+			"pieces_completed": pcs, "earned_sam_minutes": earnedMin,
+			"dhu": dhu, "open_alterations": openAlt,
+		})
 	}
-	_ = tx.Commit()
+	if err = rows.Err(); err != nil {
+		http.Error(w, "Skill matrix scan failed", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{"skill_matrix": matrix})
 }
 
-// handleOutsideProcessChallanV52 tracks vendor challans, turnaround SLA, and vendor bill verification (§4.9).
 func (s *EdgeServer) handleOutsideProcessChallanV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1165,11 +1322,13 @@ func (s *EdgeServer) handleOutsideProcessChallanV52(w http.ResponseWriter, r *ht
 		http.Error(w, "Failed to issue vendor challan: "+err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusCreated, map[string]any{"challan_id": id, "challan_barcode": barcode})
 }
 
-// handleReusableRollTagIntervalV52 maps & releases reusable Active/NFC/UHF tags via interval history (§3.7, §6.2).
 func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1181,7 +1340,7 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 		return
 	}
 	var req struct {
-		Action        string `json:"action"` // MAP or RELEASE
+		Action        string `json:"action"`
 		PlantID       string `json:"plant_id"`
 		EPCHex        string `json:"epc_hex"`
 		TagType       string `json:"tag_type"`
@@ -1204,16 +1363,18 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 
 	epc := strings.ToUpper(strings.TrimSpace(req.EPCHex))
 	if strings.ToUpper(req.Action) == "RELEASE" {
-		_, err = tx.ExecContext(ctx, `
+		if _, err = tx.ExecContext(ctx, `
 			UPDATE roll_tag_mappings_v52
 			SET released_at=clock_timestamp(), release_reason=$3
 			WHERE tenant_id=$1 AND epc_hex=$2 AND released_at IS NULL`,
-			tenant, epc, nonEmptyOr(req.ReleaseReason, "COMPLETED_AND_RETURNED_TO_POOL"))
-		if err != nil {
+			tenant, epc, nonEmptyOr(req.ReleaseReason, "COMPLETED_AND_RETURNED_TO_POOL")); err != nil {
 			http.Error(w, "Failed to release tag mapping", http.StatusServiceUnavailable)
 			return
 		}
-		_ = tx.Commit()
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{"epc_hex": epc, "status": "UNUSED_IN_POOL"})
 		return
 	}
@@ -1232,7 +1393,10 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 		http.Error(w, "ERR_TAG_ALREADY_MAPPED_OR_INVALID: "+err.Error(), http.StatusConflict)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusCreated, map[string]any{"mapping_id": id, "epc_hex": epc, "status": "MAPPED"})
 }
 

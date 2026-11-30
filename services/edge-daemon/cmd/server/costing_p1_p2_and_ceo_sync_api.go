@@ -1,4 +1,3 @@
-// Author: Sunil Jain, CyberinQ LLC (Generated 2026-11-24)
 package main
 
 import (
@@ -67,9 +66,17 @@ func (s *EdgeServer) handleCostingCutTagPreviewV53(w http.ResponseWriter, r *htt
 	matrix := []costing.OrderMatrixLine{}
 	for rows.Next() {
 		var m costing.OrderMatrixLine
-		if rows.Scan(&m.Colour, &m.Size, &m.UPC, &m.Qty) == nil {
-			matrix = append(matrix, m)
+		if err = rows.Scan(&m.Colour, &m.Size, &m.UPC, &m.Qty); err != nil {
+			rows.Close()
+			http.Error(w, "Failed to read order matrix row", http.StatusServiceUnavailable)
+			return
 		}
+		matrix = append(matrix, m)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		http.Error(w, "Order matrix scan failed", http.StatusServiceUnavailable)
+		return
 	}
 	rows.Close()
 
@@ -89,8 +96,16 @@ func (s *EdgeServer) handleCostingCutTagPreviewV53(w http.ResponseWriter, r *htt
 		return
 	}
 
-	bWarn, _ := json.Marshal(res.Warnings)
-	bBrk, _ := json.Marshal(res.Breakdown)
+	bWarn, err := json.Marshal(res.Warnings)
+	if err != nil {
+		http.Error(w, "Failed to encode cut warnings", http.StatusInternalServerError)
+		return
+	}
+	bBrk, err := json.Marshal(res.Breakdown)
+	if err != nil {
+		http.Error(w, "Failed to encode cut breakdown", http.StatusInternalServerError)
+		return
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO costing_cut_previews_v53 (
 			tenant_id, version_id, allowance_pct, min_extra_pcs, max_extra_pcs, max_plies,
@@ -113,7 +128,10 @@ func (s *EdgeServer) handleCostingCutTagPreviewV53(w http.ResponseWriter, r *htt
 		http.Error(w, "Failed to save cut/tag preview: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, res)
 }
 
@@ -156,9 +174,17 @@ func (s *EdgeServer) handleCostingCartonPreviewV53(w http.ResponseWriter, r *htt
 	matrix := []costing.OrderMatrixLine{}
 	for rows.Next() {
 		var m costing.OrderMatrixLine
-		if rows.Scan(&m.Colour, &m.Size, &m.UPC, &m.Qty) == nil {
-			matrix = append(matrix, m)
+		if err = rows.Scan(&m.Colour, &m.Size, &m.UPC, &m.Qty); err != nil {
+			rows.Close()
+			http.Error(w, "Failed to read order matrix row", http.StatusServiceUnavailable)
+			return
 		}
+		matrix = append(matrix, m)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		http.Error(w, "Order matrix scan failed", http.StatusServiceUnavailable)
+		return
 	}
 	rows.Close()
 
@@ -168,8 +194,16 @@ func (s *EdgeServer) handleCostingCartonPreviewV53(w http.ResponseWriter, r *htt
 		return
 	}
 
-	bGaps, _ := json.Marshal(res.Gaps)
-	bLines, _ := json.Marshal(res.Lines)
+	bGaps, err := json.Marshal(res.Gaps)
+	if err != nil {
+		http.Error(w, "Failed to encode carton gaps", http.StatusInternalServerError)
+		return
+	}
+	bLines, err := json.Marshal(res.Lines)
+	if err != nil {
+		http.Error(w, "Failed to encode carton lines", http.StatusInternalServerError)
+		return
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO costing_carton_plans_v53 (
 			tenant_id, version_id, assortment_mode, total_order_qty, packed_qty,
@@ -189,7 +223,10 @@ func (s *EdgeServer) handleCostingCartonPreviewV53(w http.ResponseWriter, r *htt
 		http.Error(w, "Failed to save carton plan: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, res)
 }
 
@@ -210,6 +247,10 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 
 	if r.Method == http.MethodGet {
 		sheetID := strings.TrimSpace(r.URL.Query().Get("sheet_id"))
+		if !cutDraftUUID.MatchString(sheetID) {
+			http.Error(w, "Valid sheet_id required", http.StatusBadRequest)
+			return
+		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT id::text, version_no, scenario_slot, name, parameters, is_quoted, created_at
 			FROM costing_scenarios_v52
@@ -227,16 +268,28 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 			var rawParams []byte
 			var quoted bool
 			var created time.Time
-			if rows.Scan(&id, &verNo, &slot, &name, &rawParams, &quoted, &created) == nil {
-				var params any
-				_ = json.Unmarshal(rawParams, &params)
-				out = append(out, map[string]any{
-					"id": id, "version_no": verNo, "scenario_slot": slot,
-					"name": name, "parameters": params, "is_quoted": quoted, "created_at": created,
-				})
+			if err = rows.Scan(&id, &verNo, &slot, &name, &rawParams, &quoted, &created); err != nil {
+				http.Error(w, "Failed to read scenario row", http.StatusServiceUnavailable)
+				return
 			}
+			var params any
+			if err = json.Unmarshal(rawParams, &params); err != nil {
+				http.Error(w, "Corrupt scenario parameters", http.StatusInternalServerError)
+				return
+			}
+			out = append(out, map[string]any{
+				"id": id, "version_no": verNo, "scenario_slot": slot,
+				"name": name, "parameters": params, "is_quoted": quoted, "created_at": created,
+			})
 		}
-		_ = tx.Commit()
+		if err = rows.Err(); err != nil {
+			http.Error(w, "Scenario query iteration failed", http.StatusServiceUnavailable)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{"scenarios": out})
 		return
 	}
@@ -257,17 +310,28 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 	if !candidateJSONBody(w, r, 65536, &req) {
 		return
 	}
+	if !cutDraftUUID.MatchString(req.SheetID) {
+		http.Error(w, "Valid sheet_id required", http.StatusBadRequest)
+		return
+	}
 	if req.ScenarioSlot < 1 || req.ScenarioSlot > 3 {
 		http.Error(w, "ERR_FR11_MAX_THREE_SCENARIOS_PER_SHEET", http.StatusUnprocessableEntity)
 		return
 	}
 	if req.IsQuoted {
-		_, _ = tx.ExecContext(ctx, `
+		if _, err = tx.ExecContext(ctx, `
 			UPDATE costing_scenarios_v52 SET is_quoted=false
 			WHERE tenant_id=$1 AND sheet_id=$2::uuid AND version_no=$3`,
-			tenant, req.SheetID, nonZeroInt(req.VersionNo, 1))
+			tenant, req.SheetID, nonZeroInt(req.VersionNo, 1)); err != nil {
+			http.Error(w, "Failed to clear prior quoted scenario", http.StatusServiceUnavailable)
+			return
+		}
 	}
-	bParams, _ := json.Marshal(req.Parameters)
+	bParams, err := json.Marshal(req.Parameters)
+	if err != nil {
+		http.Error(w, "Invalid scenario parameters", http.StatusBadRequest)
+		return
+	}
 	var id string
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO costing_scenarios_v52 (
@@ -283,7 +347,10 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Failed to save scenario: "+err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusCreated, map[string]any{"scenario_id": id, "scenario_slot": req.ScenarioSlot, "is_quoted": req.IsQuoted})
 }
 
@@ -330,7 +397,11 @@ func (s *EdgeServer) handleCostingSamplingTNAV53(w http.ResponseWriter, r *http.
 	}
 
 	tna := costing.ComputeSamplingTNA(ordDate, cutDate, time.Now().UTC(), req.OffsetsDays)
-	bMiles, _ := json.Marshal(tna.Milestones)
+	bMiles, err := json.Marshal(tna.Milestones)
+	if err != nil {
+		http.Error(w, "Failed to encode TNA milestones", http.StatusInternalServerError)
+		return
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO costing_sampling_tna_v53 (
 			tenant_id, version_id, order_date, plan_cut_date, milestones, has_past_or_pre_order_flag, computed_at
@@ -344,7 +415,10 @@ func (s *EdgeServer) handleCostingSamplingTNAV53(w http.ResponseWriter, r *http.
 		http.Error(w, "Failed to store sampling TNA: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, tna)
 }
 
@@ -382,16 +456,25 @@ func (s *EdgeServer) handleCostingOCRVarianceV53(w http.ResponseWriter, r *http.
 			var cSAM, aSAM, cmVar, matVar float64
 			var onTime bool
 			var recAt time.Time
-			if rows.Scan(&po, &cQty, &aQty, &cSAM, &aSAM, &cmVar, &matVar, &schedDays, &onTime, &recAt) == nil {
-				items = append(items, map[string]any{
-					"po_id": po, "costed_qty": cQty, "actual_shipped_qty": aQty,
-					"costed_sam": cSAM, "actual_avg_sam": aSAM, "cm_variance_pct": cmVar,
-					"material_variance_pct": matVar, "schedule_variance_days": schedDays,
-					"shipped_on_time": onTime, "recorded_at": recAt,
-				})
+			if err = rows.Scan(&po, &cQty, &aQty, &cSAM, &aSAM, &cmVar, &matVar, &schedDays, &onTime, &recAt); err != nil {
+				http.Error(w, "Failed to read OCR variance row", http.StatusServiceUnavailable)
+				return
 			}
+			items = append(items, map[string]any{
+				"po_id": po, "costed_qty": cQty, "actual_shipped_qty": aQty,
+				"costed_sam": cSAM, "actual_avg_sam": aSAM, "cm_variance_pct": cmVar,
+				"material_variance_pct": matVar, "schedule_variance_days": schedDays,
+				"shipped_on_time": onTime, "recorded_at": recAt,
+			})
 		}
-		_ = tx.Commit()
+		if err = rows.Err(); err != nil {
+			http.Error(w, "OCR variance query iteration failed", http.StatusServiceUnavailable)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{"ocr_variances": items})
 		return
 	}
@@ -467,7 +550,10 @@ func (s *EdgeServer) handleCostingOCRVarianceV53(w http.ResponseWriter, r *http.
 		http.Error(w, "Failed to record OCR variance: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, v)
 }
 
@@ -508,12 +594,20 @@ func (s *EdgeServer) handleFactoryToCloudSyncV53(w http.ResponseWriter, r *http.
 
 	accepted := 0
 	duplicates := 0
-	for _, ev := range req.Events {
+	for i, ev := range req.Events {
+		if !cutDraftUUID.MatchString(strings.TrimSpace(ev.EventID)) {
+			http.Error(w, "Invalid event_id UUID at index "+string(rune('0'+i%10)), http.StatusBadRequest)
+			return
+		}
 		occ, err := time.Parse(time.RFC3339, ev.OccurredAt)
 		if err != nil {
 			occ = time.Now().UTC()
 		}
-		bPay, _ := json.Marshal(ev.Payload)
+		bPay, err := json.Marshal(ev.Payload)
+		if err != nil {
+			http.Error(w, "Invalid event payload JSON", http.StatusBadRequest)
+			return
+		}
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO cloud_sync_outbox_v53 (
 				event_id, tenant_id, factory_id, stream_name, aggregate_id, payload, occurred_at, synced_at
@@ -521,12 +615,19 @@ func (s *EdgeServer) handleFactoryToCloudSyncV53(w http.ResponseWriter, r *http.
 			ON CONFLICT (event_id) DO NOTHING`,
 			ev.EventID, tenant, req.FactoryID, nonEmptyOr(ev.StreamName, "SHOPFLOOR"),
 			ev.AggregateID, string(bPay), occ)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
-				accepted++
-			} else {
-				duplicates++
-			}
+		if err != nil {
+			http.Error(w, "Failed to persist sync event: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			http.Error(w, "Failed to read sync write count: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		if n > 0 {
+			accepted++
+		} else {
+			duplicates++
 		}
 	}
 
@@ -542,7 +643,10 @@ func (s *EdgeServer) handleFactoryToCloudSyncV53(w http.ResponseWriter, r *http.
 		http.Error(w, "Failed to update factory sync status: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	_ = tx.Commit()
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{
 		"factory_id":         req.FactoryID,
 		"accepted_events":    accepted,
@@ -608,7 +712,10 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 			http.Error(w, "Failed to upsert 6-stage plan/actual row: "+err.Error(), http.StatusUnprocessableEntity)
 			return
 		}
-		_ = tx.Commit()
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{"status": "RECORDED"})
 		return
 	}
@@ -618,27 +725,37 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 		return
 	}
 
-	fRows, _ := tx.QueryContext(ctx, `
+	freshness := []map[string]any{}
+	fRows, err := tx.QueryContext(ctx, `
 		SELECT factory_id, factory_name, last_sync_at, pending_events, sync_status
 		FROM cloud_sync_factory_status_v53
 		WHERE tenant_id=$1 ORDER BY factory_id ASC`, tenant)
-	freshness := []map[string]any{}
-	if fRows != nil {
-		for fRows.Next() {
-			var fID, fName, status string
-			var lastSync time.Time
-			var pending int
-			if fRows.Scan(&fID, &fName, &lastSync, &pending, &status) == nil {
-				stale := time.Since(lastSync) > 15*time.Minute
-				freshness = append(freshness, map[string]any{
-					"factory_id": fID, "factory_name": fName,
-					"last_sync_at": lastSync, "pending_events": pending,
-					"sync_status": status, "is_stale_over_15m": stale,
-				})
-			}
-		}
-		fRows.Close()
+	if err != nil {
+		http.Error(w, "Failed to query factory sync status", http.StatusServiceUnavailable)
+		return
 	}
+	for fRows.Next() {
+		var fID, fName, status string
+		var lastSync time.Time
+		var pending int
+		if err = fRows.Scan(&fID, &fName, &lastSync, &pending, &status); err != nil {
+			fRows.Close()
+			http.Error(w, "Failed to read factory sync status row", http.StatusServiceUnavailable)
+			return
+		}
+		stale := time.Since(lastSync) > 15*time.Minute
+		freshness = append(freshness, map[string]any{
+			"factory_id": fID, "factory_name": fName,
+			"last_sync_at": lastSync, "pending_events": pending,
+			"sync_status": status, "is_stale_over_15m": stale,
+		})
+	}
+	if err = fRows.Err(); err != nil {
+		fRows.Close()
+		http.Error(w, "Factory sync status scan failed", http.StatusServiceUnavailable)
+		return
+	}
+	fRows.Close()
 
 	sRows, err := tx.QueryContext(ctx, `
 		SELECT factory_id, factory_name, po_id, buyer_id, style_id, plan_date::text,
@@ -660,21 +777,33 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 		http.Error(w, "Failed to query CEO 6-stage board", http.StatusServiceUnavailable)
 		return
 	}
-	defer sRows.Close()
 	stages := []map[string]any{}
 	for sRows.Next() {
 		var fID, fName, po, buyer, style, pDate, stg, rCode, rNote, rBy string
 		var pQty, aQty, vQty int
-		if sRows.Scan(&fID, &fName, &po, &buyer, &style, &pDate, &stg, &pQty, &aQty, &vQty, &rCode, &rNote, &rBy) == nil {
-			stages = append(stages, map[string]any{
-				"factory_id": fID, "factory_name": fName, "po_id": po, "buyer_id": buyer,
-				"style_id": style, "plan_date": pDate, "stage": stg,
-				"planned_qty": pQty, "actual_qty": aQty, "variance_qty": vQty,
-				"shortfall_reason_code": rCode, "shortfall_note": rNote, "shortfall_recorded_by": rBy,
-			})
+		if err = sRows.Scan(&fID, &fName, &po, &buyer, &style, &pDate, &stg, &pQty, &aQty, &vQty, &rCode, &rNote, &rBy); err != nil {
+			sRows.Close()
+			http.Error(w, "Failed to read 6-stage row", http.StatusServiceUnavailable)
+			return
 		}
+		stages = append(stages, map[string]any{
+			"factory_id": fID, "factory_name": fName, "po_id": po, "buyer_id": buyer,
+			"style_id": style, "plan_date": pDate, "stage": stg,
+			"planned_qty": pQty, "actual_qty": aQty, "variance_qty": vQty,
+			"shortfall_reason_code": rCode, "shortfall_note": rNote, "shortfall_recorded_by": rBy,
+		})
 	}
-	_ = tx.Commit()
+	if err = sRows.Err(); err != nil {
+		sRows.Close()
+		http.Error(w, "6-stage query scan failed", http.StatusServiceUnavailable)
+		return
+	}
+	sRows.Close()
+
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
 	docJSON(w, http.StatusOK, map[string]any{
 		"sync_interval_minutes": 10,
 		"factory_freshness":     freshness,
