@@ -8,7 +8,7 @@
  const feedback = (t, bad = false) => { const e = $('reference-feedback'); if (e) { e.textContent = t; e.classList.toggle('bad', bad); } };
  const fetchJSON = async (path, opts = {}) => {
   const r = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json', ...(opts.method ? { 'Content-Type': 'application/json' } : {}) }, ...opts });
-  let d; try { d = await r.json(); } catch { d = { error: `HTTP ${r.status}` }; }
+  const raw = await r.text(); let d; try { d = JSON.parse(raw); } catch { d = { error: raw.trim() || `HTTP ${r.status}` }; }
   if (!r.ok) throw Error(d.error || `HTTP ${r.status}`);
   return d;
  };

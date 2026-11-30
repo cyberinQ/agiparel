@@ -4,7 +4,7 @@
  const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
  const get = async (url, init = {}) => {
   const res = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json', ...(init.method ? { 'Content-Type': 'application/json' } : {}) }, ...init });
-  if (!res.ok) { let d = `HTTP ${res.status}`; try { const j = await res.json(); d = j.error || d; } catch {} throw Error(d); }
+  if (!res.ok) { const raw = await res.text(); let d = raw.trim() || `HTTP ${res.status}`; try { const j = JSON.parse(raw); d = j.error || d; } catch {} throw Error(d); }
   return res.json();
  };
  const root = find('draft-items'); if (!root) return;

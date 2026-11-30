@@ -6,10 +6,10 @@
  const DEFAULT_DECISION = 'ACCEPT_PROVISIONAL';
  const http = async (url, options = {}) => {
   const res = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json', ...(options.method ? { 'Content-Type': 'application/json' } : {}) }, ...options });
-  let payload = null; try { payload = await res.json(); } catch {}
+  const raw = await res.text(); let payload = null; try { payload = JSON.parse(raw); } catch {}
   if (!res.ok) {
    if (res.status === 409 && payload && payload.already_submitted) return { already_submitted: true, message: payload.message };
-   throw new Error((payload && (payload.error || payload.message)) || `HTTP ${res.status}`);
+   throw new Error((payload && (payload.error || payload.message)) || raw.trim() || `HTTP ${res.status}`);
   }
   return payload || {};
  };

@@ -203,7 +203,7 @@ func (s *EdgeServer) handleFactoryDraftMasters(w http.ResponseWriter, r *http.Re
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.docTransaction(ctx, tenant)
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
@@ -251,7 +251,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.docTransaction(ctx, tenant)
 	if err != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
@@ -349,7 +349,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 		return
 	}
 	// Now update live operational masters on s.db outside the restricted doc role transaction
-	if opTx, opErr := s.db.BeginTx(ctx, nil); opErr == nil {
+	if opTx, opErr := s.docTransaction(ctx, tenant); opErr == nil {
 		if req.Decision == "NEEDS_CLARIFICATION" {
 			if req.EntityType == "MACHINE" {
 				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
