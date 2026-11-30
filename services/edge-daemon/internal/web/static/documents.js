@@ -25,7 +25,7 @@ function classifyDocument(name=''){
   role='TECH_PACK'; roleLabel='2. Style Tech Pack';
  }
  const m=/(?:^|\s)([A-Z]{2}[0-9]{2}[A-Z][0-9]{3}|[0-9]{2}[A-Z]{2}[0-9]{3}|[0-9]{6})(?=\s|$)/.exec(norm);
- const styleKey=role==='PLANT_MASTER'?'PLANT_MASTER':(m?m[1]:'UNGROUPED');
+ const styleKey=(role==='PLANT_MASTER'||role==='FACTORY_SETUP')?'PLANT_MASTER':(m?m[1]:'UNGROUPED');
  return {styleKey, role, roleLabel};
 }
 

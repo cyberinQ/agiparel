@@ -41,28 +41,30 @@ function syncScopedBOMOptions(selectedPOId, showAll=false){
  const prevBOM=bomSel.value;
  bomSel.replaceChildren();
  opt(bomSel,'','Choose file…');
+ const nonPOFiles=sources.filter(x=>extractFileStyleAndRole(x.filename).role!=='ANCHOR_PO');
+ const bomPool=nonPOFiles.length?nonPOFiles:sources;
  const poItem=sources.find(x=>x.id===selectedPOId);
  const poInfo=poItem?extractFileStyleAndRole(poItem.filename):{styleKey:''};
  if(!poInfo.styleKey || showAll){
-  for(const item of sources)opt(bomSel,item.id,item.filename);
-  if(sources.some(x=>x.id===prevBOM))bomSel.value=prevBOM;
+  for(const item of bomPool){
+   const info=extractFileStyleAndRole(item.filename);
+   const tag=info.role==='TECH_PACK'?' [Tech Pack]':info.role==='OPERATION_BULLETIN'?' [Operation Bulletin]':'';
+   opt(bomSel,item.id,(info.styleKey?`[${info.styleKey}] `:'')+item.filename+tag);
+  }
+  if(bomPool.some(x=>x.id===prevBOM))bomSel.value=prevBOM;
   return;
  }
- const matching=sources.filter(x=>{
-  const info=extractFileStyleAndRole(x.filename);
-  return info.styleKey===poInfo.styleKey;
- });
- const candidates=matching.length?matching:sources;
+ const matching=bomPool.filter(x=>extractFileStyleAndRole(x.filename).styleKey===poInfo.styleKey);
+ const candidates=matching.length?matching:bomPool;
  for(const item of candidates){
   const info=extractFileStyleAndRole(item.filename);
-  const tag=info.role==='TECH_PACK'?' [Tech Pack]':info.role==='OPERATION_BULLETIN'?' [Operation Bulletin]':info.role==='ANCHOR_PO'?' [PO Sheet]':'';
+  const tag=info.role==='TECH_PACK'?' [Tech Pack]':info.role==='OPERATION_BULLETIN'?' [Operation Bulletin]':'';
   opt(bomSel,item.id,item.filename+tag);
  }
- // Auto-select the matching Tech Pack (or OB/PO if no separate Tech Pack)
- const preferredTP=matching.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||matching.find(x=>x.id!==selectedPOId)||matching[0];
+ const preferredTP=matching.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||matching[0];
  if(matching.some(x=>x.id===prevBOM))bomSel.value=prevBOM;
  else if(preferredTP)bomSel.value=preferredTP.id;
- report('load-message',`Scoped to Style ${poInfo.styleKey}: filtered Tech Pack / Bulletin list to ${matching.length} matching file(s) (${matching.map(x=>x.filename).join(' · ')}).`);
+ report('load-message',`Scoped to Style ${poInfo.styleKey}: matched ${matching.length} Tech Pack / Bulletin file(s) (${matching.map(x=>x.filename).join(' · ')}).`);
 }
 
 async function loadSources(){
@@ -71,17 +73,14 @@ async function loadSources(){
   const allReady=(out.items||[]).filter(x=>x.current_version!==false && ['EXTRACTED','PARTIAL'].includes(x.status));
   // Strictly exclude Chapter 01 factory setup / master CSVs from Chapter 02 buyer order dropdowns
   sources=allReady.filter(x=>extractFileStyleAndRole(x.filename).role!=='PLANT_MASTER');
-  const poList=[...sources].sort((a,b)=>{
-   const ra=extractFileStyleAndRole(a.filename).role==='ANCHOR_PO'?0:1;
-   const rb=extractFileStyleAndRole(b.filename).role==='ANCHOR_PO'?0:1;
-   return ra-rb;
-  });
+  const anchorPOs=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='ANCHOR_PO');
+  const poList=anchorPOs.length?anchorPOs:sources;
   for(const item of poList){
    const info=extractFileStyleAndRole(item.filename);
    const prefix=info.styleKey?`[${info.styleKey}] `:'';
    opt($('po-source'),item.id,prefix+item.filename);
   }
-  for(const item of sources)opt($('bom-source'),item.id,item.filename);
+  syncScopedBOMOptions('', true);
   if(!sources.length){
    report('load-message','No buyer PO or tech pack uploaded yet. Click "Upload records ↗" to upload your PO and Tech Pack.');
    return;
