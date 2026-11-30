@@ -582,21 +582,22 @@ func (s *EdgeServer) handleFactoryImportDocument(w http.ResponseWriter, r *http.
 	}
 	defer tx.Rollback()
 
-	var filename, storageRel string
-	e = tx.QueryRowContext(ctx, `SELECT filename, COALESCE(storage_path,'') FROM document_sources_v65 WHERE tenant_id=$1 AND id=$2`, tenant, req.DocumentID).Scan(&filename, &storageRel)
+	var filename string
+	e = tx.QueryRowContext(ctx, `SELECT filename FROM document_sources_v65 WHERE tenant_id=$1 AND id=$2`, tenant, req.DocumentID).Scan(&filename)
 	if e != nil {
 		http.Error(w, "Uploaded source document not found in this tenant", 404)
 		return
 	}
 
-	// Read raw bytes from disk if available, else reconstruct from extracted segments
+	// Reconstruct content from extracted segments or staging disk file
 	var rawBytes []byte
-	if storageRel != "" {
-		for _, candidate := range []string{storageRel, "/app/data/" + strings.TrimPrefix(storageRel, "/")} {
-			if b, readErr := readBoundedSourceFile(candidate, 2*1024*1024); readErr == nil && len(b) > 0 {
-				rawBytes = b
-				break
-			}
+	for _, candidate := range []string{
+		"/app/data/staging/docs/" + req.DocumentID + "/" + filename,
+		"/app/data/staging/docs/" + filename,
+	} {
+		if b, readErr := readBoundedSourceFile(candidate, 2*1024*1024); readErr == nil && len(b) > 0 {
+			rawBytes = b
+			break
 		}
 	}
 	if len(rawBytes) == 0 {

@@ -80,6 +80,7 @@ async function upload(){
     }
     for(const item of out.items){
      received.push(item.id);
+     if(/FACTORY|SETUP|ONBOARDING/i.test(item.filename||'')){try{await request('/api/v1/factory-onboarding/import-document',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({document_id:item.id,mode:'ALL'})});window.__autoImportedSetup=true;}catch{}}
      if(item.already_present){existing++;duplicateNames.push(item.filename)}else if(item.new_version)revised++;else added++;
     }
     fail.push(...out.errors);

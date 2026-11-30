@@ -58,6 +58,18 @@
   }
  }
 
+ async function importSetupDocument(docId, statusNode) {
+  if (!docId) return;
+  if (statusNode) statusNode.textContent = 'Importing 17 factory baseline parameters & publishing operational masters…';
+  const res = await apiJSON('/api/v1/factory-onboarding/import-document', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({ document_id: docId, mode: 'ALL' })
+  });
+  if (statusNode) statusNode.textContent = `✓ Imported ${res.applied_count} baseline facts into 01 Factory Setup & published to operational masters.`;
+  await refresh();
+ }
+
  async function refresh() {
   try {
    const [onboarding] = await Promise.all([
@@ -65,6 +77,45 @@
     loadPublishedRosterCounts()
    ]);
    model = onboarding;
+   const setupDocs = (model.documents || []).filter(d => /factory|setup|onboarding|\.csv$|\.json$/i.test(d.filename || ''));
+   let bar = el('import-setup-doc-bar');
+   if (!bar && el('factory-details')) {
+    bar = node('div', 'panel-card');
+    bar.id = 'import-setup-doc-bar';
+    bar.style.cssText = 'background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:12px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;';
+    el('factory-details').before(bar);
+   }
+   if (bar) {
+    clear(bar);
+    if (!setupDocs.length) {
+     bar.hidden = true;
+    } else {
+     bar.hidden = false;
+     const left = node('div');
+     left.append(node('strong', '', 'Chapter 10 Uploaded Baseline Available: '), node('span', '', `${setupDocs[0].filename} (${setupDocs.length} file${setupDocs.length > 1 ? 's' : ''})`));
+     const st = node('div', 'muted', 'Populates all 17 baseline fields across Chapters 01–10. Click Edit on any field below for authorized manager override.');
+     st.style.fontSize = '12px';
+     left.append(st);
+     const right = node('div');
+     right.style.cssText = 'display:flex;gap:8px;align-items:center;';
+     const sel = document.createElement('select');
+     sel.style.cssText = 'min-height:34px;padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;';
+     for (const d of setupDocs) {
+      const opt = document.createElement('option');
+      opt.value = d.id;
+      opt.textContent = d.filename;
+      sel.append(opt);
+     }
+     const btn = button('Populate 17 Baseline Facts →', async () => {
+      btn.disabled = true;
+      try { await importSetupDocument(sel.value, st); }
+      catch (err) { st.textContent = `Import error: ${err.message}`; }
+      finally { btn.disabled = false; }
+     }, 'btn primary');
+     right.append(sel, btn);
+     bar.append(left, right);
+    }
+   }
    render();
   } catch (err) {
    el('next-question').textContent = 'Unable to load factory setup. Check database connection.';
