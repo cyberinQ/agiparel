@@ -100,13 +100,13 @@ func (s *EdgeServer) handleFactoryCandidateScan(w http.ResponseWriter, r *http.R
 	var name, status string
 	err = tx.QueryRowContext(ctx, `SELECT d.filename,j.status FROM document_sources_v65 d
  JOIN document_jobs_v65 j ON j.tenant_id=d.tenant_id AND j.document_id=d.id
- WHERE d.tenant_id=$1 AND d.id=$2 FOR UPDATE OF d`, tenant, req.DocumentID).Scan(&name, &status)
+ WHERE d.tenant_id=$1 AND d.id=$2`, tenant, req.DocumentID).Scan(&name, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "Document not found in this tenant", 404)
 		return
 	}
 	if err != nil {
-		http.Error(w, "Unable to load source", 503)
+		http.Error(w, "Unable to load source: "+err.Error(), 503)
 		return
 	}
 	// Do not introduce new proposals after manager has submitted the source.

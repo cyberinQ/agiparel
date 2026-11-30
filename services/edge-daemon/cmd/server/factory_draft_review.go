@@ -257,11 +257,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer tx.Rollback()
-	// Serialize revisions of the same logical entity, across different source documents.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, draftGroupID(req.EntityType, req.EntityKey)); err != nil {
-		http.Error(w, "Unable to lock review", 503)
-		return
-	}
+// Revision uniqueness enforced by UNIQUE (tenant_id, entity_type, entity_key, revision)
 	var attrs []byte
 	err = tx.QueryRowContext(ctx, `SELECT r.attributes FROM factory_proposed_register_v65b2 r
  JOIN factory_candidate_reviews_v65b2 v ON v.tenant_id=r.tenant_id AND v.candidate_id=r.candidate_id
@@ -322,7 +318,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO factory_draft_decisions_v65b3
  (tenant_id,entity_type,entity_key,revision,candidate_id,decision,review_note,reviewed_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,'dev')`, tenant, req.EntityType, req.EntityKey, latest+1, req.CandidateID, req.Decision, req.Note)
+ VALUES($1,$2,$3,$4,$5,$6,$7,'dev') ON CONFLICT (tenant_id,entity_type,entity_key,revision) DO NOTHING`, tenant, req.EntityType, req.EntityKey, latest+1, req.CandidateID, req.Decision, req.Note)
 	if err != nil {
 		http.Error(w, "Unable to record draft decision: "+err.Error(), 503)
 		return
@@ -351,6 +347,7 @@ func (s *EdgeServer) handleFactoryDraftReview(w http.ResponseWriter, r *http.Req
 	// Now update live operational masters on s.db outside the restricted doc role transaction
 	if opTx, opErr := s.docTransaction(ctx, tenant); opErr == nil {
 		if req.Decision == "NEEDS_CLARIFICATION" {
+			_, _ = opTx.ExecContext(ctx, `DELETE FROM public.factory_approved_reference_versions_v65b5 WHERE tenant_id=$1 AND entity_type=$2 AND entity_key=$3`, tenant, req.EntityType, req.EntityKey)
 			if req.EntityType == "MACHINE" {
 				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
 			} else if req.EntityType == "SKILL" {

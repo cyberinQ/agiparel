@@ -147,10 +147,7 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, draftGroupID(req.EntityType, req.EntityKey)); err != nil {
-		http.Error(w, "Unable to lock reference", 503)
-		return
-	}
+// Revision uniqueness enforced by UNIQUE (tenant_id, entity_type, entity_key, revision)
 	var latest int
 	var prior referenceMasterRecord
 	var priorAttrs []byte
@@ -260,12 +257,23 @@ func (s *EdgeServer) handleFactoryReferenceRevision(w http.ResponseWriter, r *ht
 	// Sync live operational masters on s.db outside the restricted doc role transaction
 	if opTx, opErr := s.docTransaction(ctx, tenant); opErr == nil {
 		if req.Action == "WITHDRAW" {
+			_, _ = opTx.ExecContext(ctx, `DELETE FROM public.factory_approved_reference_versions_v65b5 WHERE tenant_id=$1 AND entity_type=$2 AND entity_key=$3`, tenant, req.EntityType, req.EntityKey)
 			if req.EntityType == "MACHINE" {
 				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, req.EntityKey)
 			} else if req.EntityType == "SKILL" {
 				workerID := strings.SplitN(req.EntityKey, ":", 2)[0]
 				_, _ = opTx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, workerID)
 			}
+		} else if req.Action == "PUBLISH" {
+			_, _ = opTx.ExecContext(ctx, `
+				INSERT INTO public.factory_approved_reference_versions_v65b5
+				  (tenant_id, entity_type, entity_key, revision, candidate_id, document_id, review_revision, attributes, approved_by)
+				SELECT $1, $2, $3, COALESCE((SELECT MAX(revision) FROM public.factory_approved_reference_versions_v65b5 WHERE tenant_id=$1 AND entity_type=$2 AND entity_key=$3), 0) + 1,
+				       c.candidate_id, c.document_id, 1, c.attributes, 'dev'
+				FROM public.factory_document_candidates_v65b2 c
+				WHERE c.tenant_id=$1 AND c.candidate_id=$4
+				ON CONFLICT (tenant_id, candidate_id) DO NOTHING
+			`, tenant, req.EntityType, req.EntityKey, req.CandidateID)
 		}
 		_, _ = publishApprovedSetupToMasters(ctx, opTx, tenant, "dev")
 		_ = opTx.Commit()
