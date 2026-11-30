@@ -47,14 +47,19 @@
 
  async function loadPublishedRosterCounts() {
   try {
-   const refs = await apiJSON('/api/v1/factory-onboarding/references');
-   const current = refs.current || [];
+   const dm = await apiJSON('/api/v1/factory-onboarding/draft-masters');
+   const approved = (dm.groups || []).filter(g => g.status === 'APPROVED');
+   const uniqueWorkers = new Set(
+    approved.filter(g => g.entity_type === 'SKILL').map(g => String(g.entity_key || '').split(':')[0])
+   );
    rosterCounts = {
-    machines: current.filter(r => r.entity_type === 'MACHINE').length,
-    workers: current.filter(r => r.entity_type === 'SKILL').length
+    machines: approved.filter(g => g.entity_type === 'MACHINE').length,
+    skills: approved.filter(g => g.entity_type === 'SKILL').length,
+    workers: uniqueWorkers.size,
+    rates: approved.filter(g => g.entity_type === 'RATE').length
    };
   } catch {
-   rosterCounts = { machines: 0, workers: 0 };
+   rosterCounts = { machines: 0, skills: 0, workers: 0, rates: 0 };
   }
  }
 
@@ -263,36 +268,39 @@
   const parent = el('readiness'); clear(parent);
   const fVal = k => (model.facts && model.facts[k] && model.facts[k].value) ? String(model.facts[k].value).trim() : '';
   const numVal = k => { const v = parseFloat(fVal(k).replace(/[^0-9.]/g, '')); return Number.isFinite(v) ? v : 0; };
-  const lines = numVal('sewing_lines') || numVal('line_count');
-  const shifts = numVal('shifts_per_day');
-  const shiftHrs = numVal('hours_per_shift') || numVal('shift_hours');
-  const operators = rosterCounts.workers || numVal('operator_headcount') || numVal('total_operators');
-  const machines = rosterCounts.machines || numVal('machine_count') || numVal('total_machines');
-  const dailyMins = (operators && shifts && shiftHrs) ? Math.round(operators * shifts * shiftHrs * 60) : 0;
-  const currency = fVal('currency') || 'USD';
-  const laborRate = fVal('direct_labor_rate') || fVal('hourly_labor_rate');
-  const overhead = fVal('overhead_rate') || fVal('factory_overhead_pct');
-  const eff = fVal('target_efficiency') || fVal('line_efficiency_target');
+  const shiftPattern = fVal('workforce.shifts');
+  const shiftHrs = numVal('calendar.shift_hours');
+  const workdays = numVal('calendar.workdays_week');
+  const headcount = numVal('workforce.headcount');
+  const sewingCount = numVal('machines.sewing_count');
+  const liveMachines = rosterCounts.machines || sewingCount;
+  const liveOperators = rosterCounts.workers || headcount;
+  const liveSkills = rosterCounts.skills || 0;
+  const liveRates = rosterCounts.rates || 0;
+  const dailyMins = (liveOperators && shiftHrs) ? Math.round(liveOperators * shiftHrs * 60) : 0;
+  const currency = fVal('costs.currency') || 'USD';
+  const laborRate = fVal('costs.labor_rate');
+  const overheadRate = fVal('costs.overhead_rate');
+  const matCats = fVal('materials.categories');
+  const stockStatus = fVal('materials.stock_status');
   const matDoc = (model.documents || []).find(d => /04_raw_material|raw_material_catalog/i.test(d.filename || ''));
   const matSkus = matDoc && matDoc.segment_count > 1 ? matDoc.segment_count - 1 : 0;
-  const leadDays = fVal('material_lead_time') || fVal('fabric_lead_time_days');
-  const wastage = fVal('fabric_wastage') || fVal('wastage_allowance_pct');
 
   const concreteMetrics = {
    capacity_baseline: [
-    `${machines} active machines · ${operators} skilled operators`,
-    lines ? `${lines} sewing line(s) · ${shifts || 1} shift(s)/day × ${shiftHrs || 8} hrs` : `${shifts || 1} shift(s)/day × ${shiftHrs || 8} hrs`,
-    dailyMins ? `${dailyMins.toLocaleString()} available operator-minutes / day` : null
+    `${liveMachines} live machines (${sewingCount || liveMachines} baseline sewing) · ${liveOperators} operators (${liveSkills} skill assignments)`,
+    `${shiftPattern || 'Configured shifts'} · ${shiftHrs || 8} hrs/shift · ${workdays || 6} days/week`,
+    dailyMins ? `${dailyMins.toLocaleString()} available operator-minutes / shift` : null
    ].filter(Boolean),
    costing_baseline: [
-    laborRate ? `Direct labor: ${laborRate} ${currency}/hr` : 'Direct labor rate on file',
-    overhead ? `Factory overhead: ${overhead}` : null,
-    eff ? `Target line efficiency: ${eff}` : null
+    laborRate ? `Direct labor: ${laborRate} ${currency}/hr` : null,
+    overheadRate ? `Factory overhead: ${overheadRate} ${currency}/hr` : null,
+    liveRates ? `${liveRates} approved Operation Bulletin (OB) standard rate rows` : null
    ].filter(Boolean),
    material_baseline: [
-    matSkus ? `${matSkus} cataloged raw material SKUs in Stores` : 'Opening material parameters on file',
-    leadDays ? `Standard procurement lead time: ${leadDays}` : null,
-    wastage ? `Fabric wastage allowance: ${wastage}` : null
+    matSkus ? `${matSkus} cataloged raw material SKUs in Stores` : null,
+    matCats ? `Categories: ${matCats}` : null,
+    stockStatus ? `Opening inventory status: ${stockStatus}` : null
    ].filter(Boolean)
   };
 
