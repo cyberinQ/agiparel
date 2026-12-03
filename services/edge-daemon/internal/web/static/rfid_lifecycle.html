@@ -1,0 +1,195 @@
+<!doctype html>
+<!-- Author: Sunil Jain, CyberinQ LLC — Unified RFID Tag Lifecycle Console (Commission, Map, Remap, Split, Combine, Return/Retire). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Agiparel · RFID Tag Lifecycle Console</title>
+  <link rel="stylesheet" href="/static/ux_unified.css" />
+  <style>
+    .rfid-wrap { max-width: 1440px; margin: 0 auto; padding: 18px; }
+    .card { background: #fff; border: 1px solid #d7dee8; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 12px; }
+    .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi small { display: block; color: #64748b; font-weight: 700; font-size: 11px; text-transform: uppercase; }
+    .kpi strong { display: block; font-size: 22px; margin-top: 4px; color: #0f172a; }
+    .tab-bar { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 14px; }
+    .tab-btn { padding: 7px 13px; border-radius: 7px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-weight: 700; font-size: 12px; cursor: pointer; }
+    .tab-btn.active { background: #167e88; color: #fff; border-color: #167e88; }
+    .form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 10px; }
+    .form-row label { font-size: 12px; font-weight: 700; display: flex; flex-direction: column; gap: 4px; color: #334155; }
+    .form-row input, .form-row select { min-height: 36px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    button.primary { padding: 8px 14px; background: #167e88; color: #fff; border: 0; border-radius: 7px; font-weight: 700; cursor: pointer; min-height: 36px; }
+    button.secondary { padding: 7px 12px; background: #fff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 7px; font-weight: 700; cursor: pointer; min-height: 36px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
+    th { background: #f8fafc; font-size: 11px; text-transform: uppercase; color: #475569; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .st-UNUSED { background: #e0f2fe; color: #0369a1; }
+    .st-MAPPED { background: #dcfce7; color: #166534; }
+    .st-FAULTY, .st-RETIRED { background: #fee2e2; color: #991b1b; }
+    .st-SPLIT, .st-MERGED { background: #fef3c7; color: #92400e; }
+  </style>
+</head>
+<body>
+  <div class="rfid-wrap">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2 style="margin:0;">RFID Tag Lifecycle &amp; Pool Console</h2>
+          <p style="margin:4px 0 0;color:#475569;font-size:13px;">CF-RU5202 USB-HID ready · Commission, Map, Remap, Split, Combine, Return &amp; Retire across Rolls, Bundles, Garments, Cartons, and Assets.</p>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;">
+          <button type="button" id="rfid-export" class="secondary" disabled>Export Audit CSV ↓</button>
+          <a href="/" style="font-weight:700;text-decoration:none;color:#167e88;">← Factory Home</a>
+        </div>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi"><small>Total Pool</small><strong id="kpi-total">0</strong></div>
+        <div class="kpi"><small>Unused (Ready)</small><strong id="kpi-unused">0</strong></div>
+        <div class="kpi"><small>Mapped (Active)</small><strong id="kpi-mapped">0</strong></div>
+        <div class="kpi"><small>Faulty / Retired</small><strong id="kpi-retired">0</strong></div>
+        <div class="kpi"><small>Audit Events</small><strong id="kpi-events">0</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tab-bar" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="pane-commission">1. Commission Pool</button>
+        <button type="button" class="tab-btn" data-tab="pane-map">2. Map Tag</button>
+        <button type="button" class="tab-btn" data-tab="pane-remap">3. Remap (Replace Faulty)</button>
+        <button type="button" class="tab-btn" data-tab="pane-split">4. Split Bundle / Roll</button>
+        <button type="button" class="tab-btn" data-tab="pane-combine">5. Combine / Merge</button>
+        <button type="button" class="tab-btn" data-tab="pane-return">6. Return / Retire</button>
+      </div>
+
+      <p id="rfid-status" role="status" aria-live="polite" style="font-weight:700;font-size:13px;margin:0 0 12px;color:#1e5869;">Focus any EPC field and tap a tag on your CF-RU5202 reader.</p>
+
+      <div id="pane-commission" class="tab-pane">
+        <div class="form-row">
+          <label>Tag Type
+            <select id="comm-type">
+              <option value="UHF_BUNDLE">UHF Bundle Card (Reusable)</option>
+              <option value="UHF_ROLL">UHF Fabric Roll Tag (Reusable)</option>
+              <option value="NFC_OPERATOR">NFC Operator / Station Puck</option>
+              <option value="UHF_GARMENT">UHF SGTIN-96 Garment Tag</option>
+              <option value="UHF_CARTON">UHF SSCC Carton Tag</option>
+            </select>
+          </label>
+          <label style="flex:1;min-width:240px;">Tap Tag EPC / UID (Enter to add to UNUSED pool)
+            <input id="comm-epc" class="mono" autocomplete="off" placeholder="E280117000000101" />
+          </label>
+          <button type="button" id="comm-btn" class="primary">Commission Tag</button>
+        </div>
+      </div>
+
+      <div id="pane-map" class="tab-pane" hidden>
+        <div class="form-row">
+          <label>Tag EPC (must be UNUSED) <input id="map-epc" class="mono" placeholder="E280117000000101" /></label>
+          <label>Target Type
+            <select id="map-target-type">
+              <option value="BUNDLE">BUNDLE</option>
+              <option value="ROLL">ROLL</option>
+              <option value="GARMENT">GARMENT</option>
+              <option value="CARTON">CARTON</option>
+              <option value="ASSET">ASSET</option>
+            </select>
+          </label>
+          <label>Target ID <input id="map-target-id" placeholder="B-001 / RL-001" /></label>
+          <label>PO Number <input id="map-po" placeholder="02-BC-3853" style="width:120px;" /></label>
+          <label>Qty (pcs or m) <input id="map-qty" type="number" step="0.01" value="25" style="width:95px;" /></label>
+          <label>Zone <input id="map-zone" value="CUTTING" style="width:110px;" /></label>
+          <button type="button" id="map-btn" class="primary">Map Tag</button>
+        </div>
+      </div>
+
+      <div id="pane-remap" class="tab-pane" hidden>
+        <div class="form-row">
+          <label>Old Mapped EPC <input id="remap-old" class="mono" placeholder="Faulty / lost EPC" /></label>
+          <label>New UNUSED EPC <input id="remap-new" class="mono" placeholder="Replacement EPC" /></label>
+          <label>Old Tag Disposition
+            <select id="remap-disp">
+              <option value="FAULTY">Mark FAULTY</option>
+              <option value="RETIRED">Mark RETIRED / LOST</option>
+            </select>
+          </label>
+          <label style="flex:1;min-width:180px;">Reason <input id="remap-reason" placeholder="Tag damaged on sewing line" /></label>
+          <button type="button" id="remap-btn" class="primary">Remap &amp; Preserve Genealogy</button>
+        </div>
+      </div>
+
+      <div id="pane-split" class="tab-pane" hidden>
+        <div class="form-row">
+          <label>Parent Mapped EPC <input id="split-parent" class="mono" placeholder="Active parent EPC" /></label>
+          <label>Child A EPC (UNUSED) <input id="split-child-a" class="mono" placeholder="Child A EPC" /></label>
+          <label>Child A Qty <input id="split-qty-a" type="number" step="0.01" placeholder="23" style="width:90px;" /></label>
+          <label>Child B EPC (UNUSED) <input id="split-child-b" class="mono" placeholder="Child B EPC" /></label>
+          <label>Child B Qty <input id="split-qty-b" type="number" step="0.01" placeholder="2" style="width:90px;" /></label>
+          <label style="flex:1;min-width:160px;">Reason <input id="split-reason" placeholder="2 pcs routed to rework" /></label>
+          <button type="button" id="split-btn" class="primary">Split into 2 Child Tags</button>
+        </div>
+      </div>
+
+      <div id="pane-combine" class="tab-pane" hidden>
+        <div class="form-row">
+          <label>Source EPC 1 (MAPPED) <input id="comb-src-a" class="mono" placeholder="Source EPC 1" /></label>
+          <label>Source EPC 2 (MAPPED) <input id="comb-src-b" class="mono" placeholder="Source EPC 2" /></label>
+          <label>New Combined EPC (UNUSED) <input id="comb-dest" class="mono" placeholder="Consolidated EPC" /></label>
+          <label>Combined Target ID <input id="comb-target-id" placeholder="B-MERGED-01 / CTN-01" /></label>
+          <label style="flex:1;min-width:160px;">Reason <input id="comb-reason" placeholder="Merged partial bundles / packed carton" /></label>
+          <button type="button" id="comb-btn" class="primary">Combine into 1 Tag</button>
+        </div>
+      </div>
+
+      <div id="pane-return" class="tab-pane" hidden>
+        <div class="form-row">
+          <label style="flex:1;min-width:220px;">Tap EPC (Enter to apply) <input id="ret-epc" class="mono" placeholder="E280117000000101" /></label>
+          <label>Action
+            <select id="ret-action">
+              <option value="UNUSED">Return to UNUSED Pool (Recycle)</option>
+              <option value="RETIRED">Permanently Retire / Scrap Tag</option>
+            </select>
+          </label>
+          <label style="flex:1;min-width:180px;">Reason <input id="ret-reason" placeholder="Completed sewing / damaged inlay" /></label>
+          <button type="button" id="ret-btn" class="primary">Apply Action</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <h3 style="margin:0;">Active Tag Pool &amp; Genealogy Registry</h3>
+        <div class="form-row" style="margin:0;">
+          <input id="rfid-search" placeholder="Filter by EPC, Target ID, or PO..." style="min-width:220px;" />
+          <select id="rfid-filter-status">
+            <option value="ALL">All Statuses</option>
+            <option value="UNUSED">UNUSED</option>
+            <option value="MAPPED">MAPPED</option>
+            <option value="FAULTY">FAULTY</option>
+            <option value="RETIRED">RETIRED</option>
+          </select>
+        </div>
+      </div>
+      <div style="overflow-x:auto;max-height:280px;overflow-y:auto;">
+        <table>
+          <thead><tr><th>EPC / UID</th><th>Tag Type</th><th>Status</th><th>Target</th><th>PO</th><th>Qty</th><th>Zone</th><th>Parent / Lineage</th><th>Cycles</th></tr></thead>
+          <tbody id="rfid-pool-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Recent Lifecycle Audit Trail</h3>
+      <div style="overflow-x:auto;max-height:220px;overflow-y:auto;">
+        <table>
+          <thead><tr><th>Timestamp</th><th>Action</th><th>EPC(s)</th><th>Details</th></tr></thead>
+          <tbody id="rfid-audit-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <script src="/static/rfid_lifecycle.js"></script>
+</body>
+</html>

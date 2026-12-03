@@ -118,6 +118,9 @@ func entitlementGate(next http.Handler) http.Handler {
 }
 
 func registerEntitlementRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/rfid-tags", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/static/rfid_lifecycle.html", http.StatusFound)
+	})
 	mux.HandleFunc("/api/v1/entitlements", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
