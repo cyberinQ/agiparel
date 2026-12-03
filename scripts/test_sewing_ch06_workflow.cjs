@@ -15,7 +15,7 @@ class El {
  async fire(k){for(const cb of this.events[k]||[])await cb()}
  prepend(){}
 }
-const names=['lay','group','bundlePreview','reload','moreLays','moreGroups','plant','station','worker','machine','identityHelp','op','newCode','newMode','newParts','newPred','newSam','create','opInfo','scanButtons','scanStatus','claim','currentCycle','pause','resume','complete','issue','report','total','pending','sync','refresh','netState','dropPending','historyScope','cycles','feedback','log'];
+const names=['lay','group','bundlePreview','reload','moreLays','moreGroups','released-lays-only','plant','station','worker','machine','identityHelp','op','newCode','newMode','newParts','newPred','newSam','create','opInfo','scanButtons','scanStatus','claim','currentCycle','pause','resume','complete','issue','report','total','pending','sync','refresh','netState','dropPending','historyScope','cycles','feedback','log'];
 const nodes=Object.fromEntries(names.map(n=>[n,new El()]));
 nodes.newMode.value='BUNDLE_TO_SINGLE';
 const storage=new Map();

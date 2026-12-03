@@ -30,7 +30,7 @@ class Element {
 }
 
 async function suite(){
- const ids=['po-source','bom-source','load-message','analyze','review','result','po-choice','multiple-po','po-number','style-code','sku-rows','bom-rows','review-note','acknowledged','coverage','order-summary','order-checks','issues','techpack-workbench','techpack-candidates','techpack-summary','po-evidence','bom-evidence','po-evidence-title','bom-evidence-title','stage-message','stage','result-title','result-message','add-sku','add-material'];
+ const ids=['po-source','bom-source','load-message','analyze','review','result','po-choice','multiple-po','po-number','style-code','sku-rows','bom-rows','review-note','acknowledged','coverage','order-summary','order-checks','issues','techpack-workbench','techpack-candidates','techpack-summary','po-evidence','bom-evidence','po-evidence-title','bom-evidence-title','stage-message','stage','result-title','result-message','add-sku','add-material','confirm-all-codes'];
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
  nodes.review.hidden=true;nodes.result.hidden=true;
  const doc={getElementById:id=>{assert.ok(nodes[id],`unknown DOM ID ${id}`);return nodes[id]},createElement:tag=>new Element(tag)};
@@ -49,7 +49,7 @@ async function suite(){
  };
  let deferNext=false;
  const fetch=async(url,opts={})=>{
-  if(url==='/api/v1/documents')return {ok:true,json:async()=>({items:[{id:'DOC-A',filename:'order.pdf',status:'EXTRACTED'},{id:'DOC-B',filename:'techpack.xlsx',status:'EXTRACTED'}]})};
+  if(url.startsWith('/api/v1/documents'))return {ok:true,json:async()=>({items:[{id:'DOC-A',filename:'order.pdf',status:'EXTRACTED'},{id:'DOC-B',filename:'techpack.xlsx',status:'EXTRACTED'}]})};
   if(url.startsWith('/api/v1/buyer-review') && !opts.method){
    if(deferNext){deferNext=false;return new Promise(resolve=>resolves.push(()=>resolve({ok:true,json:async()=>getData})))}
    return {ok:true,json:async()=>getData};

@@ -32,7 +32,7 @@ async function checkRolls() {
   const fields = ['roll_id','epc_hex','material_sku','supplier_lot','shade_band','bin_location',
     'declared_length_m','measured_length_m','usable_width_mm','inspection_result','defects','source_note','expected_revision'];
   const ids = ['passport-form','source-document','roll-count-note','roll-list','passport-history','observed','passed',
-    'held','message','verified','reserved','revision-label','save','new-roll','refresh'];
+    'held','message','verified','reserved','revision-label','save','new-roll','refresh','roll-search','roll-status-filter'];
   const nodes = Object.fromEntries([...fields, ...ids].map(id => [id, new Element()]));
   const form = nodes['passport-form'];
   form.elements = {namedItem: name => nodes[name] || (name === 'source_document_id' ? nodes['source-document'] : undefined)};
@@ -52,7 +52,7 @@ async function checkRolls() {
   class FormData {
     constructor() { return fields.map(name => [name, nodes[name].value])[Symbol.iterator](); }
   }
-  const document = {getElementById: id => {assert.ok(nodes[id], `missing mock ${id}`);return nodes[id];}, createElement: tag => new Element(tag)};
+  const document = {getElementById: id => {assert.ok(nodes[id], `missing mock ${id}`);return nodes[id];}, createElement: tag => new Element(tag), querySelectorAll: () => []};
   const code = fs.readFileSync(path.join(folder, 'stores.js'), 'utf8');
   vm.runInNewContext(code, {document, fetch, FormData, Number, String, Array, Date, Object, Promise,
     encodeURIComponent, window: {scrollTo(){}}, console}, {filename: 'stores.js'});

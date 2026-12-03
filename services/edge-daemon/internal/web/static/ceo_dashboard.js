@@ -112,22 +112,36 @@
   $('reason-cancel').addEventListener('click', () => { $('reason-editor').hidden = true; activeRow = null; });
   $('reason-save').addEventListener('click', async () => {
     if (!activeRow) return;
-    await fetch('/api/v1/ceo/shortfall-reason', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({
-        factory_id: activeRow.factory_id,
-        po_id: activeRow.po_id,
-        plan_date: activeRow.plan_date,
-        stage: activeRow.stage,
-        shortfall_reason_code: $('reason-code').value,
-        shortfall_note: $('reason-note').value.trim()
-      })
-    }).catch(() => {});
-    $('reason-editor').hidden = true;
-    activeRow = null;
-    await refresh();
+    try {
+      const res = await fetch('/api/v1/ceo/shortfall-reason', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          factory_id: activeRow.factory_id,
+          factory_name: activeRow.factory_name,
+          po_id: activeRow.po_id,
+          buyer_id: activeRow.buyer_id,
+          style_id: activeRow.style_id,
+          plan_date: activeRow.plan_date,
+          stage: activeRow.stage,
+          planned_qty: activeRow.planned_qty,
+          actual_qty: activeRow.actual_qty,
+          shortfall_reason_code: $('reason-code').value,
+          shortfall_note: $('reason-note').value.trim()
+        })
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => `HTTP ${res.status}`);
+        $('reason-target').textContent = `Save failed: ${msg.trim().slice(0, 200)}`;
+        return;
+      }
+      $('reason-editor').hidden = true;
+      activeRow = null;
+      await refresh();
+    } catch (err) {
+      $('reason-target').textContent = `Network error: ${err.message}`;
+    }
   });
 
   ['filter-factory', 'filter-stage', 'filter-shortfalls'].forEach(id => $(id).addEventListener('change', renderTable));

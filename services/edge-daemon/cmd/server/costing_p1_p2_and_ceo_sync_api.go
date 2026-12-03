@@ -712,8 +712,8 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 			StyleID             string `json:"style_id"`
 			PlanDate            string `json:"plan_date"`
 			Stage               string `json:"stage"`
-			PlannedQty          int    `json:"planned_qty"`
-			ActualQty           int    `json:"actual_qty"`
+			PlannedQty          *int   `json:"planned_qty"`
+			ActualQty           *int   `json:"actual_qty"`
 			ShortfallReasonCode string `json:"shortfall_reason_code"`
 			ShortfallNote       string `json:"shortfall_note"`
 			RecordedBy          string `json:"recorded_by"`
@@ -721,7 +721,40 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 		if !candidateJSONBody(w, r, 32768, &req) {
 			return
 		}
-		if req.ActualQty < req.PlannedQty && strings.TrimSpace(req.ShortfallReasonCode) == "" {
+		if req.PlannedQty == nil && req.ActualQty == nil {
+			if strings.TrimSpace(req.ShortfallReasonCode) == "" {
+				http.Error(w, "ERR_CEO_BOARD_SHORTFALL_REASON_REQUIRED", http.StatusUnprocessableEntity)
+				return
+			}
+			res, uErr := tx.ExecContext(ctx, `
+				UPDATE factory_stage_daily_plan_v53
+				SET shortfall_reason_code=$6, shortfall_note=$7, shortfall_recorded_by=$8, updated_at=clock_timestamp()
+				WHERE tenant_id=$1 AND factory_id=$2 AND po_id=$3 AND plan_date=$4::date AND stage=$5`,
+				tenant, req.FactoryID, req.POID, req.PlanDate, strings.ToUpper(req.Stage),
+				strings.ToUpper(req.ShortfallReasonCode), req.ShortfallNote, nonEmptyOr(req.RecordedBy, actor))
+			if uErr != nil {
+				http.Error(w, "Failed to update shortfall reason: "+uErr.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				http.Error(w, "Stage plan row not found", http.StatusNotFound)
+				return
+			}
+			if err = tx.Commit(); err != nil {
+				http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+				return
+			}
+			docJSON(w, http.StatusOK, map[string]any{"status": "RECORDED"})
+			return
+		}
+		plannedQty, actualQty := 0, 0
+		if req.PlannedQty != nil {
+			plannedQty = *req.PlannedQty
+		}
+		if req.ActualQty != nil {
+			actualQty = *req.ActualQty
+		}
+		if actualQty < plannedQty && strings.TrimSpace(req.ShortfallReasonCode) == "" {
 			http.Error(w, "ERR_CEO_BOARD_SHORTFALL_REASON_REQUIRED_WHEN_ACTUAL_BELOW_PLAN", http.StatusUnprocessableEntity)
 			return
 		}
@@ -738,7 +771,7 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 				updated_at=clock_timestamp()`,
 			tenant, req.FactoryID, nonEmptyOr(req.FactoryName, req.FactoryID), req.POID,
 			req.BuyerID, req.StyleID, req.PlanDate, strings.ToUpper(req.Stage),
-			req.PlannedQty, req.ActualQty, strings.ToUpper(req.ShortfallReasonCode),
+			plannedQty, actualQty, strings.ToUpper(req.ShortfallReasonCode),
 			req.ShortfallNote, nonEmptyOr(req.RecordedBy, actor))
 		if err != nil {
 			http.Error(w, "Failed to upsert 6-stage plan/actual row: "+err.Error(), http.StatusUnprocessableEntity)

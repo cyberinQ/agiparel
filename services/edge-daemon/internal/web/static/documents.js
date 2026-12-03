@@ -19,12 +19,12 @@ function classifyDocument(name=''){
   role='ANCHOR_PO'; roleLabel='1. Anchor Purchase Order (PO)'; 
  }else if(norm.includes('PO SHEET')||norm.includes('PURCHASE ORDER')||norm.includes('BUYER PO')){
   role='ANCHOR_PO'; roleLabel='1. Anchor Purchase Order (PO)';
- }else if(` ${norm} `.includes(' OB ')||norm.includes('OPERATION BULLETIN')||(u.endsWith('.XLSX')&&(norm.includes('45PW')||norm.includes('PRINT')||norm.includes('SOLID')))){
+ }else if(` ${norm} `.includes(' OB ')||norm.includes('OPERATION BULLETIN')||norm.includes('BULLETIN')||(u.endsWith('.XLSX')&&(norm.includes('45PW')||norm.includes('PRINT')||norm.includes('SOLID')))){
   role='OPERATION_BULLETIN'; roleLabel='3. Operation Bulletin (OB)';
- }else if(norm.includes('TECH PACK')||norm.includes('SAMPLE ENGLISH')||norm.includes('SPEC')){
+ }else if(norm.includes('TECH PACK')||norm.includes('TECHPACK')||norm.includes('TECKPACK')||norm.includes('SAMPLE ENGLISH')||norm.includes('SPEC')){
   role='TECH_PACK'; roleLabel='2. Style Tech Pack';
  }
- const m=/(?:^|\s)([A-Z]{2}[0-9]{2}[A-Z][0-9]{3}|[0-9]{2}[A-Z]{2}[0-9]{3}|[0-9]{6})(?=\s|$)/.exec(norm);
+ const m=/(?:^|\s)([A-Z]{2}[0-9]{2}[A-Z][0-9]{3}|[0-9]{2}[A-Z]{2}[0-9]{3}|[A-Z]{2,5}[0-9]{3,6}|[0-9]{6})(?=\s|$)/.exec(norm);
  const styleKey=role==='PLANT_MASTER'?'PLANT_MASTER':(m?m[1]:'UNGROUPED');
  return {styleKey, role, roleLabel};
 }

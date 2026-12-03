@@ -9,8 +9,8 @@
   const td = value => { const c = document.createElement('td'); c.textContent = String(value); return c; };
   const api = async (path, body) => {
     const options = body === undefined
-      ? { headers: { Accept: 'application/json' } }
-      : { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) };
+      ? { credentials: 'same-origin', headers: { Accept: 'application/json' } }
+      : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) };
     const response = await fetch(path, options), txt = await response.text();
     let data;
     try { data = JSON.parse(txt); } catch { throw new Error(`${response.status} ${txt.slice(0, 180)}`); }

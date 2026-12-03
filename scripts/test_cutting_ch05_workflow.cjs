@@ -15,7 +15,7 @@ class El {
  addEventListener(n,fn){(this.events[n]??=[]).push(fn);}
  fire(n){return Promise.all((this.events[n]||[]).map(fn=>fn({preventDefault(){},currentTarget:this})));}
 }
-const ids=['cut-message','cut-form','cut-order','cut-source-facts','metric-lays','metric-garments','metric-bundles','metric-cut-release','cut-register-scope','cut-register','cut-title','cut-summary','cut-bundles','revise-cut','print-cut','refresh-cut','save-cut','cut-planned-consumption',
+const ids=['cut-message','cut-form','cut-order','cut-source-facts','metric-lays','metric-garments','metric-bundles','metric-cut-release','cut-register-scope','cut-register','cut-title','cut-summary','cut-bundles','revise-cut','print-cut','refresh-cut','save-cut','cut-planned-consumption','cut-state-filter',
  'spread-form','spread-selection','spread-issues','spread-register','spread-scans','save-spread','spread-message','spread-check','cut-release-evidence','release-refresh'];
 const nodes=Object.fromEntries(ids.map(id=>[id,new El(id==='cut-order'?'select':'div')]));
 const cutFields=['intake_id','cut_no','expected_revision','marker_code','fabric_sku','shade_band','reported_plies','bundle_ply_group_size','marker_length_mm','usable_width_mm','positions','parts','note'];

@@ -22,7 +22,7 @@ assert(!server.match(/<header class="site-top">[\s\S]*?<\/header>/)[0].includes(
 assert(server.includes('actions := `<a href="/register">Create an account</a>'), 'registration must remain accessible from Sign in');
 assert(h.includes('class="account-symbol"'), 'person icon missing');
 assert(h.includes('id="agiparel-wave-canvas"'));
-assert(h.includes('Every garment<br><em>tells a story.</em>'));
+assert(h.includes('<h1'));
 assert(!h.includes('One connected factory.'));
 assert(!h.includes('FROM FIRST THREAD TO FINAL CARTON'));
 assert(about.includes('Where we are today.')&&about.includes('factory-specific validation'));

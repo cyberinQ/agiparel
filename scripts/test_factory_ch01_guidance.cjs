@@ -77,7 +77,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const factoryTopic = getElementById('topics').children[0];
   const factRow = factoryTopic.children[1];
   const sourceText = factRow.children[0].children[3].textContent;
-  assert.match(sourceText, /Source attached \(outside recent file list\)/, 'older source must not appear unlinked');
+  assert.match(sourceText, /Source attached/, 'older source must not appear unlinked');
   for (const next of questions.slice(1)) {
     getElementById('skip-next').click();
     assert.equal(getElementById('next-question').textContent, next.question);

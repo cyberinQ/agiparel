@@ -155,7 +155,7 @@
       fx_rate: Number($('fx-rate').value) || 1.0
     };
     const res = await fetch('/api/v1/costing/sheets', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
     });
     if (!res.ok) { $('status-msg').textContent = 'Blocked: ' + await res.text(); return; }
     const data = await res.json();
@@ -174,7 +174,7 @@
   $('btn-run-preview').addEventListener('click', async () => {
     if (!state.versionId) { $('status-msg').textContent = 'Save draft first.'; return; }
     const res = await fetch('/api/v1/costing/preview', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         version_id: state.versionId,
         peak_target_pcs_per_day: 2000,
@@ -239,7 +239,7 @@
     const participants = $('replan-participants').value.split(',').map(s => s.trim()).filter(Boolean);
     const reason = $('replan-reason').value.trim();
     const res = await fetch('/api/v1/costing/replan', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sheet_id: state.sheetId, trigger_kind: state.verdict, participants, changes: { agreed_replan: true }, reason })
     });
     if (!res.ok) { $('status-msg').textContent = 'Re-plan blocked: ' + await res.text(); return; }
@@ -249,7 +249,7 @@
 
   $('btn-submit').addEventListener('click', async () => {
     const res = await fetch('/api/v1/costing/submit', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ version_id: state.versionId, actor_id: $('active-role').value.toLowerCase() })
     });
     if (!res.ok) { $('status-msg').textContent = 'Submit blocked: ' + await res.text(); return; }
@@ -263,7 +263,7 @@
   $('btn-approve').addEventListener('click', async () => {
     const note = $('s4-decision-note').value.trim() || 'Approved with capacity hold';
     const res = await fetch('/api/v1/costing/decide', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ version_id: state.versionId, approver_id: $('active-role').value.toLowerCase(), decision: 'APPROVED', reason: note, device: window.innerWidth < 768 ? 'PHONE' : 'DESKTOP' })
     });
     if (!res.ok) { $('status-msg').textContent = 'Approval failed: ' + await res.text(); return; }
@@ -278,7 +278,7 @@
     const note = $('s4-decision-note').value.trim();
     if (note.length < 20) { $('status-msg').textContent = 'Rejection requires a written reason (minimum 20 characters).'; return; }
     const res = await fetch('/api/v1/costing/decide', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ version_id: state.versionId, approver_id: $('active-role').value.toLowerCase(), decision: 'REJECTED', reason: note, device: window.innerWidth < 768 ? 'PHONE' : 'DESKTOP' })
     });
     if (!res.ok) { $('status-msg').textContent = 'Rejection failed: ' + await res.text(); return; }
@@ -290,7 +290,7 @@
 
   $('btn-confirm').addEventListener('click', async () => {
     const res = await fetch('/api/v1/costing/confirm', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ version_id: state.versionId, actor_id: $('active-role').value.toLowerCase() })
     });
     if (!res.ok) { $('status-msg').textContent = 'Confirm blocked: ' + await res.text(); return; }
@@ -298,4 +298,98 @@
     $('btn-confirm').disabled = true;
     $('status-msg').textContent = 'Order CONFIRMED! Immutable PlanningBaseline ' + data.baseline_id + ' handed off to Planning & Sourcing (FR-13).';
   });
+
+  function escAttr(v) {
+    return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  async function loadIntakeIntoCosting(intakeId) {
+    if (!intakeId) return;
+    $('status-msg').textContent = 'Loading saved Chapter 02 order…';
+    try {
+      const res = await fetch('/api/v1/order-intake?id=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
+      const o = await res.json();
+      if (o.style_code) {
+        $('style-id').value = o.style_code;
+        $('ob-id').value = 'OB-' + o.style_code + '-V1';
+      }
+      if (o.po_number) $('po-ref').value = o.po_number;
+
+      const skus = o.skus || [];
+      if (skus.length) {
+        const mb = $('matrix-body');
+        mb.replaceChildren();
+        for (const s of skus) {
+          const upc = (s.upc && String(s.upc).trim()) || `${o.style_code || 'STYLE'}-${s.color_code}-${s.size_code}`;
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td><input value="${escAttr(s.color_code)}" /></td><td><input value="${escAttr(s.size_code)}" /></td><td><input value="${escAttr(upc)}" /></td><td><input type="number" value="${Number(s.ordered_qty) || 0}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+          mb.appendChild(tr);
+        }
+      }
+
+      const mats = o.materials || [];
+      if (mats.length) {
+        const bb = $('bom-body');
+        bb.replaceChildren();
+        for (const m of mats) {
+          const cat = String(m.category || 'FABRIC').toUpperCase() === 'TRIM' ? 'TRIM' : 'FABRIC';
+          const rate = m.qty_per_garment || m.per_garment || '1.00';
+          const uom = m.uom || (cat === 'FABRIC' ? 'M' : 'PCS');
+          const defPrice = cat === 'FABRIC' ? '3.10' : '0.25';
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="SUP-01" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="2" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+          bb.appendChild(tr);
+        }
+      }
+
+      state.sheetId = null;
+      state.versionId = null;
+      markStale();
+      $('status-msg').textContent = `Loaded Ch 02 order ${o.po_number} (${o.style_code}): ${skus.length} SKU line(s), ${mats.length} BOM line(s). Verify unit prices & OB, then Save Draft.`;
+    } catch (err) {
+      $('status-msg').textContent = 'Failed to load Chapter 02 order: ' + err.message;
+    }
+  }
+
+  async function loadChapter02Intakes() {
+    const sel = $('intake-picker');
+    if (!sel) return;
+    try {
+      const res = await fetch('/api/v1/order-intake', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.items || [];
+      sel.replaceChildren();
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = items.length ? 'Select a saved Chapter 02 order…' : 'No saved Chapter 02 orders yet';
+      sel.appendChild(ph);
+      for (const o of items) {
+        const opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = `${o.po_number} · ${o.style_code} · ${Number(o.ordered_qty || 0).toLocaleString()} pcs (${o.id})`;
+        sel.appendChild(opt);
+      }
+      const qIntake = new URLSearchParams(window.location.search).get('intake');
+      let autoId = qIntake && items.some(x => x.id === qIntake) ? qIntake : '';
+      if (!autoId && window.localStorage) {
+        try {
+          const last = JSON.parse(window.localStorage.getItem('agiparel:buyer-review:last-selection:v1') || 'null');
+          if (last?.intake_id && items.some(x => x.id === last.intake_id)) autoId = last.intake_id;
+          else if (last?.po_number) {
+            const match = items.find(x => x.po_number === last.po_number);
+            if (match) autoId = match.id;
+          }
+        } catch {}
+      }
+      if (autoId) {
+        sel.value = autoId;
+        await loadIntakeIntoCosting(autoId);
+      }
+    } catch {}
+  }
+
+  $('btn-load-intake')?.addEventListener('click', () => void loadIntakeIntoCosting($('intake-picker')?.value));
+  void loadChapter02Intakes();
 })();

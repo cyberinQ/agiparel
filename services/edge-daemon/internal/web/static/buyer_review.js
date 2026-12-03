@@ -38,9 +38,9 @@ function extractFileStyleAndRole(name=''){
  let role='OTHER';
  if(/\b(01 MACHINE|MACHINE ROSTER|02 WORKFORCE|SKILLS MATRIX|03 OPERATION BULLETIN RATES|04 RAW MATERIAL|SYNTHETIC FACTORY|FACTORY SETUP|ONBOARDING)\b/.test(norm))role='PLANT_MASTER';
  else if(/\b(PO SHEET|PURCHASE ORDER|BUYER PO|SALES ORDER|PO|SO)\b/.test(norm)||/^PO[0-9_-]/.test(u))role='ANCHOR_PO';
- else if(` ${norm} `.includes(' OB ')||norm.includes('OPERATION BULLETIN')||(u.endsWith('.XLSX')&&(norm.includes('45PW')||norm.includes('PRINT')||norm.includes('SOLID'))))role='OPERATION_BULLETIN';
- else if(norm.includes('TECH PACK')||norm.includes('SAMPLE ENGLISH')||norm.includes('SPEC')||norm.includes('BOM'))role='TECH_PACK';
- const m=/(?:^|\s)([A-Z]{2}[0-9]{2}[A-Z][0-9]{3}|[0-9]{2}[A-Z]{2}[0-9]{3}|[0-9]{6})(?=\s|$)/.exec(norm);
+ else if(` ${norm} `.includes(' OB ')||norm.includes('OPERATION BULLETIN')||norm.includes('BULLETIN')||(u.endsWith('.XLSX')&&(norm.includes('45PW')||norm.includes('PRINT')||norm.includes('SOLID'))))role='OPERATION_BULLETIN';
+ else if(norm.includes('TECH PACK')||norm.includes('TECHPACK')||norm.includes('TECKPACK')||norm.includes('SAMPLE ENGLISH')||norm.includes('SPEC')||norm.includes('BOM'))role='TECH_PACK';
+ const m=/(?:^|\s)([A-Z]{2}[0-9]{2}[A-Z][0-9]{3}|[0-9]{2}[A-Z]{2}[0-9]{3}|[A-Z]{2,5}[0-9]{3,6}|[0-9]{6})(?=\s|$)/.exec(norm);
  return {styleKey:m?m[1]:'', role};
 }
 async function fetchAllDocuments(){
@@ -302,10 +302,10 @@ function mergeSavedSKUs(dbSKUs, pdfSKUs){
   return {...m,...s};
  });
 }
-function applyOption(i){
+function applyOption(i, forceFresh=false){
  if(!Number.isInteger(i)||i<0||i>=poOptions.length)return;
- const item=poOptions[i], saved=optionEdits.get(i);
- const dbDraft=!saved?existingDrafts.find(d=>d.po_number===item.po_number):null;
+ const item=poOptions[i], saved=forceFresh?null:optionEdits.get(i);
+ const dbDraft=(!saved&&!forceFresh)?existingDrafts.find(d=>d.po_number===item.po_number):null;
  selectedOption=i;
  confirmedSupersedeDigest=saved?.supersede_digest??'';
  $('po-number').value=saved?.po_number??dbDraft?.po_number??item.po_number;
@@ -319,12 +319,22 @@ function applyOption(i){
  if(!bomList.length)makeRow('material');
  $('review-note').value=saved?.review_note??dbDraft?.review_note??'';
  $('acknowledged').checked=saved?.acknowledged??false;
+ $('result').querySelector?.('.reset-fresh-pdf-btn')?.remove();
  if(dbDraft){
   const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
   const when=dbDraft.captured_at?new Date(dbDraft.captured_at).toLocaleString():'previously';
   $('result').hidden=false;
   $('result-title').textContent=`${dbDraft.po_number} · ${qty.toLocaleString()} pieces (Saved Draft)`;
-  $('result-message').textContent=`Restored saved draft ${dbDraft.intake_id} (${dbDraft.reviewed_by||'manager'}, ${when}) from database. Proceed to Material Planning or edit above to save a new revision.`;
+  $('result-message').textContent=`Restored saved draft ${dbDraft.intake_id} (${dbDraft.reviewed_by||'manager'}, ${when}) from database. Proceed to Material Planning or reload fresh from PDF to replace with updated extraction.`;
+  const resetBtn=elt('button','secondary reset-fresh-pdf-btn',`Reload fresh from PDF (${item.skus.length} lines)`,$('result'));
+  resetBtn.type='button';
+  resetBtn.style.marginTop='10px';
+  resetBtn.addEventListener('click',()=>{
+   optionEdits.delete(i);
+   applyOption(i,true);
+   confirmedSupersedeDigest=dbDraft.source_digest||'';
+   report('stage-message',`Reloaded ${item.skus.length} fresh SKU line(s) from PDF. Add/verify materials and save to supersede ${dbDraft.intake_id}.`);
+  });
   report('stage-message',`Loaded saved draft ${dbDraft.intake_id} from database. No need to re-enter unless making changes.`);
  }else{
   $('result').hidden=true;
