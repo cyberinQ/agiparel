@@ -267,6 +267,7 @@ function setOptions(){
   opt(sel,String(i),`${poOptions[i].po_number}${so} · ${poOptions[i].style_code} (${poOptions[i].skus.length} lines)`);
  }
  $('multiple-po').hidden=poOptions.length<2 && !poOptions[0]?.details && !drawings.length && !existingDrafts.length;
+ const poChoiceLabel=$('po-choice')?.parentElement;if(poChoiceLabel)poChoiceLabel.hidden=poOptions.length<2;
  if(poOptions.length){
   let startIdx=0;
   if(preferredPONumber){
@@ -676,6 +677,7 @@ function renderTechPackHints(){
  const allHints=[...poHints,...techHints];
  box.hidden=!allHints.length && !coverage.bom_pages;
  if(box.hidden)return;
+ box.open=true;
  const total=Number(coverage.material_rows||techHints.length)+poHints.length;
  $('techpack-summary').textContent=`Recognized ${total} candidate component(s) (${poHints.length} from PO, ${techHints.length} from Tech Pack across ${coverage.bom_pages||0} BOM page(s)). 0 verified per-garment rates were imported from these PDF suggestions. Every candidate requires human review.`;
  for(const hint of allHints){

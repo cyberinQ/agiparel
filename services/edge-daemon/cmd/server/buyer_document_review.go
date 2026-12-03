@@ -1282,7 +1282,7 @@ func writeBuyerSaveFailure(w http.ResponseWriter, err error, stage string) {
 
 var (
 	peiColorHeaderRe = regexp.MustCompile(`(?im)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\b[^\n]*?N/A,\s*([A-Z][A-Z0-9 ]{1,24}?)\s+([0-9]{4}\.[0-9]{2}\.[0-9]{4})\s+([0-9]+\.[0-9]{2})\s+[0-9]+\.[0-9]{2}\s+([0-9]+\.[0-9]{2})\s+([0-9,]+\.[0-9]{2})`)
-	peiSKURowRe      = regexp.MustCompile(`(?m)^\s*([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\s+([0-9]{2})\s+([0-9]{2})\s+([0-9]+)\s+([0-9,]+)\s+([0-9,]+)\s*$`)
+	peiSKURowRe      = regexp.MustCompile(`(?m)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\s+([0-9]{2})\s+([0-9]{2})\s+([0-9]+)\s+([0-9,]+)\s+([0-9,]+)\b`)
 )
 
 func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, string) {
