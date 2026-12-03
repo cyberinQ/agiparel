@@ -85,7 +85,69 @@
         <tbody id="board-body"></tbody>
       </table>
     </div>
+    <div class="card" id="dpp-three-layer-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h3 style="margin:0;">3-Layer Daily Production Plan (DPP) · Realism vs Execution</h3>
+          <p style="margin:4px 0 0;color:#475569;font-size:13px;">Layer 1: IE-Default → Layer 2: Factory Head Adjusted (reason code required) → Layer 3: RFID/Floor Actual.</p>
+        </div>
+        <button type="button" id="dpp-export" class="mini" style="padding:7px 12px;" disabled>Export DPP Audit CSV ↓</button>
+      </div>
+      <div class="filter-bar" style="margin-top:12px;">
+        <label>Date <input id="dpp-date" type="date" /></label>
+        <label>Line <input id="dpp-line" value="LINE-01" style="width:95px;" /></label>
+        <label>PO <input id="dpp-po" placeholder="02-BC-3853" style="width:120px;" /></label>
+        <label>Stage
+          <select id="dpp-stage">
+            <option value="SEWING">SEWING</option>
+            <option value="CUTTING">CUTTING</option>
+            <option value="FINISHING">FINISHING</option>
+            <option value="PACKING">PACKING</option>
+          </select>
+        </label>
+        <label>L1: IE-Default <input id="dpp-ie" type="number" min="1" placeholder="1000" style="width:95px;" /></label>
+        <label>L2: FH Adjusted <input id="dpp-adj" type="number" min="0" placeholder="900" style="width:95px;" /></label>
+        <label>L3: Actual <input id="dpp-actual" type="number" min="0" placeholder="880" style="width:95px;" /></label>
+        <label>Adjustment Reason
+          <select id="dpp-reason">
+            <option value="NONE">None (matches IE-Default)</option>
+            <option value="OPERATOR_ABSENCE">Operator Absence</option>
+            <option value="MACHINE_BREAKDOWN">Machine Breakdown</option>
+            <option value="FABRIC_QUALITY">Fabric Quality / Shade</option>
+            <option value="TRIM_SHORTAGE">Trim Shortage</option>
+            <option value="COMPLEXITY_ADJUSTMENT">Style Complexity</option>
+            <option value="LINE_BALANCE">Line Balance Issue</option>
+            <option value="PRIORITY_SHIFT">Urgent Priority Shift</option>
+            <option value="QUALITY_REJECTION">Quality Rejection Wave</option>
+            <option value="OTHER">Other (Note Required)</option>
+          </select>
+        </label>
+        <label style="flex:1;min-width:180px;">Note <input id="dpp-note" placeholder="Root cause or recovery note..." maxlength="240" /></label>
+        <label style="flex-direction:row;align-items:center;gap:6px;"><input type="checkbox" id="dpp-midday" style="width:16px;height:16px;min-height:16px;" /> Mid-day Override</label>
+        <button type="button" id="dpp-save" style="padding:8px 14px;background:#167e88;color:#fff;border:0;border-radius:7px;font-weight:700;cursor:pointer;">Save 3-Layer DPP</button>
+      </div>
+      <p id="dpp-summary" style="font-weight:700;font-size:13px;margin:6px 0;"></p>
+      <p id="dpp-status" style="font-size:13px;margin:4px 0 8px;color:#1e5869;" role="status" aria-live="polite"></p>
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Line · Stage</th>
+            <th>PO</th>
+            <th>L1: IE-Default</th>
+            <th>L2: FH Adjusted</th>
+            <th>L3: Actual</th>
+            <th>Realism Gap (L2−L1)</th>
+            <th>Exec Gap (L3−L2)</th>
+            <th>Total Miss (L3−L1)</th>
+            <th>Reason &amp; Override</th>
+          </tr>
+        </thead>
+        <tbody id="dpp-body"></tbody>
+      </table>
+    </div>
   </div>
   <script src="/static/ceo_dashboard.js"></script>
+  <script src="/static/dpp_three_layer.js"></script>
 </body>
 </html>
