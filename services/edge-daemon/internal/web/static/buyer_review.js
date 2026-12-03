@@ -18,6 +18,16 @@ const api=async(url,opts={})=>{
 };
 let sources=[],preview=null,poOptions=[],materials=[],techHints=[],drawings=[],existingDrafts=[];
 let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='';
+const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
+let preferredPONumber='';
+function readLastSelection(){
+ if(typeof window==='undefined'||!window.localStorage)return null;
+ try{return JSON.parse(window.localStorage.getItem(LAST_SEL_KEY)||'null');}catch{return null;}
+}
+function saveLastSelection(data){
+ if(typeof window==='undefined'||!window.localStorage)return;
+ try{window.localStorage.setItem(LAST_SEL_KEY,JSON.stringify({...data,saved_at:Date.now()}));}catch{}
+}
 const optionEdits=new Map();
 const report=(id,msg,fail=false)=>{const n=$(id);n.textContent=msg;n.style.color=fail?'#a22b31':'#647a94'};
 function opt(select,value,label){const x=elt('option','',label,select);x.value=value}
@@ -113,17 +123,25 @@ async function loadSources(){
   }
   if(sources.length===1){poSel.value=sources[0].id;$('bom-source').value=sources[0].id;}
   
-  // Honor deep-link from Chapter 10 first
+  // Honor deep-link from Chapter 10 or last reviewed/saved draft in localStorage
+  let restored=null;
   if(typeof window!=='undefined'&&window.sessionStorage){
    try{
     const ctx=JSON.parse(window.sessionStorage.getItem('agiparel:active-po-context:v51')||'null');
-    if(ctx&&ctx.po_document_id&&sources.some(x=>x.id===ctx.po_document_id)){
-     poSel.value=ctx.po_document_id;
-     syncScopedBOMOptions(ctx.po_document_id,false);
-     if(ctx.bom_document_id&&sources.some(x=>x.id===ctx.bom_document_id))$('bom-source').value=ctx.bom_document_id;
-     return;
-    }
+    if(ctx&&ctx.po_document_id&&sources.some(x=>x.id===ctx.po_document_id))restored=ctx;
    }catch{}
+  }
+  if(!restored){
+   const last=readLastSelection();
+   if(last&&last.po_document_id&&sources.some(x=>x.id===last.po_document_id))restored=last;
+  }
+  if(restored){
+   poSel.value=restored.po_document_id;
+   syncScopedBOMOptions(restored.po_document_id,false);
+   if(restored.bom_document_id&&sources.some(x=>x.id===restored.bom_document_id))$('bom-source').value=restored.bom_document_id;
+   preferredPONumber=restored.po_number||'';
+   if($('po-source').value&&$('bom-source').value){void analyze();}
+   return;
   }
 
   const primaryPO=anchorPOs[0]||sources[0];
@@ -249,8 +267,26 @@ function setOptions(){
   opt(sel,String(i),`${poOptions[i].po_number}${so} · ${poOptions[i].style_code} (${poOptions[i].skus.length} lines)`);
  }
  $('multiple-po').hidden=poOptions.length<2 && !poOptions[0]?.details && !drawings.length && !existingDrafts.length;
- if(poOptions.length)applyOption(0);
- else{
+ if(poOptions.length){
+  let startIdx=0;
+  if(preferredPONumber){
+   const idx=poOptions.findIndex(o=>o.po_number===preferredPONumber);
+   if(idx>=0)startIdx=idx;
+  }
+  sel.value=String(startIdx);
+  applyOption(startIdx);
+ }else if(existingDrafts.length){
+  const d=existingDrafts[0];
+  $('po-number').value=d.po_number||'';$('style-code').value=d.style_code||'';
+  $('sku-rows').replaceChildren();
+  for(const row of (d.skus||[]))makeRow('sku',row);
+  if(!$('sku-rows').children.length)makeRow('sku');
+  $('bom-rows').replaceChildren();
+  for(const m of (d.materials||[]))makeRow('material',m);
+  if(!$('bom-rows').children.length)makeRow('material');
+  $('review-note').value=d.review_note||'';$('acknowledged').checked=false;
+  report('stage-message',`Restored saved draft ${d.intake_id} from database. Edit and save only to create a new revision.`);
+ }else{
   $('po-number').value='';$('style-code').value='';$('sku-rows').replaceChildren();makeRow('sku');
   $('bom-rows').replaceChildren();for(const m of materials.filter(m=>!m.style_code))makeRow('material',m);
   if(!$('bom-rows').children.length)makeRow('material');
@@ -258,21 +294,40 @@ function setOptions(){
  }
  renderOrderSummary();
 }
+function mergeSavedSKUs(dbSKUs, pdfSKUs){
+ const meta=new Map((pdfSKUs||[]).map(x=>[`${x.color}\u0000${x.size}`,x]));
+ return (dbSKUs||[]).map(s=>{
+  const m=meta.get(`${s.color}\u0000${s.size}`)||{};
+  return {...m,...s};
+ });
+}
 function applyOption(i){
  if(!Number.isInteger(i)||i<0||i>=poOptions.length)return;
  const item=poOptions[i], saved=optionEdits.get(i);
+ const dbDraft=!saved?existingDrafts.find(d=>d.po_number===item.po_number):null;
  selectedOption=i;
  confirmedSupersedeDigest=saved?.supersede_digest??'';
- $('po-number').value=saved?.po_number??item.po_number;
- $('style-code').value=saved?.style_code??item.style_code;
- $('sku-rows').replaceChildren();for(const row of (saved?.skus??item.skus))makeRow('sku',row);
+ $('po-number').value=saved?.po_number??dbDraft?.po_number??item.po_number;
+ $('style-code').value=saved?.style_code??dbDraft?.style_code??item.style_code;
+ $('sku-rows').replaceChildren();
+ const skuList=saved?.skus??(dbDraft?.skus?.length?mergeSavedSKUs(dbDraft.skus,item.skus):item.skus);
+ for(const row of skuList)makeRow('sku',row);
  $('bom-rows').replaceChildren();
- const rows=saved?.materials??materials.filter(m=>!m.style_code||m.style_code===item.style_code);
- for(const row of rows)makeRow('material',row);
- if(!rows.length)makeRow('material');
- $('review-note').value=saved?.review_note??'';
+ const bomList=saved?.materials??(dbDraft?.materials?.length?dbDraft.materials:materials.filter(m=>!m.style_code||m.style_code===item.style_code));
+ for(const row of bomList)makeRow('material',row);
+ if(!bomList.length)makeRow('material');
+ $('review-note').value=saved?.review_note??dbDraft?.review_note??'';
  $('acknowledged').checked=saved?.acknowledged??false;
- $('result').hidden=true;
+ if(dbDraft){
+  const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
+  const when=dbDraft.captured_at?new Date(dbDraft.captured_at).toLocaleString():'previously';
+  $('result').hidden=false;
+  $('result-title').textContent=`${dbDraft.po_number} · ${qty.toLocaleString()} pieces (Saved Draft)`;
+  $('result-message').textContent=`Restored saved draft ${dbDraft.intake_id} (${dbDraft.reviewed_by||'manager'}, ${when}) from database. Proceed to Material Planning or edit above to save a new revision.`;
+  report('stage-message',`Loaded saved draft ${dbDraft.intake_id} from database. No need to re-enter unless making changes.`);
+ }else{
+  $('result').hidden=true;
+ }
  clearConflictBanner();
  renderOrderSummary();
 }
@@ -672,6 +727,7 @@ async function analyze(){
   $('coverage').textContent=`Found ${detected} size line(s) and ${materials.length} material line(s). Check every value before saving.${techHints.length?` ${techHints.length} extra material suggestion(s) need checking.`:''}${savedNotice}`;
   $('issues').hidden=!(out.issues||[]).length;
   if((out.issues||[]).length)$('issues').textContent=(out.issues||[]).join(' · ');
+  saveLastSelection({po_document_id:po,bom_document_id:bom,po_number:$('po-number').value.trim()||poOptions[0]?.po_number||''});
   report('load-message','Order details are ready. Check them below.');
   $('review').scrollIntoView({behavior:'smooth',block:'start'});
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
@@ -794,6 +850,10 @@ async function stage(){
   $('result').hidden=false;
   $('result-title').textContent=`${out.intake.po_number} · ${out.intake.ordered_qty.toLocaleString()} pieces`;
   $('result-message').textContent=`Draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Review material needs next. Buying, stock and production remain on hold.`;
+  saveLastSelection({po_document_id:req.po_document_id,bom_document_id:req.bom_document_id,po_number:out.intake.po_number,style_code:req.style_code,intake_id:out.intake.id});
+  const savedEntry={intake_id:out.intake.id,po_number:out.intake.po_number,style_code:req.style_code,skus:req.skus,materials:req.materials,review_note:req.review_note,captured_at:new Date().toISOString()};
+  const ei=existingDrafts.findIndex(d=>d.po_number===out.intake.po_number);
+  if(ei>=0)existingDrafts[ei]={...existingDrafts[ei],...savedEntry};else existingDrafts.unshift(savedEntry);
   report('stage-message','Staged successfully. Review the result below.');
   $('result').scrollIntoView({behavior:'smooth',block:'start'});
  }catch(err){
