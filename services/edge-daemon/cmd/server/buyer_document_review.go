@@ -334,6 +334,16 @@ func detectBuyerOptions(segments []buyerEvidence) ([]buyerOrderOption, []buyerMa
 			order = append(order, key)
 		}
 	}
+	if len(order) == 0 {
+		if opt, warn := detectPrepackSummaryPDFOrder(segments); opt != nil {
+			key := opt.PONumber + "\x00" + opt.StyleCode
+			poMap[key] = opt
+			order = append(order, key)
+			if warn != "" {
+				issues = append(issues, warn)
+			}
+		}
+	}
 	opts := make([]buyerOrderOption, 0, len(order))
 	for _, key := range order {
 		opts = append(opts, *poMap[key])
@@ -1268,4 +1278,73 @@ func writeBuyerSaveFailure(w http.ResponseWriter, err error, stage string) {
 		log.Printf("buyer-review: failed at %s (class=%s type=%T)", stage, code, err)
 	}
 	http.Error(w, message, status)
+}
+
+func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, string) {
+	var full strings.Builder
+	firstOrd := 0
+	for _, seg := range segments {
+		if seg.Kind != "PAGE" {
+			continue
+		}
+		if firstOrd == 0 {
+			firstOrd = seg.Ordinal
+		}
+		full.WriteString(seg.Content)
+		full.WriteByte('\n')
+	}
+	text := full.String()
+	upper := strings.ToUpper(text)
+	if !strings.Contains(upper, "PURCHASE ORDER") || !strings.Contains(upper, "PO NUMBER:") {
+		return nil, ""
+	}
+	rawPO := extractFirstMatch(text, `(?im)PO\s+Number:\s*([A-Za-z0-9 _-]{2,32})`)
+	if rawPO == "" {
+		return nil, ""
+	}
+	poNum := strings.Join(strings.Fields(rawPO), "-")
+	styleCode := extractFirstMatch(text,
+		`(?im)^\s*([A-Z]{2,6}[0-9]{3,10})\.[0-9]{2,4}\.`,
+		`(?im)(?:STYLE|PROJECT)\s*(?:#|NO\.?|CODE)?\s*:\s*([A-Za-z0-9_-]{3,32})`,
+	)
+	if styleCode == "" {
+		styleCode = "STYLE-TBD"
+	}
+	qtyStr := extractFirstMatch(text, `(?im)Total\s+Qty:\s*[\r\n\s]*([0-9,]{1,12})`, `(?im)\b([0-9]{1,3}(?:,[0-9]{3})+)\s*$`)
+	qty, _ := strconv.ParseInt(strings.ReplaceAll(qtyStr, ",", ""), 10, 64)
+	if qty <= 0 {
+		return nil, ""
+	}
+	d := &buyerOrderDetails{
+		CustomerPONo: poNum,
+		ProjectNo:    styleCode,
+		Customer:     extractFirstMatch(text, `(?im)^\s*(SUPREME\s+INTERNATIONAL[^\n]+)`),
+		FactoryID:    extractFirstMatch(text, `(?im)Factory:\s*([A-Za-z0-9_-]+)`),
+		SupplierNo:   extractFirstMatch(text, `(?im)Supplier:\s*([A-Za-z0-9_-]+)`),
+		Incoterms:    extractFirstMatch(text, `(?im)Inco\s*Terms:\s*([^\n]+)`),
+		DeliveryDate: extractFirstMatch(text, `(?im)DELIVERY\s+DATE:\s*([0-9/-]+)`),
+		ItemDesc:     extractFirstMatch(text, `(?im)ITEM\s+DESCRIPTION\s*:\s*[\r\n]+\s*([^\n]+)`),
+		Accessories:  map[string]string{},
+		PackingRules: []string{},
+	}
+	for _, line := range strings.Split(text, "\n") {
+		tr := strings.TrimSpace(line)
+		u := strings.ToUpper(tr)
+		if strings.HasPrefix(u, "PACK TYPE:") || strings.Contains(u, "PCS PER MASTER CARTON") || strings.Contains(u, "PCS PER BLISTER PACK") {
+			d.PackingRules = append(d.PackingRules, strings.Join(strings.Fields(tr), " "))
+		}
+	}
+	opt := &buyerOrderOption{
+		PONumber:  poNum,
+		StyleCode: styleCode,
+		Details:   d,
+		SKUs: []buyerSKU{{
+			Color:         "ASSORTED",
+			Size:          "PREPACK",
+			Quantity:      qty,
+			SourceOrdinal: firstOrd,
+		}},
+	}
+	warn := fmt.Sprintf("PO %s (%s) cover sheet lists Total Qty %d without a bulk size breakdown; replace ASSORTED/PREPACK with the colorway/size matrix before staging", poNum, styleCode, qty)
+	return opt, warn
 }

@@ -171,7 +171,23 @@ func detectTechPackBOM(segments []buyerEvidence) ([]buyerBOMHint, buyerBOMCovera
 	issues := []string{}
 	sections := map[string]bool{}
 	for _, page := range bomPages(segments) {
-		if !strings.Contains(strings.ToUpper(page.Text), "BOM:") {
+		upperPage := strings.ToUpper(page.Text)
+		if strings.Contains(upperPage, "- BOM [") || (strings.Contains(upperPage, "ITEM/DESCRIPTION") && strings.Contains(upperPage, "CATEGORY/")) {
+			peiHints := detectPEIPLMBOMPage(page)
+			if len(peiHints) > 0 {
+				hints = append(hints, peiHints...)
+				coverage.BOMPages++
+				coverage.WithoutVerifiedConsumption += len(peiHints)
+				for _, h := range peiHints {
+					if !sections[h.Section] {
+						sections[h.Section] = true
+						coverage.Sections = append(coverage.Sections, h.Section)
+					}
+				}
+			}
+			continue
+		}
+		if !strings.Contains(upperPage, "BOM:") {
 			continue
 		}
 		lines := strings.Split(page.Text, "\n")
@@ -294,4 +310,49 @@ func detectTechPackBOM(segments []buyerEvidence) ([]buyerBOMHint, buyerBOMCovera
 		issues = append(issues, fmt.Sprintf("%d tech-pack BOM row(s) were recognized as evidence only; printed quantities are not verified material consumption and have no validated UOM", len(hints)))
 	}
 	return hints, coverage, issues
+}
+
+var peiBOMCatRe = regexp.MustCompile(`(?i)\b(FABRIC|BUTTONS|THREAD|ZIPPERS|LABELS|INTERLINING|POCKETING|TRIMS|PACKING)/`)
+
+func detectPEIPLMBOMPage(page bomSourcePage) []buyerBOMHint {
+	out := []buyerBOMHint{}
+	lines := strings.Split(page.Text, "\n")
+	offset := 0
+	for _, line := range lines {
+		lineStart := offset
+		offset += len(line) + 1
+		loc := peiBOMCatRe.FindStringSubmatchIndex(line)
+		if loc == nil || loc[0] < 3 {
+			continue
+		}
+		catRaw := strings.ToUpper(line[loc[2]:loc[3]])
+		cat := "TRIM"
+		if catRaw == "FABRIC" || catRaw == "POCKETING" || catRaw == "INTERLINING" {
+			cat = "FABRIC"
+		}
+		left := strings.TrimSpace(line[:loc[0]])
+		if left == "" {
+			continue
+		}
+		qty := ""
+		fields := strings.Fields(left)
+		if len(fields) >= 2 && bomQuantityText.MatchString(fields[len(fields)-1]) {
+			qty = fields[len(fields)-1]
+			left = strings.TrimSpace(strings.Join(fields[:len(fields)-1], " "))
+		}
+		state, hint := bomReason(qty)
+		out = append(out, buyerBOMHint{
+			Component:     left,
+			MaterialLabel: left,
+			SuggestedCode: bomSuggestedCode(left, ""),
+			Category:      cat,
+			Section:       "PEI PLM " + catRaw,
+			RawQuantity:   qty,
+			QuantityState: state,
+			SourceOrdinal: page.ordinalAt(lineStart),
+			Page:          page.Page,
+			Hint:          hint,
+		})
+	}
+	return out
 }
