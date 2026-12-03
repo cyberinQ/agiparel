@@ -1280,6 +1280,11 @@ func writeBuyerSaveFailure(w http.ResponseWriter, err error, stage string) {
 	http.Error(w, message, status)
 }
 
+var (
+	peiColorHeaderRe = regexp.MustCompile(`(?im)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\b[^\n]*?N/A,\s*([A-Z][A-Z0-9 ]{1,24}?)\s+([0-9]{4}\.[0-9]{2}\.[0-9]{4})\s+([0-9]+\.[0-9]{2})\s+[0-9]+\.[0-9]{2}\s+([0-9]+\.[0-9]{2})\s+([0-9,]+\.[0-9]{2})`)
+	peiSKURowRe      = regexp.MustCompile(`(?m)^\s*([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\s+([0-9]{2})\s+([0-9]{2})\s+([0-9]+)\s+([0-9,]+)\s+([0-9,]+)\s*$`)
+)
+
 func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, string) {
 	var full strings.Builder
 	firstOrd := 0
@@ -1305,46 +1310,141 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 	poNum := strings.Join(strings.Fields(rawPO), "-")
 	styleCode := extractFirstMatch(text,
 		`(?im)^\s*([A-Z]{2,6}[0-9]{3,10})\.[0-9]{2,4}\.`,
+		`(?im)^\s*([A-Z]{2,6}[0-9]{3,10})\s+[0-9]{3}\s+BC\b`,
 		`(?im)(?:STYLE|PROJECT)\s*(?:#|NO\.?|CODE)?\s*:\s*([A-Za-z0-9_-]{3,32})`,
 	)
 	if styleCode == "" {
 		styleCode = "STYLE-TBD"
 	}
-	qtyStr := extractFirstMatch(text, `(?im)Total\s+Qty:\s*[\r\n\s]*([0-9,]{1,12})`, `(?im)\b([0-9]{1,3}(?:,[0-9]{3})+)\s*$`)
-	qty, _ := strconv.ParseInt(strings.ReplaceAll(qtyStr, ",", ""), 10, 64)
-	if qty <= 0 {
-		return nil, ""
-	}
-	d := &buyerOrderDetails{
-		CustomerPONo: poNum,
-		ProjectNo:    styleCode,
-		Customer:     extractFirstMatch(text, `(?im)^\s*(SUPREME\s+INTERNATIONAL[^\n]+)`),
-		FactoryID:    extractFirstMatch(text, `(?im)Factory:\s*([A-Za-z0-9_-]+)`),
-		SupplierNo:   extractFirstMatch(text, `(?im)Supplier:\s*([A-Za-z0-9_-]+)`),
-		Incoterms:    extractFirstMatch(text, `(?im)Inco\s*Terms:\s*([^\n]+)`),
-		DeliveryDate: extractFirstMatch(text, `(?im)DELIVERY\s+DATE:\s*([0-9/-]+)`),
-		ItemDesc:     extractFirstMatch(text, `(?im)ITEM\s+DESCRIPTION\s*:\s*[\r\n]+\s*([^\n]+)`),
-		Accessories:  map[string]string{},
-		PackingRules: []string{},
-	}
-	for _, line := range strings.Split(text, "\n") {
-		tr := strings.TrimSpace(line)
-		u := strings.ToUpper(tr)
-		if strings.HasPrefix(u, "PACK TYPE:") || strings.Contains(u, "PCS PER MASTER CARTON") || strings.Contains(u, "PCS PER BLISTER PACK") {
-			d.PackingRules = append(d.PackingRules, strings.Join(strings.Fields(tr), " "))
+
+	// Parse per-page color names, HTS, MSRP, unit price, and all Prepack Content SKU rows
+	colorNames := map[string]string{}
+	htsCode, msrp, unitCost := "", "", ""
+	skus := []buyerSKU{}
+	seenSKU := map[string]bool{}
+
+	for _, seg := range segments {
+		if seg.Kind != "PAGE" {
+			continue
+		}
+		for _, m := range peiColorHeaderRe.FindAllStringSubmatch(seg.Content, -1) {
+			colCode := strings.TrimSpace(m[2])
+			colName := strings.ReplaceAll(strings.TrimSpace(m[3]), " ", "_")
+			colorNames[colCode] = colCode + "_" + colName
+			if htsCode == "" {
+				htsCode = strings.TrimSpace(m[4])
+			}
+			if msrp == "" {
+				msrp = "$" + strings.TrimSpace(m[5])
+			}
+			if unitCost == "" {
+				unitCost = "$" + strings.TrimSpace(m[6])
+			}
+		}
+		for _, m := range peiSKURowRe.FindAllStringSubmatch(seg.Content, -1) {
+			st, colCode, waist, inseam := m[1], m[2], m[3], m[4]
+			a, b := strings.ReplaceAll(m[6], ",", ""), strings.ReplaceAll(m[7], ",", "")
+			upc, qtyStr := a, b
+			if len(b) >= 10 && len(a) < 10 {
+				upc, qtyStr = b, a
+			}
+			qty, err := strconv.ParseInt(qtyStr, 10, 64)
+			if err != nil || qty <= 0 {
+				continue
+			}
+			colorLabel := colorNames[colCode]
+			if colorLabel == "" {
+				colorLabel = "COLOR_" + colCode
+			}
+			sizeLabel := waist + "/" + inseam
+			dedup := colorLabel + "\x00" + sizeLabel
+			if seenSKU[dedup] {
+				continue
+			}
+			seenSKU[dedup] = true
+			skus = append(skus, buyerSKU{
+				Color:          colorLabel,
+				Size:           sizeLabel,
+				Quantity:       qty,
+				UPC:            upc,
+				MaterialNumber: st + "-" + colCode,
+				BuyerStyleNo:   st,
+				PackRatio:      "24/2",
+				UnitCost:       unitCost,
+				SourceOrdinal:  seg.Ordinal,
+			})
 		}
 	}
-	opt := &buyerOrderOption{
-		PONumber:  poNum,
-		StyleCode: styleCode,
-		Details:   d,
-		SKUs: []buyerSKU{{
-			Color:         "ASSORTED",
-			Size:          "PREPACK",
-			Quantity:      qty,
-			SourceOrdinal: firstOrd,
-		}},
+
+	qtyStr := extractFirstMatch(text, `(?im)Total\s+Qty:\s*[\r\n\s]*([0-9,]{1,12})`)
+	totalQty, _ := strconv.ParseInt(strings.ReplaceAll(qtyStr, ",", ""), 10, 64)
+	totalAmt := extractFirstMatch(text, `(?im)Total\s+Amount:\s*([0-9,]+\.[0-9]{2})`)
+	if totalAmt != "" {
+		totalAmt = "$" + totalAmt
 	}
-	warn := fmt.Sprintf("PO %s (%s) cover sheet lists Total Qty %d without a bulk size breakdown; replace ASSORTED/PREPACK with the colorway/size matrix before staging", poNum, styleCode, qty)
-	return opt, warn
+	totalCases := ""
+	if totalQty > 0 && totalQty%24 == 0 {
+		totalCases = strconv.FormatInt(totalQty/24, 10)
+	}
+
+	d := &buyerOrderDetails{
+		SalesOrderNo:    extractFirstMatch(text, `(?im)WS#:\s*([A-Za-z0-9._-]+)`, `(?im)PO\s+Confirmation#[^\n]*[\r\n]+[^\n]*\b([0-9]{5,}\.[A-Z]{2})\b`),
+		CustomerPONo:    poNum,
+		ProjectNo:       styleCode,
+		BuyerStyleNo:    styleCode,
+		MaterialNo:      extractFirstMatch(text, `(?im)FABRIC\s+REFERENCE\s+NO\s*:\s*([A-Za-z0-9_-]+)`),
+		SupplierNo:      extractFirstMatch(text, `(?im)Supplier:\s*([A-Za-z0-9_-]+)`),
+		Customer:        "SUPREME INTERNATIONAL, LLC",
+		Buyer:           extractFirstMatch(text, `(?im)ATTN:\s*([A-Z][A-Z .'-]{2,40})`),
+		VendorCode:      extractFirstMatch(text, `(?im)Supplier\s+Name:\s*([A-Z][A-Z0-9 .,'&-]{2,60})`),
+		GoodsSupplier:   extractFirstMatch(text, `(?im)(MEGA\s+GARMENTS[^\n]+)`),
+		CountryOfOrigin: extractFirstMatch(text, `(?im)\b(KENYA|KE)\b`),
+		FactoryID:       extractFirstMatch(text, `(?im)Factory:\s*([A-Za-z0-9_-]+)`),
+		Season:          extractFirstMatch(text, `(?im)\b(SP20[0-9]{2}|FA20[0-9]{2}|SU20[0-9]{2}|HO20[0-9]{2})\b`),
+		UnitCost:        unitCost,
+		RetailPrice:     msrp,
+		TotalOrderValue: totalAmt,
+		TotalCases:      totalCases,
+		Warehouse:       extractFirstMatch(text, `(?im)Warehouse\s*\([^)]*\):\s*([^\n]+)`),
+		ExFactoryDate:   extractFirstMatch(text, `(?im)DELIVERY\s+DATE:\s*([0-9/-]+)`, `(?im)\b([0-9]{2}-[A-Za-z]{3}-20[0-9]{2})\b`),
+		Incoterms:       extractFirstMatch(text, `(?im)Inco\s*Terms:\s*([^\n]+)`),
+		ShipMode:        extractFirstMatch(text, `(?im)Ship\s+Via[^\n]*[\r\n]+[^\n]*\b(SEA|AIR|OCEAN)\b`),
+		PortOfExit:      extractFirstMatch(text, `(?im)FOB\s+Point\s+([A-Z0-9_-]+)`),
+		FabricSpec:      extractFirstMatch(text, `(?im)FABRIC\s+DETAILS:\s*([^\n/]+)`),
+		FabricContent:   extractFirstMatch(text, `(?im)FABRIC\s+CONTENT:\s*([^/\n]+)`),
+		FabricWeightGSM: extractFirstMatch(text, `(?im)FABRIC\s+WEIGHT:\s*([0-9]+\s*GSM)`),
+		HTSCode:         htsCode,
+		Accessories: map[string]string{
+			"LABEL":      extractFirstMatch(text, `(?im)Label\s+Name:\s*([A-Za-z0-9 _-]+)`),
+			"BODY_NO":    extractFirstMatch(text, `(?im)BODY\s+NUMBER:\s*([A-Za-z0-9_-]+)`),
+			"WASH":       extractFirstMatch(text, `(?im)WASH:\s*([^/\n]+)`),
+		},
+		PackingRules: []string{},
+	}
+	for _, seg := range segments {
+		if seg.Ordinal != firstOrd {
+			continue
+		}
+		for _, line := range strings.Split(seg.Content, "\n") {
+			tr := strings.TrimSpace(line)
+			u := strings.ToUpper(tr)
+			if strings.HasPrefix(u, "PACK TYPE:") || strings.Contains(u, "PCS PER MASTER CARTON") ||
+				strings.Contains(u, "PCS PER BLISTER PACK") || strings.Contains(u, "NO BROKEN PREPACKS") ||
+				strings.Contains(u, "NO SHORTAGES ALLOW") {
+				d.PackingRules = append(d.PackingRules, strings.Join(strings.Fields(tr), " "))
+			}
+		}
+	}
+
+	if len(skus) == 0 {
+		if totalQty <= 0 {
+			return nil, ""
+		}
+		skus = []buyerSKU{{Color: "ASSORTED", Size: "PREPACK", Quantity: totalQty, SourceOrdinal: firstOrd}}
+		warn := fmt.Sprintf("PO %s (%s) cover sheet lists Total Qty %d without a bulk size breakdown; replace ASSORTED/PREPACK before staging", poNum, styleCode, totalQty)
+		return &buyerOrderOption{PONumber: poNum, StyleCode: styleCode, Details: d, SKUs: skus}, warn
+	}
+
+	warn := fmt.Sprintf("Structured PEI Prepack PO %s (%s): extracted %d colorway/size SKU lines with GS1 UPCs; verify quantities and buyer revisions before staging", poNum, styleCode, len(skus))
+	return &buyerOrderOption{PONumber: poNum, StyleCode: styleCode, Details: d, SKUs: skus}, warn
 }

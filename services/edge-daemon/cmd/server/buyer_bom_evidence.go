@@ -312,7 +312,7 @@ func detectTechPackBOM(segments []buyerEvidence) ([]buyerBOMHint, buyerBOMCovera
 	return hints, coverage, issues
 }
 
-var peiBOMCatRe = regexp.MustCompile(`(?i)\b(FABRIC|BUTTONS|THREAD|ZIPPERS|LABELS|INTERLINING|POCKETING|TRIMS|PACKING)/`)
+var peiBOMCatRe = regexp.MustCompile(`(?i)\b(FABRIC|BUTTONS|THREAD|ZIPPERS|LABELS?|FLASHER|JOKER\s+TAG|INTERLINING|POCKETING|TRIMS|PACKING)/`)
 
 func detectPEIPLMBOMPage(page bomSourcePage) []buyerBOMHint {
 	out := []buyerBOMHint{}
