@@ -10,6 +10,7 @@
 <script src="/static/cutting_sheet_upload.js" defer></script>
 <script src="/static/cutting_spread.js" defer></script>
 <script src="/static/cutting_release_status.js" defer></script>
+<script src="/static/cutting_hid_mapper.js" defer></script>
 <link rel="stylesheet" href="/static/ux_unified.css">
 
 <link rel="stylesheet" href="/static/chapter_workflow.css">
@@ -74,7 +75,39 @@
    <details class="ag-details"><summary>How are bundle counts worked out?</summary><p>Each pattern position, part and ply group makes one bundle. The number of pieces depends on its plies and the pieces required per garment. Printed draft labels are not physical RFID scans.</p></details>
  </section>
 
- <section class="panel detail" id="cut-spread-workbench" aria-label="Issued-fabric reconciliation">
+ <section class="panel detail" id="hid-tag-mapper" hidden aria-label="USB-HID Sequential Bundle Tag Mapper">
+  <div class="detail-head">
+    <div>
+      <span class="eyebrow">CF-RU5202 · USB-HID DESKTOP READER</span>
+      <h2>Cursor-Driven Sequential Tag Mapping</h2>
+      <p class="hint" id="hid-progress" role="status">Select a cut plan above to begin sequential tag mapping.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+      <label style="font-size:11px;">Slice Start<input id="hid-slice-start" type="number" min="1" value="1" style="width:78px;"></label>
+      <label style="font-size:11px;">Slice End<input id="hid-slice-end" type="number" min="1" value="1" style="width:78px;"></label>
+      <button type="button" class="secondary" id="hid-apply-slice" style="margin:0;">Set Helper Slice</button>
+      <button type="button" class="secondary" id="hid-export" style="margin:0;" disabled>Export Mappings CSV</button>
+    </div>
+  </div>
+  <div style="background:#f0f7fb;border:1px solid #c5deea;border-radius:8px;padding:12px;margin:10px 0;">
+    <strong style="display:block;font-size:12px;color:#1e5869;">Active Cursor Target:</strong>
+    <div id="hid-active-bundle" style="font-size:14px;font-weight:750;margin:4px 0 10px;">—</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input id="hid-scan-input" autocomplete="off" spellcheck="false" placeholder="Focus here and tap UHF/NFC tag (auto-advances on Enter)…" style="flex:1;min-width:260px;font-family:ui-monospace,monospace;">
+      <button type="button" class="secondary" id="hid-undo" style="margin:0;" disabled>Undo Last</button>
+      <button type="button" class="secondary" id="hid-mark-faulty" style="margin:0;">Mark Faulty Tag</button>
+    </div>
+    <p id="hid-status" class="hint" role="status" aria-live="polite" style="margin:8px 0 0;"></p>
+  </div>
+  <div class="table-wrap" style="max-height:260px;overflow:auto;">
+    <table>
+      <thead><tr><th>#</th><th>Bundle Label</th><th>Color / Size</th><th>Part</th><th>Plies (Pcs)</th><th>Mapped Tag EPC / UID</th></tr></thead>
+      <tbody id="hid-queue-body"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel detail" id="cut-spread-workbench" aria-label="Issued-fabric reconciliation">
   <h2>Step 2 — Check the fabric spread</h2>
   <p class="ag-note"><strong>Draft only.</strong> Entered fabric use does not decrement stores again or approve bundles for sewing.</p><details class="ag-details"><summary>What must be checked before release?</summary><p>Match measured cloth against signed-issue reconciliation. Operator reports alone do not prove a scanner read or cutting approval.</p></details>
   <p id="spread-selection" class="hint">Open a lay draft to inspect matching signed issues and prepare a physical-spread report.</p>
