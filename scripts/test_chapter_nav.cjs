@@ -57,6 +57,6 @@ for (let i=0; i<names.length; i++) {
   if (i<9) assert.equal(nav[nav.length-1].href, names[i+1], `chapter ${i+1}: next`);
   assert.equal(page.links.filter(item=>item.className==='ag-chapter-home').length,1);
 }
-assert.equal(renderChapter('/order-intake').links.find(item=>item.attributes['aria-label'] === 'Next chapter: Plan material').href, '/material-planning');
-assert.equal(renderChapter('/sew01').links.find(item=>item.attributes['aria-label'] === 'Next chapter: Quality').href, '/quality');
+assert.equal(renderChapter('/order-intake').links.find(item=>item.attributes['aria-label'] === 'Next module: Plan material').href, '/material-planning');
+assert.equal(renderChapter('/sew01').links.find(item=>item.attributes['aria-label'] === 'Next module: Quality').href, '/quality');
 console.log('PASS: real chapter links for 01–10 and older aliases; unavailable endpoint arrows omitted');

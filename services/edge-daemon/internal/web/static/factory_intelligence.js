@@ -1,5 +1,5 @@
 // Author: Sunil Jain, 2026-10-28.
-// Chapter 09: render trusted, read-only simulated facts; never infer missing factory KPIs.
+// Module 09: render trusted, read-only simulated facts; never infer missing factory KPIs.
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -67,7 +67,7 @@
         option.textContent = `${lay.intake_id} · cut ${lay.cut_no} · revision ${lay.revision}`;
         select.append(option);
       }
-      status((result.lays || []).length ? 'Choose a cutting plan, then Show progress.' : 'No practice cutting plans found. Start with Chapter 05 — Cutting.');
+      status((result.lays || []).length ? 'Choose a cutting plan, then Show progress.' : 'No practice cutting plans found. Start with Module 05 — Cutting.');
     } catch (error) { status('Could not load cutting plans: ' + error.message); }
   }
   function showReport(report) {

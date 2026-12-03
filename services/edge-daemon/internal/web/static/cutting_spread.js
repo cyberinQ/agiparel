@@ -1,5 +1,5 @@
 // Author: Sunil Jain, 2026-10-28
-// Chapter 05: reconcile measured spread with signed issue balances before draft submission.
+// Module 05: reconcile measured spread with signed issue balances before draft submission.
 'use strict';
 const spreadAPI = '/api/v1/cutting/spreads';
 let spreadDraft=null;

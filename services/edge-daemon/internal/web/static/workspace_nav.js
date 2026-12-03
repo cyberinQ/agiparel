@@ -57,8 +57,8 @@
       const back = document.createElement('a');
       back.className = 'ag-chapter-history';
       back.href = previousChapter.href;
-      back.setAttribute('aria-label', 'Previous chapter: ' + previousChapter.name);
-      back.title = 'Previous chapter: ' + previousChapter.name;
+      back.setAttribute('aria-label', 'Previous module: ' + previousChapter.name);
+      back.title = 'Previous module: ' + previousChapter.name;
       back.textContent = '←';
       historyGroup.append(back);
     }
@@ -72,8 +72,8 @@
       const forward = document.createElement('a');
       forward.className = 'ag-chapter-history';
       forward.href = nextChapter.href;
-      forward.setAttribute('aria-label', 'Next chapter: ' + nextChapter.name);
-      forward.title = 'Next chapter: ' + nextChapter.name;
+      forward.setAttribute('aria-label', 'Next module: ' + nextChapter.name);
+      forward.title = 'Next module: ' + nextChapter.name;
       forward.textContent = '→';
       historyGroup.append(forward);
     }

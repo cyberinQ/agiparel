@@ -1,4 +1,4 @@
-/* Author: Sunil Jain, 2026-10-28 — Chapter 06 scalable, context-safe sewing rehearsal.
+/* Author: Sunil Jain, 2026-10-28 — Module 06 scalable, context-safe sewing rehearsal.
  * UI taps are simulated evidence, never physical RFID or production credit.
  */
 (() => {

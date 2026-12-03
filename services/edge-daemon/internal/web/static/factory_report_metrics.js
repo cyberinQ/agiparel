@@ -1,5 +1,5 @@
 // Author: Sunil Jain, 2026-10-28.
-// Pure, evidence-limited Chapter 09 summaries. Missing values remain unknown, never zero.
+// Pure, evidence-limited Module 09 summaries. Missing values remain unknown, never zero.
 (() => {
   'use strict';
   const AUTHORITY = 'REHEARSAL_ONLY_NOT_PRODUCTION_CLOSURE';
@@ -33,7 +33,7 @@
   const question = report => {
     const s = summary(report);
     const items = findings(report).slice(0, 3).join('; ');
-    return (`Help me review this PRACTICE-ONLY Agiparel Chapter 09 report for cutting lay ${String(report.lay_id || '').slice(0, 45)}. ` +
+    return (`Help me review this PRACTICE-ONLY Agiparel Module 09 report for cutting lay ${String(report.lay_id || '').slice(0, 45)}. ` +
       `Source=${String(report.evidence || '').slice(0, 65)}; authority=${String(report.authority || '').slice(0, 60)}. ` +
       `Distinct simulated serial counts: sewing=${showCount(s.sewn)}, QC accepted=${showCount(s.accepted)}, QC held=${showCount(s.hold)}, packed=${showCount(s.packed)}. ` +
       `Checks: ${items.slice(0, 300)}. ` +

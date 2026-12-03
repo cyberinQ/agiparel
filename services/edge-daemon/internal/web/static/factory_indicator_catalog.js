@@ -14,7 +14,7 @@
   ].map(([number, title, color, url]) => ({number, title, color, url}));
   // Do not turn these definitions into a scored employee or discipline ranking.
   const indicators = [
-    ['setup_coverage',1,'Setup completeness','Required factory facts reviewed / required facts','%','Factory profile and approved setup records','No production-ready count in Chapter 09 yet.'],
+    ['setup_coverage',1,'Setup completeness','Required factory facts reviewed / required facts','%','Factory profile and approved setup records','No production-ready count in Module 09 yet.'],
     ['machine_readiness',1,'Machine readiness','Verified available machines / machines planned for use','%','Machine roster, inspection and downtime records','A roster entry does not establish machine availability.'],
     ['setup_changes',1,'Pending setup changes','Count of setup changes awaiting review','changes','Factory setup change history','An unapproved change is not an employee failure.'],
     ['order_confirmation',2,'Orders confirmed','Accepted buyer-order revisions with valid due dates','orders','Buyer orders and signed revision history','Draft buyer orders are not confirmed customer demand.'],
@@ -28,7 +28,7 @@
     ['roll_reconciliation',4,'Rolls needing checks','Open roll-length or identity mismatches with supporting evidence','rolls','Store reconciliation and adjustment history','A mismatch is a check, not an accusation.'],
     ['cut_positions',5,'Marker positions','Count of saved marker positions for the selected cutting plan','positions','cut_lay_positions_v8','Positions are not cut garments and do not imply actual production.','cut_positions'],
     ['cut_candidates',5,'Draft bundle groups','Distinct saved candidate marker-position and ply-group combinations','groups','cut_bundle_drafts_v8','Draft bundle candidates are not verified cut quantities.','cut_candidates'],
-    ['cut_handoff_gaps',5,'Handoffs to check','Number of stage-to-stage count comparisons with mismatches','checks','Chapter 09 residual checks','Unmatched is not automatically lost, scrapped, or a human error.','handoff_gaps'],
+    ['cut_handoff_gaps',5,'Handoffs to check','Number of stage-to-stage count comparisons with mismatches','checks','Module 09 residual checks','Unmatched is not automatically lost, scrapped, or a human error.','handoff_gaps'],
     ['sew_complete',6,'Sewing completed','Distinct completed garment serials for the selected rehearsal lay','garments','sew_sim_credits_v9','Practice output only, not paid labor or physical output.','sewn'],
     ['sew_pace',6,'Sewing time spread','Per-operation measured p50 / p90 / p95 active time from completed practice cycles','minutes','sew_sim_cycles_v9 and credited operations','Clock and sample limits apply; not labor efficiency or an operator score.','operation_pace'],
     ['sew_issues',6,'Recorded machine issues','Issue events linked to operation practice cycles','events','sew_sim_events_v9','Missing issue logs do not prove uninterrupted production.','issue_events'],

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Author: Sunil Jain, 2026-10-28 — Chapter 04, simplified fabric-store workflow; stock authority unchanged. -->
+<!-- Author: Sunil Jain, 2026-10-28 — Module 04, simplified fabric-store workflow; stock authority unchanged. -->
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
@@ -10,6 +10,7 @@
 <script src="/static/workspace_nav.js" defer></script>
 <script src="/static/portal.js" defer></script>
 <script src="/static/stores.js" defer></script>
+<script src="/static/stores_roll_sheet.js" defer></script>
 <script src="/static/stores_reconciliation.js" defer></script>
 <script src="/static/stores_admission.js" defer></script>
 <script src="/static/stores_pick_proposals.js" defer></script>
@@ -110,6 +111,39 @@
 <div class="ledger-stats"><span>Inspected rolls in ledger <strong id="verified">—</strong></span><span>Open reservations <strong id="reserved">—</strong></span></div></div></details>
 </section>
 <p class="final-guard">No physical movement occurs here. Fabric reservations, issue, admission and exception clearance remain controlled by the separate signed-material workflow; operator checks never authorize them.</p>
+
+<section class="panel" id="supplier-roll-sheet-panel" aria-label="Supplier Roll Sheet Ingestion and Reconciliation" style="margin-top:16px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div>
+      <span class="eyebrow">FABRIC INWARD · SUPPLIER ROLL SHEET</span>
+      <h2 style="margin:4px 0;">Upload Mill Roll Sheet &amp; Reconcile Short / Excess</h2>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="secondary" id="rs-template">Download Template CSV ↓</button>
+      <button type="button" class="secondary" id="rs-export" disabled>Export Reconciliation CSV ↓</button>
+    </div>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:12px 0;">
+    <label style="font-size:12px;">PO Number<input id="rs-po" placeholder="02-BC-3853" style="min-width:150px;"></label>
+    <label style="font-size:12px;">Supplier Roll Sheet (.csv)<input id="rs-file" type="file" accept=".csv,text/csv"></label>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;padding:10px;background:#f8fafc;border:1px solid #d5e2ea;border-radius:8px;margin-bottom:10px;">
+    <label style="font-size:11px;">Roll Serial No.<input id="rs-check-serial" placeholder="RL-001" style="width:120px;"></label>
+    <label style="font-size:11px;">Actual Length (m)<input id="rs-check-len" type="number" step="0.01" placeholder="100.0" style="width:110px;"></label>
+    <label style="font-size:11px;">Actual Width (cm)<input id="rs-check-wid" type="number" step="0.1" placeholder="150" style="width:105px;"></label>
+    <label style="font-size:11px;flex:1;min-width:200px;">Tap RFID Tag (CF-RU5202 USB-HID)<input id="rs-check-epc" placeholder="Scan tag EPC (Enter to map)…" style="font-family:ui-monospace,monospace;"></label>
+    <button type="button" id="rs-map-btn">Map Tag &amp; Check</button>
+  </div>
+  <p id="rs-summary" style="font-weight:700;font-size:13px;margin:6px 0;"></p>
+  <p id="rs-status" class="hint" role="status" aria-live="polite" style="margin:4px 0 10px;"></p>
+  <div class="table-wrap" style="max-height:240px;overflow:auto;">
+    <table>
+      <thead><tr><th>Serial No.</th><th>Fabric / Mill</th><th>Color / Shade</th><th>Declared</th><th>Actual Checked</th><th>Mapped Tag EPC</th><th>Status</th></tr></thead>
+      <tbody id="rs-body"></tbody>
+    </table>
+  </div>
+</section>
+
 </main>
 <section id="aggie-chat" class="aggie-chat" role="dialog" aria-label="Chat with Aggie" aria-modal="false" hidden>
  <div class="aggie-top"><div class="aggie-identity"><span class="aggie-chat-face" aria-hidden="true">😄</span><strong>Aggie</strong><span class="aggie-bot-note">Factory helper</span></div><button type="button" id="aggie-close" class="aggie-close" aria-label="Close Aggie chat">×</button></div>

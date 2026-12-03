@@ -1,5 +1,5 @@
 // Author: Sunil Jain, 2026-10-28
-// Chapter 04 roll observations: preserve audit evidence, identify shortages, and protect revisions.
+// Module 04 roll observations: preserve audit evidence, identify shortages, and protect revisions.
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);

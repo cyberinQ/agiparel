@@ -1,5 +1,5 @@
 // Author: Sunil Jain, 2026-10-28
-// Chapter 05: source-bound draft revisions, capped-register transparency, and safe operator retries.
+// Module 05: source-bound draft revisions, capped-register transparency, and safe operator retries.
 'use strict';
 const cutAPI = '/api/v1/cutting/lay-drafts';
 let cutDrafts = [];

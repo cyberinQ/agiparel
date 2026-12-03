@@ -1,4 +1,4 @@
-// Author: Sunil Jain, CyberinQ LLC — Chapter 10: Auto-Grouped PO/Style Dossier Folders + 17-Stage RFID Experiment.
+// Author: Sunil Jain, CyberinQ LLC — Module 10: Auto-Grouped PO/Style Dossier Folders + 17-Stage RFID Experiment.
 (()=>{'use strict';
 const $=id=>document.getElementById(id),text=(node,value)=>{node.textContent=value??'';return node};
 const create=(tag,cls,contents,parent)=>{const n=document.createElement(tag);if(cls)n.className=cls;text(n,contents);if(parent)parent.append(n);return n};
@@ -172,7 +172,7 @@ function renderAutoGroupedBundles(latestFiles){
  }
  create('summary','',`Automatic PO & Style Bundles (${groups.size} groups detected from your ${latestFiles.length} files)`,host);
  const wrap=create('div','dossier-box',null,host);
- create('p','evidence-message','Your uploaded files are automatically grouped by Style / Program code below so you never mix Tech Packs or Operation Bulletins from different orders. Click any bundle to open Chapter 02 pre-locked to ONLY that bundle’s files.',wrap);
+ create('p','evidence-message','Your uploaded files are automatically grouped by Style / Program code below so you never mix Tech Packs or Operation Bulletins from different orders. Click any bundle to open Module 02 pre-locked to ONLY that bundle’s files.',wrap);
 
  const cardsGrid=create('div','dossier-cards',null,wrap);
  const roleOrder={ANCHOR_PO:1,TECH_PACK:2,OPERATION_BULLETIN:3,PLANT_MASTER:4,OTHER_DOC:5};
@@ -196,7 +196,7 @@ function renderAutoGroupedBundles(latestFiles){
   }
   if(styleKey!=='PLANT_MASTER'){
    const act=create('div','review-actions',null,card);
-   const openCh2=create('button','secondary',`Check ${styleKey} in Chapter 02 →`,act);
+   const openCh2=create('button','secondary',`Check ${styleKey} in Module 02 →`,act);
    openCh2.type='button';
    openCh2.addEventListener('click',async()=>{
     const docsPayload=items.map(x=>({document_id:x.doc.id,doc_role:x.role==='PLANT_MASTER'?'MACHINE_ROSTER':x.role,filename:fileName(x.doc)}));

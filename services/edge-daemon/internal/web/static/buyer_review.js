@@ -92,7 +92,7 @@ async function loadSources(){
  try{
   const allItems=await fetchAllDocuments();
   const allReady=allItems.filter(x=>x.current_version!==false && ['EXTRACTED','PARTIAL'].includes(x.status));
-  // Exclude Chapter 01 factory setup / master CSVs from Chapter 02 buyer order dropdowns
+  // Exclude Module 01 factory setup / master CSVs from Module 02 buyer order dropdowns
   sources=allReady.filter(x=>extractFileStyleAndRole(x.filename).role!=='PLANT_MASTER');
 
   const poSel=$('po-source');
@@ -123,7 +123,7 @@ async function loadSources(){
   }
   if(sources.length===1){poSel.value=sources[0].id;$('bom-source').value=sources[0].id;}
   
-  // Honor deep-link from Chapter 10 or last reviewed/saved draft in localStorage
+  // Honor deep-link from Module 10 or last reviewed/saved draft in localStorage
   let restored=null;
   if(typeof window!=='undefined'&&window.sessionStorage){
    try{

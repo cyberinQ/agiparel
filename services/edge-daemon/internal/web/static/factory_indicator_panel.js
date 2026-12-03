@@ -80,7 +80,7 @@
     set('indicator-source',`Source requirements: ${item.source}.`);
     set('indicator-evidence',result.status==='SIMULATION'?
       `Selected rehearsal lay ${String(report.lay_id||'—')}. ${String(report.evidence||'No evidence code')}. Captured at ${String(report.generated_at||'unknown')}.`:
-      'Source not joined to the selected Chapter 09 report. No data should be inferred from an uploaded document alone.');
+      'Source not joined to the selected Module 09 report. No data should be inferred from an uploaded document alone.');
     $('indicator-source-link').href=item.chapter.url;
     const checks=$('indicator-checks');
     checks.replaceChildren();

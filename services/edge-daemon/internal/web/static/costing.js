@@ -305,7 +305,7 @@
 
   async function loadIntakeIntoCosting(intakeId) {
     if (!intakeId) return;
-    $('status-msg').textContent = 'Loading saved Chapter 02 order…';
+    $('status-msg').textContent = 'Loading saved Module 02 order…';
     try {
       const res = await fetch('/api/v1/order-intake?id=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
@@ -348,7 +348,7 @@
       markStale();
       $('status-msg').textContent = `Loaded Ch 02 order ${o.po_number} (${o.style_code}): ${skus.length} SKU line(s), ${mats.length} BOM line(s). Verify unit prices & OB, then Save Draft.`;
     } catch (err) {
-      $('status-msg').textContent = 'Failed to load Chapter 02 order: ' + err.message;
+      $('status-msg').textContent = 'Failed to load Module 02 order: ' + err.message;
     }
   }
 
@@ -363,7 +363,7 @@
       sel.replaceChildren();
       const ph = document.createElement('option');
       ph.value = '';
-      ph.textContent = items.length ? 'Select a saved Chapter 02 order…' : 'No saved Chapter 02 orders yet';
+      ph.textContent = items.length ? 'Select a saved Module 02 order…' : 'No saved Module 02 orders yet';
       sel.appendChild(ph);
       for (const o of items) {
         const opt = document.createElement('option');

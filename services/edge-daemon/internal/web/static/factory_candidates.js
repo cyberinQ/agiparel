@@ -104,7 +104,7 @@
    const docs = factoryDocs.length ? factoryDocs : allDocs;
    select.replaceChildren();
    if (!docs.length) {
-    const opt = create('option', '', 'Upload factory CSVs in Chapter 10 first…');
+    const opt = create('option', '', 'Upload factory CSVs in Module 10 first…');
     opt.value = '';
     select.append(opt);
     return;

@@ -38,7 +38,7 @@ func TestSharedChapterSequenceNavigation(t *testing.T) {
 		"currentChapterIndex < chapters.length - 1", "currentChapterIndex - 1",
 		"currentChapterIndex + 1", "back.href = previousChapter.href",
 		"forward.href = nextChapter.href", "home.href = '/'",
-		"aria-label', 'Previous chapter: '", "aria-label', 'Next chapter: '",
+		"aria-label', 'Previous module: '", "aria-label', 'Next module: '",
 		"ag-chapter-history-group", "home.innerHTML = '<svg",
 		"actions.append(historyGroup)",
 	} {

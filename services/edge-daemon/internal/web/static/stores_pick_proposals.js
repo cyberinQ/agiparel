@@ -1,5 +1,5 @@
 // Author: Sunil Jain, 2026-10-28
-// Chapter 04 non-authoritative roll matching: prevent stale-order views and false zero demand.
+// Module 04 non-authoritative roll matching: prevent stale-order views and false zero demand.
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
