@@ -264,7 +264,7 @@
     const note = $('s4-decision-note').value.trim() || 'Approved with capacity hold';
     const res = await fetch('/api/v1/costing/decide', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version_id: state.versionId, approver_id: 'factory_head_01', decision: 'APPROVED', reason: note, device: window.innerWidth < 768 ? 'PHONE' : 'DESKTOP' })
+      body: JSON.stringify({ version_id: state.versionId, approver_id: $('active-role').value.toLowerCase(), decision: 'APPROVED', reason: note, device: window.innerWidth < 768 ? 'PHONE' : 'DESKTOP' })
     });
     if (!res.ok) { $('status-msg').textContent = 'Approval failed: ' + await res.text(); return; }
     setStage('S5');
@@ -279,7 +279,7 @@
     if (note.length < 20) { $('status-msg').textContent = 'Rejection requires a written reason (minimum 20 characters).'; return; }
     const res = await fetch('/api/v1/costing/decide', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version_id: state.versionId, approver_id: 'factory_head_01', decision: 'REJECTED', reason: note, device: window.innerWidth < 768 ? 'PHONE' : 'DESKTOP' })
+      body: JSON.stringify({ version_id: state.versionId, approver_id: $('active-role').value.toLowerCase(), decision: 'REJECTED', reason: note, device: window.innerWidth < 768 ? 'PHONE' : 'DESKTOP' })
     });
     if (!res.ok) { $('status-msg').textContent = 'Rejection failed: ' + await res.text(); return; }
     setStage('S2');

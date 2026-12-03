@@ -1206,18 +1206,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid mapping", 400)
 		return
 	}
-	reviewedBy := strings.TrimSpace(r.Header.Get("X-Agiparel-Operator"))
-	if reviewedBy == "" {
-		if u, _, ok := r.BasicAuth(); ok && strings.TrimSpace(u) != "" {
-			reviewedBy = strings.TrimSpace(u)
-		}
-	}
-	if reviewedBy == "" {
-		reviewedBy = os.Getenv("AGIPAREL_OPERATOR_USER")
-	}
-	if reviewedBy == "" {
-		reviewedBy = "dev"
-	}
+	reviewedBy := resolveOperatorID(r, "")
 	var handoffID string
 	err = tx.QueryRowContext(ctx, `INSERT INTO buyer_order_handoffs_v65c1(tenant_id,intake_id,po_document_id,bom_document_id,source_digest,reviewed_by,review_note,mapping)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8)

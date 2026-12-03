@@ -15,6 +15,8 @@ function classifyDocument(name=''){
  let role='OTHER_DOC', roleLabel='Supporting File';
  if(/\b(01 MACHINE|MACHINE ROSTER|02 WORKFORCE|SKILLS MATRIX|03 OPERATION BULLETIN RATES|04 RAW MATERIAL)/.test(norm)){
   role='PLANT_MASTER'; roleLabel='Plant Master Register';
+ }else if(/\b(PO SHEET|PURCHASE ORDER|BUYER PO|SALES ORDER|PO|SO)\b/.test(norm)||/^PO[0-9_-]/.test(u)){
+  role='ANCHOR_PO'; roleLabel='1. Anchor Purchase Order (PO)'; 
  }else if(norm.includes('PO SHEET')||norm.includes('PURCHASE ORDER')||norm.includes('BUYER PO')){
   role='ANCHOR_PO'; roleLabel='1. Anchor Purchase Order (PO)';
  }else if(` ${norm} `.includes(' OB ')||norm.includes('OPERATION BULLETIN')||(u.endsWith('.XLSX')&&(norm.includes('45PW')||norm.includes('PRINT')||norm.includes('SOLID')))){

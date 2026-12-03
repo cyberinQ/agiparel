@@ -51,14 +51,7 @@ func (s *EdgeServer) authorizeV55Write(
 	fallbackActor string,
 ) (string, int, error) {
 	if !v55SignedActorRequired() {
-		actor := strings.TrimSpace(fallbackActor)
-		if actor == "" {
-			actor = strings.TrimSpace(r.Header.Get("X-Agiparel-Operator"))
-		}
-		if actor == "" {
-			actor = "dev_operator"
-		}
-		return actor, http.StatusOK, nil
+		return resolveOperatorID(r, fallbackActor), http.StatusOK, nil
 	}
 
 	verifier, err := v55AttestationVerifier()

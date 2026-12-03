@@ -233,11 +233,6 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "merchandiser", "COSTING_DRAFT_V1", req.ActorID)
-	if authErr != nil {
-		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
-		return
-	}
 	var sheetID string
 	var verNo int
 	err = tx.QueryRowContext(ctx, `
@@ -726,7 +721,7 @@ func (s *EdgeServer) handleCostingSubmitV52(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Failed to update sheet state to SUBMITTED", http.StatusServiceUnavailable)
 		return
 	}
-	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, nonEmptyOr(req.ActorID, "merchandiser"), "MERCHANDISER", "SUBMIT_FOR_APPROVAL", nil, map[string]any{"verdict": verdict}, "Submitted with fresh preview"); err != nil {
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, req.ActorID, "MERCHANDISER", "SUBMIT_FOR_APPROVAL", nil, map[string]any{"verdict": verdict}, "Submitted with fresh preview"); err != nil {
 		http.Error(w, "Failed to write submission audit event", http.StatusServiceUnavailable)
 		return
 	}
@@ -806,7 +801,7 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO costing_approvals_v52 (tenant_id, version_id, approval_level, approver_id, decision, reason, device)
 		VALUES ($1,$2::uuid,1,$3,$4,$5,$6)`,
-		tenant, req.VersionID, nonEmptyOr(req.ApproverID, "factory_head"), decision, strings.TrimSpace(req.Reason), nonEmptyOr(req.Device, "DESKTOP"))
+		tenant, req.VersionID, req.ApproverID, decision, strings.TrimSpace(req.Reason), nonEmptyOr(req.Device, "DESKTOP"))
 	if err != nil {
 		http.Error(w, "Failed to record approval decision", http.StatusServiceUnavailable)
 		return
@@ -835,7 +830,7 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Failed to update sheet decision state", http.StatusServiceUnavailable)
 		return
 	}
-	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, nonEmptyOr(req.ApproverID, "factory_head"), "APPROVER", decision, nil, map[string]any{"state": newState}, req.Reason); err != nil {
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, req.ApproverID, "APPROVER", decision, nil, map[string]any{"state": newState}, req.Reason); err != nil {
 		http.Error(w, "Failed to write decision audit event", http.StatusServiceUnavailable)
 		return
 	}
@@ -935,7 +930,7 @@ func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "Failed to confirm costing sheet", http.StatusServiceUnavailable)
 		return
 	}
-	if err = s.appendCostingAudit(ctx, tx, tenant, "PLANNING_BASELINE", baselineID, nonEmptyOr(req.ActorID, "merchandiser"), "MERCHANDISER", "CONFIRM_ORDER_HANDOFF", nil, json.RawMessage(payload), "Confirmed order and froze baseline"); err != nil {
+	if err = s.appendCostingAudit(ctx, tx, tenant, "PLANNING_BASELINE", baselineID, req.ActorID, "MERCHANDISER", "CONFIRM_ORDER_HANDOFF", nil, json.RawMessage(payload), "Confirmed order and froze baseline"); err != nil {
 		http.Error(w, "Failed to write confirmation audit event", http.StatusServiceUnavailable)
 		return
 	}
@@ -1072,6 +1067,10 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 	}
 
 	for _, op := range req.Operations {
+		if !validCanonicalID(op.OperatorID) || !validCanonicalID(op.MachineID) {
+			http.Error(w, "ERR_INVALID_OPERATOR_OR_MACHINE_ID", http.StatusUnprocessableEntity)
+			return
+		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO ob_assignments_v52 (
 				tenant_id, unit_id, po_id, ob_id, ob_version, plan_version,
@@ -1211,6 +1210,10 @@ func (s *EdgeServer) handleWorkstationStoppageV52(w http.ResponseWriter, r *http
 		Category    string `json:"category"`
 	}
 	if !candidateJSONBody(w, r, 16384, &req) {
+		return
+	}
+	if !validCanonicalID(req.StationID) || !validCanonicalID(req.OperatorID) {
+		http.Error(w, "ERR_INVALID_STATION_OR_OPERATOR_ID", http.StatusUnprocessableEntity)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -1445,7 +1448,7 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 		tenant, nonEmptyOr(req.PlantID, "PLANT_DEFAULT"), epc,
 		nonEmptyOr(strings.ToUpper(req.TagType), "ACTIVE"),
 		nonEmptyOr(strings.ToUpper(req.TargetType), "ROLL"),
-		req.TargetID, nonEmptyOr(req.ActorID, "store_operator")).Scan(&id)
+		req.TargetID, req.ActorID).Scan(&id)
 	if err != nil {
 		http.Error(w, "ERR_TAG_ALREADY_MAPPED_OR_INVALID: "+err.Error(), http.StatusConflict)
 		return

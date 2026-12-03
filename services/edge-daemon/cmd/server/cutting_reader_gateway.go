@@ -21,6 +21,8 @@ type cutReaderEvent struct {
 	TenantID    string `json:"tenant_id"`
 	PlantID     string `json:"plant_id"`
 	GatewayID   string `json:"gateway_id"`
+	ReaderID    string `json:"reader_id,omitempty"`
+	MachineID   string `json:"machine_id,omitempty"`
 	StationID   string `json:"station_id"`
 	EventID     string `json:"event_id"`
 	ObservedAt  string `json:"observed_at"`
@@ -37,8 +39,11 @@ type cutReaderEnvelope struct {
 
 func cutReaderPayload(v cutReaderEvent) ([]byte, error) { return json.Marshal(v) }
 func validReaderEvent(v cutReaderEvent, now time.Time) error {
-	if v.Version != "CUT_READER_V1" || !passportCode.MatchString(v.GatewayID) || len(v.GatewayID) > 64 || len(v.GatewayID) < 3 ||
-		!passportCode.MatchString(v.StationID) || len(v.StationID) > 64 || len(v.StationID) < 2 ||
+	if v.GatewayID == "" && v.ReaderID != "" {
+		v.GatewayID = v.ReaderID
+	}
+	if v.Version != "CUT_READER_V1" || !validCanonicalID(v.GatewayID) || !validCanonicalID(v.StationID) ||
+		(v.MachineID != "" && !validCanonicalID(v.MachineID)) ||
 		!storesRequestKey.MatchString(v.EventID) || len(v.EventID) < 12 || len(v.EventID) > 64 ||
 		v.TenantID == "" || len(v.TenantID) > 64 || v.PlantID == "" || len(v.PlantID) > 64 ||
 		!cutDraftUUID.MatchString(v.DraftID) || !cutDraftUUID.MatchString(v.SpreadID) ||
@@ -99,6 +104,9 @@ func (s *EdgeServer) handleCuttingReaderEvent(w http.ResponseWriter, r *http.Req
 	if dec.Decode(&extra) != io.EOF {
 		docJSON(w, 400, map[string]string{"error": "ERR_CUT_READER_EXTRA_JSON"})
 		return
+	}
+	if req.Event.GatewayID == "" && req.Event.ReaderID != "" {
+		req.Event.GatewayID = req.Event.ReaderID
 	}
 	if e := validReaderEvent(req.Event, time.Now().UTC()); e != nil {
 		docJSON(w, 422, map[string]string{"error": e.Error()})

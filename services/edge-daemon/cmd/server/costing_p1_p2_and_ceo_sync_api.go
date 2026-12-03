@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ func registerCostingP1P2AndCEOSyncRoutesV53(mux *http.ServeMux, s *EdgeServer) {
 
 	mux.HandleFunc("/api/v1/sync/factory-push", s.handleFactoryToCloudSyncV53)
 	mux.HandleFunc("/api/v1/ceo/six-stage-board", s.handleCEOSixStageDashboardV53)
+	mux.HandleFunc("/api/v1/ceo/shortfall-reason", s.handleCEOSixStageDashboardV53)
 }
 
 func (s *EdgeServer) handleCostingCutTagPreviewV53(w http.ResponseWriter, r *http.Request) {
@@ -311,7 +313,6 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 		docJSON(w, authCode, map[string]string{"error": authErr.Error()})
 		return
 	}
-	_ = actor
 	var req struct {
 		SheetID      string `json:"sheet_id"`
 		VersionNo    int    `json:"version_no"`
@@ -356,7 +357,7 @@ func (s *EdgeServer) handleCostingScenariosV53(w http.ResponseWriter, r *http.Re
 		RETURNING id::text`,
 		tenant, req.SheetID, nonZeroInt(req.VersionNo, 1), req.ScenarioSlot,
 		nonEmptyOr(req.Name, "Scenario"), string(bParams), req.IsQuoted,
-		nonEmptyOr(req.ActorID, "merchandiser")).Scan(&id)
+		nonEmptyOr(req.ActorID, actor)).Scan(&id)
 	if err != nil {
 		http.Error(w, "Failed to save scenario: "+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -622,7 +623,7 @@ func (s *EdgeServer) handleFactoryToCloudSyncV53(w http.ResponseWriter, r *http.
 	duplicates := 0
 	for i, ev := range req.Events {
 		if !cutDraftUUID.MatchString(strings.TrimSpace(ev.EventID)) {
-			http.Error(w, "Invalid event_id UUID at index "+string(rune('0'+i%10)), http.StatusBadRequest)
+			http.Error(w, "Invalid event_id UUID at index "+strconv.Itoa(i), http.StatusBadRequest)
 			return
 		}
 		occ, err := time.Parse(time.RFC3339, ev.OccurredAt)
@@ -698,7 +699,8 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 	defer tx.Rollback()
 
 	if r.Method == http.MethodPost {
-		if _, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "factory_planner", "CEO_STAGE_PLAN_V1", ""); authErr != nil {
+		actor, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "planning.approve", "factory_planner", "CEO_STAGE_PLAN_V1", "")
+		if authErr != nil {
 			docJSON(w, authCode, map[string]string{"error": authErr.Error()})
 			return
 		}
@@ -737,7 +739,7 @@ func (s *EdgeServer) handleCEOSixStageDashboardV53(w http.ResponseWriter, r *htt
 			tenant, req.FactoryID, nonEmptyOr(req.FactoryName, req.FactoryID), req.POID,
 			req.BuyerID, req.StyleID, req.PlanDate, strings.ToUpper(req.Stage),
 			req.PlannedQty, req.ActualQty, strings.ToUpper(req.ShortfallReasonCode),
-			req.ShortfallNote, req.RecordedBy)
+			req.ShortfallNote, nonEmptyOr(req.RecordedBy, actor))
 		if err != nil {
 			http.Error(w, "Failed to upsert 6-stage plan/actual row: "+err.Error(), http.StatusUnprocessableEntity)
 			return

@@ -1,1 +1,16 @@
-{"plant_name":"Raj 03","unit_code":"Unit 002/02","pilot_line":"Lin 20, Pants","style_code":"KK524867","po_number":"MK6574J9","target_qty":600,"configured_at":1792512928323}
+{
+  "plant_name": "Raj 03",
+  "unit_code": "Unit 002/02",
+  "pilot_line": "Lin 20, Pants",
+  "style_code": "KK524867",
+  "po_number": "MK6574J9",
+  "target_qty": 600,
+  "configured_at": 1792512928323,
+  "identities": {
+    "id_pattern": "^[A-Za-z0-9_-]{2,64}$",
+    "default_operator_id": "OP-DEV-001",
+    "default_reader_id": "RDR-CUT-01",
+    "default_machine_id": "MCH-SEW-01",
+    "default_station_id": "STN-01"
+  }
+}
