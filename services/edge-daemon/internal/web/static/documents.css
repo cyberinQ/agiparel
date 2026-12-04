@@ -110,3 +110,9 @@ body[data-ag-phase="documents"] :is(#library-more,#source-more) {margin-top:12px
 .dossier-exp-box{border:1px solid #b9dcd6;background:#f4fbf9;border-radius:10px;padding:14px;display:grid;gap:8px}
 @media(max-width:700px){.dossier-assign-row{grid-template-columns:1fr}}
 .dossier-style-branch{margin-top:8px;padding:10px 12px;border-left:3px solid #16869A;background:#fff;border-radius:6px;display:grid;gap:5px}
+
+/* Author: Sunil Jain, CyberinQ LLC — Collapsible Hidden Files Drawer in Module 10 */
+.file-actions{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.file-hide-btn{min-height:36px!important;padding:5px 10px!important;font-size:12px!important;border-radius:8px}
+.hidden-files-workbench{margin-top:12px;border:1px dashed var(--line);border-radius:10px;padding:4px 12px;background:#fafcfd}
+.hidden-files-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 10px}

@@ -3,6 +3,18 @@
 const $=id=>document.getElementById(id),text=(node,value)=>{node.textContent=value??'';return node};
 const create=(tag,cls,contents,parent)=>{const n=document.createElement(tag);if(cls)n.className=cls;text(n,contents);if(parent)parent.append(n);return n};
 const UPLOAD_BUILD = "20261027.v9";
+const HIDDEN_KEY='agiparel:documents:hidden:v1';
+let hiddenIds=new Set();
+function loadHidden(){
+ if(typeof localStorage==='undefined')return;
+ try{const arr=JSON.parse(localStorage.getItem(HIDDEN_KEY)||'[]');if(Array.isArray(arr))hiddenIds=new Set(arr);}catch{}
+}
+function saveHidden(){
+ if(typeof localStorage==='undefined')return;
+ try{localStorage.setItem(HIDDEN_KEY,JSON.stringify([...hiddenIds]));}catch{}
+}
+loadHidden();
+
 let files=[],library=[],current=null,currentSegments=[];
 let nextCursor="", sourceOrdinal=0, hasMoreSources=false, libraryGeneration=0, sourceGeneration=0, paging=false;
 const deepLink=new URLSearchParams(window.location.search);let deepLinkOpened=false;
@@ -106,24 +118,77 @@ $('show-history').addEventListener('change',e=>{showHistory=e.target.checked;ren
 const fileName=(d)=>String(d.filename||'Unnamed file');
 const sortValue=(d)=>{if(sortKey==='filename')return fileName(d).toLocaleLowerCase();if(sortKey==='uploaded_by')return String(d.uploaded_by||'').toLocaleLowerCase();if(sortKey==='format')return String(d.format||'').toLocaleLowerCase();return Date.parse(d.captured_at)||0};
 function renderList(){
- const list=$('doc-list');list.replaceChildren();const latest=library.filter(d=>d.current_version!==false);const shown=showHistory?library:latest;text($('total'),`${latest.length} loaded`);
+ const list=$('doc-list');list.replaceChildren();
+ const latest=library.filter(d=>d.current_version!==false);
+ const visibleLatest=latest.filter(d=>!hiddenIds.has(d.id));
+ const hiddenLatest=latest.filter(d=>hiddenIds.has(d.id));
+ const shown=(showHistory?library:latest).filter(d=>!hiddenIds.has(d.id));
+ text($('total'),hiddenLatest.length?`${visibleLatest.length} loaded (${hiddenLatest.length} hidden)`:`${visibleLatest.length} loaded`);
  text($('library-progress'),nextCursor?`${library.length} revisions loaded · more earlier files available`:`${library.length} revisions loaded · end of library`);
  $('library-more').hidden=!nextCursor;
- if(!library.length){const row=create('tr','',null,list);const cell=create('td','file-empty','No files yet. Upload one above.',row);cell.colSpan=3;return;}
+ if(!shown.length){
+  const row=create('tr','',null,list);
+  const msg=library.length?'All loaded files are currently hidden below. Open "Hidden files" to restore any file.':'No files yet. Upload one above.';
+  const cell=create('td','file-empty',msg,row);cell.colSpan=3;
+  renderAutoGroupedBundles(visibleLatest);
+  renderHiddenGroup(hiddenLatest);
+  return;
+ }
  const sorted=[...shown].sort((a,b)=>{const x=sortValue(a),y=sortValue(b);let cmp=typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y));if(!cmp)cmp=String(a.id).localeCompare(String(b.id));return sortAscending?cmp:-cmp;});
  for(const d of sorted){
   const row=create('tr','',null,list);
   const nameCell=create('td','',null,row);const name=create('button','file-name',fileName(d),nameCell);if(d.version_count>1)create('span','revision-label',` · v${d.version}${d.current_version?' current':' earlier'}`,nameCell);name.type='button';name.title='View source details';name.addEventListener('click',()=>void inspect(d.id));
   const moment=Date.parse(d.captured_at);create('td','',Number.isFinite(moment)?new Date(moment).toLocaleString():'Date unavailable',row);
-  const action=create('td','',null,row);const link=create('a','file-download','↓',action);link.href=`/api/v1/documents/${encodeURIComponent(d.id)}/source`;link.download=fileName(d);link.title=`Download ${fileName(d)}`;link.setAttribute('aria-label',`Download ${fileName(d)}`);
+  const action=create('td','file-actions',null,row);
+  const link=create('a','file-download','↓',action);link.href=`/api/v1/documents/${encodeURIComponent(d.id)}/source`;link.download=fileName(d);link.title=`Download ${fileName(d)}`;link.setAttribute('aria-label',`Download ${fileName(d)}`);
+  const hideBtn=create('button','secondary file-hide-btn','Hide',action);hideBtn.type='button';hideBtn.title=`Hide ${fileName(d)} from active view`;hideBtn.setAttribute('aria-label',`Hide ${fileName(d)}`);
+  hideBtn.addEventListener('click',()=>{hiddenIds.add(d.id);saveHidden();renderList();announceLibrary();});
  }
- renderAutoGroupedBundles(latest);
+ renderAutoGroupedBundles(visibleLatest);
+ renderHiddenGroup(hiddenLatest);
+}
+
+function renderHiddenGroup(hiddenFiles){
+ const libPanel=$('library-more')?.parentElement;
+ if(!libPanel)return;
+ let host=libPanel.querySelector?.('.hidden-files-workbench');
+ if(!hiddenFiles.length){
+  if(host&&typeof host.remove==='function')host.remove();
+  return;
+ }
+ const wasOpen=Boolean(host?.open);
+ if(!host){
+  host=create('details','library-options hidden-files-workbench',null,libPanel);
+  host.open=false;
+ }else{
+  host.open=wasOpen;
+ }
+ host.replaceChildren();
+ create('summary','',`Hidden files (${hiddenFiles.length}) — originals preserved; click to inspect or unhide`,host);
+ const bar=create('div','hidden-files-bar',null,host);
+ create('span','evidence-message','Hidden files stay intact in PostgreSQL for audit & downstream links but stay out of your active workspace.',bar);
+ const unhideAll=create('button','secondary file-hide-btn','Unhide all',bar);
+ unhideAll.type='button';
+ unhideAll.addEventListener('click',()=>{for(const d of hiddenFiles)hiddenIds.delete(d.id);saveHidden();renderList();announceLibrary();});
+ const wrap=create('div','file-table-wrap',null,host);
+ const tbl=create('table','file-table',null,wrap);
+ const tb=create('tbody','',null,tbl);
+ for(const d of hiddenFiles){
+  const row=create('tr','',null,tb);
+  const nameCell=create('td','',null,row);
+  const name=create('button','file-name',fileName(d),nameCell);name.type='button';name.addEventListener('click',()=>void inspect(d.id));
+  const moment=Date.parse(d.captured_at);create('td','',Number.isFinite(moment)?new Date(moment).toLocaleString():'Date unavailable',row);
+  const action=create('td','file-actions',null,row);
+  const link=create('a','file-download','↓',action);link.href=`/api/v1/documents/${encodeURIComponent(d.id)}/source`;link.download=fileName(d);link.title=`Download ${fileName(d)}`;
+  const showBtn=create('button','secondary file-hide-btn','Unhide',action);showBtn.type='button';showBtn.setAttribute('aria-label',`Unhide ${fileName(d)}`);
+  showBtn.addEventListener('click',()=>{hiddenIds.delete(d.id);saveHidden();renderList();announceLibrary();});
+ }
 }
 $('sort-by').addEventListener('change',e=>{sortKey=e.target.value;sortAscending=sortKey!=='captured_at';$('sort-direction').textContent=sortAscending?'Ascending ↑':'Newest first ↓';renderList()});
 $('sort-direction').addEventListener('click',()=>{sortAscending=!sortAscending;$('sort-direction').textContent=sortAscending?'Ascending ↑':'Descending ↓';renderList()});
 
 function announceLibrary(preferred='') {
- document.dispatchEvent(new CustomEvent('agiparel-documents-updated',{detail:{items:library.filter(d=>d.current_version!==false),preferred}}));
+ document.dispatchEvent(new CustomEvent('agiparel-documents-updated',{detail:{items:library.filter(d=>d.current_version!==false&&!hiddenIds.has(d.id)),preferred}}));
 }
 async function refresh({preferred=""}={}) {
  const generation=++libraryGeneration;
