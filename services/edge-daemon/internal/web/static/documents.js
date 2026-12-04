@@ -108,7 +108,6 @@ async function upload(){
    selection([]);$('files').value='';
   }
   await refresh({preferred:received[0]||''});
-  if(received.length){$('review-submit').open=true;}
  }catch(e){feedback(e.message,'error');}
  finally{$('upload').disabled=!files.length;}
 }
@@ -285,30 +284,6 @@ function renderAutoGroupedBundles(latestFiles){
   }
  }
 
- // Clean 1-click RFID experiment bar
- const expBar=create('div','dossier-exp-box',null,wrap);
- const expTop=create('div','panel-head',null,expBar);
- create('strong','','17-Stage Factory RFID / NFC Experiment (Store Rolls → Cutting → Sewing Line → SGTIN-96 → Dock)',expTop);
- const expBtn=create('button','secondary','Run 17-Stage Live RFID Experiment →',expTop);expBtn.type='button';
- const expStatus=create('p','evidence-message','Simulate 10 Store Rolls (PO-independent General Stock), 14 Dual UHF+NFC Sewing Bundles, 4 RTLS Machines/Trolleys, 16 SGTIN-96 Garments, and 4 SSCC Cartons.',expBar);
- const expDetails=create('div','dossier-cards',null,expBar);
- expBtn.addEventListener('click',async()=>{
-  expBtn.disabled=true;text(expStatus,'Running 17-stage Live RFID + Passive UHF + Station NFC Puck + SGTIN-96 experiment…');
-  try{
-   const res=await request('/api/v1/rfid/experiment/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({po_number:'REP3',style_code:'GM09Y094',roll_count:10,bundle_count:14,carton_count:4})});
-   const pool=await request('/api/v1/rfid/tag-pool');
-   const rolls=await request('/api/v1/stores/roll-sheet');
-   const telemetry=await request('/api/v1/rfid/rtls-sightings');
-   text(expStatus,`✓ Verified PO ${res.po_number} (${res.style_code}): ${rolls.reconciliation?.mapped_grn||10} General-Stock Store Rolls mapped & allocated (${rolls.reconciliation?.short_missing||1} short roll & ${rolls.reconciliation?.claims||1} narrow/defect roll flagged) · ${res.rolls_recycled_unused} roll tags & ${res.bundles_cycled} bundle fobs automatically recycled to UNUSED pool (${pool.counts?.UNUSED||0} UNUSED ready in bin) · ${res.garments_sgtin96} SGTIN-96 garments & ${res.cartons_dispatched} SSCC cartons dispatched.`);
-   expDetails.replaceChildren();
-   for(const ev of (telemetry.events||[]).slice(0,8)){
-    const c=create('div','dossier-card',null,expDetails);
-    create('strong','',ev.stage_name,c);
-    create('p','evidence-message',`Tag ${ev.epc_hex} · ${ev.target_type} ${ev.target_id} · Scope: ${ev.po_number||'GENERAL_STOCK'} · Reader ${ev.gateway_id} (${ev.zone_code})`,c);
-   }
-  }catch(e){text(expStatus,`Experiment error: ${e.message}`);}
-  finally{expBtn.disabled=false;}
- });
 }
 
 function renderSourcePage(payload,append){
