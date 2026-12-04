@@ -315,16 +315,35 @@
         $('ob-id').value = 'OB-' + o.style_code + '-V1';
       }
       if (o.po_number) $('po-ref').value = o.po_number;
+      if ($('buyer-id') && !$('buyer-id').value.trim()) $('buyer-id').value = o.buyer_id || o.customer_name || 'BUYER-01';
 
       const skus = o.skus || [];
       if (skus.length) {
         const mb = $('matrix-body');
         mb.replaceChildren();
+        const byColor = new Map();
+        let grandTotal = 0;
         for (const s of skus) {
-          const upc = (s.upc && String(s.upc).trim()) || `${o.style_code || 'STYLE'}-${s.color_code}-${s.size_code}`;
+          const col = String(s.color ?? s.color_code ?? '').trim();
+          const sz = String(s.size ?? s.size_code ?? '').trim();
+          const qty = Number(s.quantity ?? s.ordered_qty ?? 0) || 0;
+          const upc = (s.upc && String(s.upc).trim()) || `${o.style_code || 'STYLE'}-${col}-${sz}`;
+          byColor.set(col || 'UNSPECIFIED', (byColor.get(col || 'UNSPECIFIED') || 0) + qty);
+          grandTotal += qty;
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td><input value="${escAttr(s.color_code)}" /></td><td><input value="${escAttr(s.size_code)}" /></td><td><input value="${escAttr(upc)}" /></td><td><input type="number" value="${Number(s.ordered_qty) || 0}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+          tr.innerHTML = `<td><input value="${escAttr(col)}" /></td><td><input value="${escAttr(sz)}" /></td><td><input value="${escAttr(upc)}" /></td><td><input type="number" value="${qty}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
           mb.appendChild(tr);
+        }
+        let sumEl = $('matrix-color-summary');
+        if (!sumEl && mb.closest('table')) {
+          sumEl = document.createElement('div');
+          sumEl.id = 'matrix-color-summary';
+          sumEl.style.cssText = 'margin:8px 0 10px;padding:8px 12px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;font-weight:600;color:#0f172a;';
+          mb.closest('table').parentNode.insertBefore(sumEl, mb.closest('table'));
+        }
+        if (sumEl) {
+          const parts = Array.from(byColor.entries()).map(([c, q]) => `${c}: ${q.toLocaleString()} pcs`);
+          sumEl.textContent = `Computed Order Total: ${grandTotal.toLocaleString()} pcs (${skus.length} SKUs) — ${parts.join(' · ')}`;
         }
       }
 
