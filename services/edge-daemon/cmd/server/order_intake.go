@@ -37,11 +37,15 @@ type intakeSKU struct {
 	Quantity int64  `json:"quantity"`
 }
 type intakeMaterial struct {
-	SKU        string `json:"material_sku"`
-	Category   string `json:"category"`
-	PerGarment string `json:"per_garment"`
-	UOM        string `json:"uom"`
-	Required   string `json:"required"`
+	SKU            string `json:"material_sku"`
+	Category       string `json:"category"`
+	Description    string `json:"description,omitempty"`
+	SupplierName   string `json:"supplier_name,omitempty"`
+	PerGarment     string `json:"per_garment"`
+	UOM            string `json:"uom"`
+	AllowanceValue string `json:"allowance_value,omitempty"`
+	AllowanceMode  string `json:"allowance_mode,omitempty"`
+	Required       string `json:"required"`
 }
 type intakeReport struct {
 	ID           string           `json:"id,omitempty"`
@@ -202,7 +206,7 @@ func parseIntake(poRaw, bomRaw []byte, poName, bomName string) (sourceSubmission
 		}
 		seenBOM[key] = true
 		requiredMilli := int64(milli) * r.OrderedQty
-		r.Materials = append(r.Materials, intakeMaterial{row[1], cat, fmt.Sprintf("%.3f", float64(milli)/1000), unit, fmt.Sprintf("%d.%03d", requiredMilli/1000, requiredMilli%1000)})
+		r.Materials = append(r.Materials, intakeMaterial{SKU: row[1], Category: cat, PerGarment: fmt.Sprintf("%.3f", float64(milli)/1000), UOM: unit, Required: fmt.Sprintf("%d.%03d", requiredMilli/1000, requiredMilli%1000)})
 	}
 	if !fabric {
 		return sourceSubmission{}, errors.New("BOM must contain at least one FABRIC requirement")
@@ -454,14 +458,14 @@ func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter
 			http.Error(w, "SKU rows failed", 503)
 			return
 		}
-		rows, qe = tx.QueryContext(ctx, `SELECT material_sku,category,qty_per_garment::text,uom,(qty_per_garment*$3)::numeric(24,3)::text FROM order_intake_bom_v5 WHERE tenant_id=$1 AND intake_id=$2 ORDER BY line_no`, tenant, id, rep.OrderedQty)
+		rows, qe = tx.QueryContext(ctx, `SELECT material_sku,category,COALESCE(description,''),COALESCE(supplier_name,''),qty_per_garment::text,uom,COALESCE(allowance_value::text,'0'),COALESCE(allowance_mode,'PCT'),(qty_per_garment*$3)::numeric(24,3)::text FROM order_intake_bom_v5 WHERE tenant_id=$1 AND intake_id=$2 ORDER BY line_no`, tenant, id, rep.OrderedQty)
 		if qe != nil {
 			http.Error(w, "BOM query failed", 503)
 			return
 		}
 		for rows.Next() {
 			var m intakeMaterial
-			if e = rows.Scan(&m.SKU, &m.Category, &m.PerGarment, &m.UOM, &m.Required); e != nil {
+			if e = rows.Scan(&m.SKU, &m.Category, &m.Description, &m.SupplierName, &m.PerGarment, &m.UOM, &m.AllowanceValue, &m.AllowanceMode, &m.Required); e != nil {
 				break
 			}
 			rep.Materials = append(rep.Materials, m)

@@ -335,10 +335,19 @@
         for (const m of mats) {
           const cat = String(m.category || 'FABRIC').toUpperCase() === 'TRIM' ? 'TRIM' : 'FABRIC';
           const rate = m.qty_per_garment || m.per_garment || '1.00';
+          const rateNum = Number(rate) || 0;
           const uom = m.uom || (cat === 'FABRIC' ? 'M' : 'PCS');
+          const supp = (m.supplier_name || '').trim();
+          const desc = (m.description || '').trim();
+          const allowVal = Number(m.allowance_value);
+          const allowMode = String(m.allowance_mode || 'PCT').toUpperCase();
+          let wastagePct = Number.isFinite(allowVal) && allowVal >= 0 ? allowVal : (cat === 'FABRIC' ? 2 : 0);
+          if (allowMode === 'FIXED' && rateNum > 0 && wastagePct > 0) {
+            wastagePct = Number(((wastagePct / rateNum) * 100).toFixed(2));
+          }
           const defPrice = cat === 'FABRIC' ? '3.10' : '0.25';
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="SUP-01" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="2" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+          tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" title="${escAttr(desc)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(supp)}" placeholder="Supplier" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(wastagePct)}" title="${escAttr(allowMode==='FIXED' ? 'Converted from +' + allowVal + ' fixed buffer' : 'Wastage %')}" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
           bb.appendChild(tr);
         }
       }

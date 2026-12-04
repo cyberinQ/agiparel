@@ -25,16 +25,17 @@ type v55StubTx struct{}
 type v55StubRows struct{ done bool }
 
 func (v55StubDriver) Open(string) (driver.Conn, error) { return v55StubConn{}, nil }
+
 type v55StubStmt struct{}
 
-func (v55StubStmt) Close() error                                  { return nil }
-func (v55StubStmt) NumInput() int                                 { return -1 }
-func (v55StubStmt) Exec([]driver.Value) (driver.Result, error)    { return driver.RowsAffected(0), nil }
-func (v55StubStmt) Query([]driver.Value) (driver.Rows, error)     { return &v55StubRows{}, nil }
+func (v55StubStmt) Close() error                               { return nil }
+func (v55StubStmt) NumInput() int                              { return -1 }
+func (v55StubStmt) Exec([]driver.Value) (driver.Result, error) { return driver.RowsAffected(0), nil }
+func (v55StubStmt) Query([]driver.Value) (driver.Rows, error)  { return &v55StubRows{}, nil }
 
 func (v55StubConn) Prepare(string) (driver.Stmt, error) { return v55StubStmt{}, nil }
-func (v55StubConn) Close() error                       { return nil }
-func (v55StubConn) Begin() (driver.Tx, error) { return v55StubTx{}, nil }
+func (v55StubConn) Close() error                        { return nil }
+func (v55StubConn) Begin() (driver.Tx, error)           { return v55StubTx{}, nil }
 func (v55StubConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	return v55StubTx{}, nil
 }
