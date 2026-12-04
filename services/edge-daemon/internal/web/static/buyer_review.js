@@ -241,9 +241,17 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   field('material_sku',item.material_sku,'Code');
   const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');
   field('description',item.description||'','Brief material description (e.g. 189 GSM twill, 4-hole button)');
-  const supp=field('supplier_name',item.supplier_name||'','Supplier name (or leave blank)');supp.setAttribute('list','ag-supplier-list');
-  field('per_garment',item.per_garment,'1.85 / 4');
-  field('uom',item.uom,'m / pcs / yd');
+  const supp=field('supplier_name',item.supplier_name||'','Supplier (optional)');supp.setAttribute('list','ag-supplier-list');
+  field('per_garment',item.per_garment,'e.g. 1.85 or 4');
+  const uomInp=field('uom',item.uom,'m / yd / pcs');uomInp.setAttribute('list','ag-uom-list');
+  const allowWrap=elt('div','bom-allow-wrap');
+  const allowVal=input(item.allowance_value??(item.category==='TRIM'?'0':'2'),'','2');
+  allowVal.type='number';allowVal.step='0.1';allowVal.min='0';allowVal.dataset.field='allowance_value';
+  const allowMode=elt('select','',undefined,allowWrap);allowMode.dataset.field='allowance_mode';
+  opt(allowMode,'PCT','%');opt(allowMode,'FIXED','+pcs');
+  allowMode.value=item.allowance_mode||'PCT';
+  allowWrap.replaceChildren(allowVal,allowMode);
+  cell(r,allowWrap,'Wastage / Buffer');
  }
  const provenance=elt('div','origin-cell');
  const ord=input(item.source_ordinal??0,'ord','0');ord.type='number';ord.min='0';ord.max='5000';ord.dataset.field='source_ordinal';ord.hidden=true;

@@ -69,14 +69,16 @@ type buyerSKU struct {
 	SourceOrdinal  int    `json:"source_ordinal"`
 }
 type buyerMaterial struct {
-	StyleCode     string `json:"style_code,omitempty"`
-	SKU           string `json:"material_sku"`
-	Category      string `json:"category"`
-	Description   string `json:"description,omitempty"`
-	SupplierName  string `json:"supplier_name,omitempty"`
-	PerGarment    string `json:"per_garment"`
-	UOM           string `json:"uom"`
-	SourceOrdinal int    `json:"source_ordinal"`
+	StyleCode      string `json:"style_code,omitempty"`
+	SKU            string `json:"material_sku"`
+	Category       string `json:"category"`
+	Description    string `json:"description,omitempty"`
+	SupplierName   string `json:"supplier_name,omitempty"`
+	PerGarment     string `json:"per_garment"`
+	UOM            string `json:"uom"`
+	AllowanceValue string `json:"allowance_value,omitempty"`
+	AllowanceMode  string `json:"allowance_mode,omitempty"`
+	SourceOrdinal  int    `json:"source_ordinal"`
 }
 type buyerOrderDetails struct {
 	SalesOrderNo     string            `json:"sales_order_no,omitempty"`
@@ -1250,14 +1252,19 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 	for _, m := range req.Materials {
 		desc := strings.TrimSpace(m.Description)
 		supp := strings.TrimSpace(m.SupplierName)
-		if desc == "" && supp == "" {
-			continue
+		allowVal, _ := strconv.ParseFloat(strings.TrimSpace(m.AllowanceValue), 64)
+		if allowVal < 0 {
+			allowVal = 0
+		}
+		allowMode := strings.ToUpper(strings.TrimSpace(m.AllowanceMode))
+		if allowMode != "FIXED" {
+			allowMode = "PCT"
 		}
 		_, _ = tx.ExecContext(ctx, `
 			UPDATE order_intake_bom_v5
-			SET description = $4, supplier_name = $5
+			SET description = $4, supplier_name = $5, allowance_value = $6, allowance_mode = $7
 			WHERE tenant_id = $1 AND intake_id = $2 AND material_sku = $3`,
-			tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp)
+			tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode)
 	}
 	mapping, err := json.Marshal(req)
 	if err != nil {

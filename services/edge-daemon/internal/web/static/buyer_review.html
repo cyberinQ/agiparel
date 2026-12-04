@@ -39,7 +39,7 @@
   <div class="scroll"><table><thead><tr><th>Color</th><th>Size</th><th>Pieces</th><th>UPC / Item Barcode (GTIN)</th><th>Document Origin</th><th>Remove</th></tr></thead><tbody id="sku-rows"></tbody></table></div>
   <div class="table-head"><h3>Cloth &amp; trims</h3><div class="actions"><button class="secondary" type="button" id="confirm-all-codes">Confirm all suggested codes</button><button class="secondary" type="button" id="add-material">+ Add material</button></div></div>
   <p class="support">Use the material code in the file. If it only has a name, we’ll suggest a code for you to confirm. Check the amount and unit.</p>
-  <div class="scroll"><table><thead><tr><th class="bom-col-code">Material code</th><th class="bom-col-type">Type</th><th class="bom-col-desc">Description</th><th class="bom-col-supp">Supplier (optional)</th><th class="bom-col-rate">Per garment</th><th class="bom-col-uom">Unit</th><th class="bom-col-orig">Origin</th><th>×</th></tr></thead><tbody id="bom-rows"></tbody></table></div>
+  <div class="scroll"><table><thead><tr><th class="bom-col-code">Material code</th><th class="bom-col-type">Type</th><th class="bom-col-desc">Description</th><th class="bom-col-supp">Supplier (optional)</th><th class="bom-col-rate">Qty / Garment</th><th class="bom-col-uom">Unit</th><th class="bom-col-allow">Wastage / Buffer</th><th class="bom-col-orig">Origin</th><th class="bom-col-del">Del</th></tr></thead><tbody id="bom-rows"></tbody></table></div>
   <details id="techpack-workbench" class="techpack-panel" hidden aria-label="Tech-pack material evidence"><summary>More material details found in the tech pack</summary>
     <p class="tech-help">Some files show <strong>0.000</strong> even when fabric is needed. This is <strong>not</strong> a zero requirement. Check the original and enter a verified rate and unit before adding material. Keep alternative cloth and packing instructions separate.</p>
     <div id="techpack-summary" class="message" role="status"></div><div id="techpack-candidates" class="techpack-candidates"></div>
@@ -58,5 +58,6 @@
  <div id="aggie-messages" class="aggie-messages" role="log" aria-live="polite" aria-relevant="additions text"><p class="aggie-msg aggie-msg-bot">Hi! What would you like to know about the order?</p></div>
  <div class="aggie-compose"><label class="aggie-label" for="aggie-input">Ask Aggie</label><div class="aggie-compose-row"><textarea id="aggie-input" rows="2" maxlength="1000" placeholder="Type your question…"></textarea><button id="aggie-send" class="aggie-send" type="button">Send</button></div><p id="aggie-status" class="aggie-status" role="status">Aggie checks the records you're allowed to see.</p></div>
 </section>
+<datalist id="ag-uom-list"><option value="m"><option value="yd"><option value="pcs"><option value="set"><option value="cone"><option value="kg"><option value="g"><option value="cm"></datalist>
 </body>
 </html>
