@@ -244,4 +244,70 @@
  }
 
  void Promise.all([loadDocuments(), refresh()]);
+
+ // Author: Sunil Jain, CyberinQ LLC — Batch scan & accept controls for 4-CSV master onboarding
+ function mountBatchControls() {
+  const scanBtnEl = el('scan-factory-doc');
+  if (!scanBtnEl || el('scan-all-factory-docs')) return;
+
+  const scanAll = create('button', 'btn secondary', 'Scan All Master CSVs');
+  scanAll.id = 'scan-all-factory-docs';
+  scanAll.type = 'button';
+  scanAll.addEventListener('click', async () => {
+   const select = el('candidate-source');
+   if (!select) return;
+   const opts = Array.from(select.options).filter(o => o.value && !o.disabled);
+   if (!opts.length) { notice('No extractable master files available.', true); return; }
+   scanAll.disabled = true;
+   let scanned = 0, totalNew = 0;
+   try {
+    for (const o of opts) {
+     notice(`Scanning ${o.textContent} (${scanned + 1}/${opts.length})…`);
+     const res = await http('/api/v1/factory-onboarding/candidates/scan', {
+      method: 'POST',
+      body: JSON.stringify({ document_id: o.value })
+     });
+     scanned++;
+     totalNew += Number(res.new_candidates || 0);
+    }
+    notice(`Scanned ${scanned} master file(s); ${totalNew} new candidate row(s) ready below.`);
+    await refresh();
+   } catch (e) {
+    notice(`Batch scan stopped: ${e.message}`, true);
+   } finally {
+    scanAll.disabled = false;
+   }
+  });
+
+  const acceptAll = create('button', 'btn primary', 'Accept All Pending');
+  acceptAll.id = 'accept-all-factory-candidates';
+  acceptAll.type = 'button';
+  acceptAll.addEventListener('click', async () => {
+   acceptAll.disabled = true;
+   try {
+    const data = await http('/api/v1/factory-onboarding/candidates');
+    const pending = (data.items || []).filter(c => c.status === 'PENDING');
+    if (!pending.length) { notice('No pending suggestions to accept.'); return; }
+    let done = 0;
+    for (const c of pending) {
+     await http('/api/v1/factory-onboarding/candidates/review', {
+      method: 'POST',
+      body: JSON.stringify({ candidate_id: c.id, decision: 'ACCEPT_PROVISIONAL', note: 'Batch provisional accept' })
+     });
+     done++;
+     if (done % 10 === 0) notice(`Accepted ${done}/${pending.length}…`);
+    }
+    notice(`Accepted ${done} provisional record(s). Proceed to Drafts & Publish below.`);
+    await refresh();
+    document.dispatchEvent(new Event('agiparel-factory-evidence-updated'));
+   } catch (e) {
+    notice(`Batch accept failed: ${e.message}`, true);
+   } finally {
+    acceptAll.disabled = false;
+   }
+  });
+
+  scanBtnEl.parentElement?.append(scanAll, acceptAll);
+ }
+ mountBatchControls();
 })();

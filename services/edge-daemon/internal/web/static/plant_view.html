@@ -329,27 +329,27 @@
   <div class="kpi-row">
     <div class="kpi-card">
       <div class="kpi-caption">Plant Output (Achieved / Target)</div>
-      <div class="kpi-val" id="kpi-output">0 / 600</div>
+      <div class="kpi-val" id="kpi-output">—</div>
       <div class="kpi-sub">Active Shift Target</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-caption">Plant DHU (Defect Rate)</div>
-      <div class="kpi-val" style="color: var(--ok);" id="kpi-dhu">0.0%</div>
+      <div class="kpi-val" style="color: var(--ok);" id="kpi-dhu">—</div>
       <div class="kpi-sub">Target: &le; 2.5%</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-caption">Active Lines</div>
-      <div class="kpi-val" id="kpi-lines">1 / 1</div>
+      <div class="kpi-val" id="kpi-lines">—</div>
       <div class="kpi-sub">Floor Utilization</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-caption">Active Issues</div>
-      <div class="kpi-val" style="color: var(--warn);" id="kpi-issues">0</div>
+      <div class="kpi-val" style="color: var(--warn);" id="kpi-issues">—</div>
       <div class="kpi-sub">Live Floor Exceptions</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-caption">Ready for Packing (Pass Rate)</div>
-      <div class="kpi-val" id="kpi-finish">100.0%</div>
+      <div class="kpi-val" id="kpi-finish">—</div>
       <div class="kpi-sub">Target: &ge; 98.0%</div>
     </div>
   </div>
@@ -414,7 +414,37 @@
         document.getElementById("kpi-lines").innerText = `${lines.length} / ${lines.length || 1}`;
         const grid = document.getElementById("line-grid-container");
         if (lines.length === 0) {
-          grid.innerHTML = '<div style="grid-column: 1/-1; padding: 24px; background: #fff; border-radius: 14px; border: 1px solid var(--line);">No verified active production lines are configured. <a href="/factory-setup">Start guided factory onboarding</a>, then upload original machine and skills documents in <a href="/documents">Document Intelligence</a>.</div>';
+          document.getElementById("kpi-output").innerText = "0 / 0";
+          document.getElementById("kpi-dhu").innerText = "—";
+          document.getElementById("kpi-lines").innerText = "0 / 0";
+          document.getElementById("kpi-issues").innerText = "0";
+          document.getElementById("kpi-finish").innerText = "—";
+          try {
+            const [boardRes, pulseRes] = await Promise.all([
+              fetch("/api/v1/ceo/six-stage-board", { credentials: "same-origin", cache: "no-store" }),
+              fetch("/api/v1/workbench/intelligence-pulse", { credentials: "same-origin", cache: "no-store" })
+            ]);
+            const board = boardRes.ok ? await boardRes.json() : {};
+            const pulse = pulseRes.ok ? await pulseRes.json() : {};
+            const rows = board.six_stage_board || [];
+            if (rows.length > 0) {
+              const plan = rows.reduce((a, r) => a + Number(r.planned_qty || 0), 0);
+              const act = rows.reduce((a, r) => a + Number(r.actual_qty || 0), 0);
+              const shortCnt = rows.filter(r => Number(r.variance_qty || 0) < 0).length;
+              document.getElementById("kpi-output").innerText = `${act.toLocaleString()} / ${plan.toLocaleString()}`;
+              document.getElementById("kpi-issues").innerText = String(shortCnt);
+              document.getElementById("kpi-finish").innerText = plan > 0 ? `${((act / plan) * 100).toFixed(1)}%` : "—";
+            }
+            const counts = pulse.counts || {};
+            const activeOrders = Number(counts.order_intakes_v5 || 0);
+            const activeCostings = Number(counts.costing_sheets_v52 || 0);
+            grid.innerHTML = `<div style="grid-column: 1/-1; padding: 24px; background: #fff; border-radius: 14px; border: 1px solid var(--line);">
+              <strong>Live PostgreSQL Floor Status:</strong> ${activeOrders} saved buyer order(s) · ${activeCostings} costing sheet(s) · ${rows.length} active 6-stage plan row(s).
+              <div style="margin-top:8px;color:var(--muted);font-size:13px;">No sewing lines are running yet. Complete <a href="/factory-setup">Chapter 01 Factory Setup</a> or confirm an order in <a href="/costing">Costing (S1–S5)</a> to populate live line cards.</div>
+            </div>`;
+          } catch {
+            grid.innerHTML = '<div style="grid-column: 1/-1; padding: 24px; background: #fff; border-radius: 14px; border: 1px solid var(--line);">No verified active production lines are configured. <a href="/factory-setup">Start guided factory onboarding</a>, then upload original machine and skills documents in <a href="/documents">Document Intelligence</a>.</div>';
+          }
           return;
         }
 
