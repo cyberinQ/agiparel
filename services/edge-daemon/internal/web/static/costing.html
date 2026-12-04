@@ -163,6 +163,7 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
           <button type="button" class="tab-btn" data-tab="tab-bom" data-stage-tab="S2">2. BOM &amp; Stock Netting (FR-2)</button>
           <button type="button" class="tab-btn" data-tab="tab-ob" data-stage-tab="S2">3. CM &amp; Pinned OB (FR-3)</button>
           <button type="button" class="tab-btn" data-tab="tab-other" data-stage-tab="S2">4. Other Costs &amp; Margin (FR-4)</button>
+          <button type="button" class="tab-btn" data-tab="tab-price" data-stage-tab="S2">5. Price Summary (FR-4)</button>
           <button type="button" class="tab-btn" data-tab="tab-s3" data-stage-tab="S3">5. S3 Bottlenecks &amp; Scenarios (FR-11)</button>
           <button type="button" class="tab-btn" data-tab="tab-tna" data-stage-tab="S3">6. Sampling TNA (FR-14)</button>
           <button type="button" class="tab-btn" data-tab="tab-cuttag" data-stage-tab="S3">7. Cut &amp; RFID Tags (FR-9)</button>
@@ -222,6 +223,24 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
             <thead><tr><th>Cost Type</th><th>Basis</th><th>Rate Ref</th><th>Amount / pc</th><th>Note (mandatory for manual)</th><th>Remove</th></tr></thead>
             <tbody id="cost-body">
               <tr><td><input value="OVERHEAD" /></td><td><select><option value="RATE" selected>RATE</option><option value="MANUAL">MANUAL</option></select></td><td><input value="OH-STD" /></td><td><input type="number" step="0.01" value="0.35" /></td><td><input value="Standard unit overhead" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+
+        <div id="tab-price" class="tab-pane" hidden>
+          <h3 style="margin:0 0 8px;">Price Summary &amp; Commercial Build-Up (FR-4 · Read-Only Computed)</h3>
+          <table>
+            <tbody>
+              <tr><td>Computed Order Qty</td><td class="readonly-cell" id="ps-qty">—</td></tr>
+              <tr><td>Material Cost / pc</td><td class="readonly-cell" id="ps-mat">—</td></tr>
+              <tr><td>CM Cost / pc (Factory SAM × Paid-Minutes CPM)</td><td class="readonly-cell" id="ps-cm">—</td></tr>
+              <tr><td>Other Commercial Costs / pc</td><td class="readonly-cell" id="ps-other">—</td></tr>
+              <tr><td>Overhead / pc</td><td class="readonly-cell" id="ps-oh">—</td></tr>
+              <tr><td>Target Margin %</td><td class="readonly-cell" id="ps-margin">—</td></tr>
+              <tr><td><strong>Quoted FOB / pc</strong></td><td class="readonly-cell" id="ps-fob">—</td></tr>
+              <tr><td><strong>Total Order Value (Quote Currency)</strong></td><td class="readonly-cell" id="ps-val">—</td></tr>
+              <tr><td>Total Order Value (Base Currency)</td><td class="readonly-cell" id="ps-base-val">—</td></tr>
             </tbody>
           </table>
         </div>

@@ -168,6 +168,7 @@
     $('out-mat').textContent = '$' + Number(data.price_summary.material_per_pc).toFixed(4);
     $('out-cm').textContent = '$' + Number(data.price_summary.cm_per_pc).toFixed(4);
     $('out-fob').textContent = '$' + Number(data.price_summary.fob_pc).toFixed(4);
+    if (typeof renderPriceSummary === 'function') renderPriceSummary(data.price_summary);
     markStale();
     $('status-msg').textContent = 'Draft v' + data.version_no + ' saved. Run Planning Preview next.';
   });
@@ -445,9 +446,12 @@
       }
       for (const r of rows) {
         const tr = document.createElement('tr');
+        tr.style.cursor = 'pointer';
+        tr.title = 'Click to open this costing sheet in S2';
         [r.buyer_id, r.style_id, r.po_ref, r.requested_ship_date, '$' + Number(r.fob_pc || 0).toFixed(2), Number(r.margin_pct || 0).toFixed(1) + '%', r.verdict, r.state].forEach(v => {
           const td = document.createElement('td'); td.textContent = String(v ?? ''); tr.appendChild(td);
         });
+        tr.addEventListener('click', () => void openSavedSheet(r.id));
         tb.appendChild(tr);
       }
     } catch {}
@@ -631,4 +635,67 @@
 
   // Default to S2 · Cost & Preview on load
   applyStageView('S2');
+
+  function renderPriceSummary(ps) {
+    if (!ps) return;
+    const fmt = v => '$' + Number(v || 0).toFixed(4);
+    const fmt2 = v => '$' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if ($('ps-qty')) $('ps-qty').textContent = Number(ps.total_qty || 0).toLocaleString() + ' pcs';
+    if ($('ps-mat')) $('ps-mat').textContent = fmt(ps.material_per_pc);
+    if ($('ps-cm')) $('ps-cm').textContent = fmt(ps.cm_per_pc);
+    if ($('ps-other')) $('ps-other').textContent = fmt(ps.other_per_pc);
+    if ($('ps-oh')) $('ps-oh').textContent = fmt(ps.overhead_per_pc);
+    if ($('ps-margin')) $('ps-margin').textContent = Number(ps.margin_pct || 0).toFixed(2) + '%';
+    if ($('ps-fob')) $('ps-fob').textContent = fmt(ps.fob_pc);
+    if ($('ps-val')) $('ps-val').textContent = fmt2(ps.order_value);
+    if ($('ps-base-val')) $('ps-base-val').textContent = fmt2(ps.base_order_value);
+  }
+
+  async function openSavedSheet(sheetId) {
+    if (!sheetId) return;
+    const res = await fetch('/api/v1/costing/sheets?id=' + encodeURIComponent(sheetId), { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) { $('status-msg').textContent = 'Could not open sheet: ' + await res.text(); return; }
+    const d = await res.json();
+    state.sheetId = d.sheet_id;
+    state.versionId = d.version_id;
+    state.lastPrice = d.price_summary;
+    $('unit-id').value = d.unit_id || '';
+    $('buyer-id').value = d.buyer_id || '';
+    $('style-id').value = d.style_id || '';
+    $('po-ref').value = d.po_ref || '';
+    $('order-date').value = String(d.order_date || '').slice(0, 10);
+    $('ship-date').value = String(d.requested_ship_date || '').slice(0, 10);
+    $('tent-date').value = String(d.tentative_confirmation_date || '').slice(0, 10);
+    $('valid-date').value = String(d.quote_valid_until || '').slice(0, 10);
+    $('ob-id').value = d.ob_id || '';
+    $('quote-currency').value = d.currency || 'USD';
+    $('margin-pct').value = Number(d.price_summary?.margin_pct || 14).toFixed(1);
+    $('fx-rate').value = Number(d.price_summary?.fx_rate || 1).toFixed(4);
+
+    if ((d.lines || []).length) {
+      const mb = $('matrix-body'); mb.replaceChildren();
+      for (const l of d.lines) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><input value="${escAttr(l.colour)}" /></td><td><input value="${escAttr(l.size)}" /></td><td><input value="${escAttr(l.upc)}" /></td><td><input type="number" value="${Number(l.qty)||0}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+        mb.appendChild(tr);
+      }
+    }
+    if ((d.bom_lines || []).length) {
+      const bb = $('bom-body'); bb.replaceChildren();
+      for (const b of d.bom_lines) {
+        const cat = String(b.category || 'FABRIC').toUpperCase() === 'TRIM' ? 'TRIM' : 'FABRIC';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><input value="${escAttr(b.item_id)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(b.supplier_id)}" /></td><td><input type="number" step="0.01" value="${escAttr(b.consumption)}" /></td><td><input value="${escAttr(b.uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(b.wastage_pct)}" /></td><td><input type="number" step="0.01" value="${escAttr(b.unit_price)}" /></td><td><input type="number" value="${escAttr(b.avail_unreserved_stock)}" /></td><td><input type="number" value="${escAttr(b.lead_time_days)}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+        bb.appendChild(tr);
+      }
+    }
+    $('out-qty').textContent = Number(d.price_summary?.total_qty || 0).toLocaleString();
+    $('out-cpm').textContent = '$' + Number(d.cpm_used || 0).toFixed(4) + '/min';
+    $('out-mat').textContent = '$' + Number(d.price_summary?.material_per_pc || 0).toFixed(4);
+    $('out-cm').textContent = '$' + Number(d.price_summary?.cm_per_pc || 0).toFixed(4);
+    $('out-fob').textContent = '$' + Number(d.price_summary?.fob_pc || 0).toFixed(4);
+    renderPriceSummary(d.price_summary);
+    $('status-msg').textContent = `Opened saved sheet ${d.po_ref} (v${d.version_no} · ${d.state}).`;
+    applyStageView('S2');
+  }
 })();

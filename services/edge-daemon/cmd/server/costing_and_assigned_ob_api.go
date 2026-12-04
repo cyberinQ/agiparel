@@ -65,6 +65,88 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 	defer tx.Rollback()
 
 	if r.Method == http.MethodGet {
+		if sheetID := strings.TrimSpace(r.URL.Query().Get("id")); sheetID != "" {
+			if !cutDraftUUID.MatchString(sheetID) {
+				http.Error(w, "Invalid sheet id", http.StatusBadRequest)
+				return
+			}
+			var unit, buyer, style, po, curr, ordD, shipD, tentD, validD, stateStr, verID, obID string
+			var verNo, obVer, totalQty int
+			var totalSAM, cpmUsed, matPc, cmPc, otherPc, ohPc, marginPct, fobPc, orderVal, baseFob, baseVal, fxRate float64
+			err = tx.QueryRowContext(ctx, `
+				SELECT cs.unit_id, cs.buyer_id, cs.style_id, cs.po_ref, cs.currency,
+				       cs.order_date::text, cs.requested_ship_date::text,
+				       cs.tentative_confirmation_date::text, cs.quote_valid_until::text,
+				       cs.state, cs.current_version_no, cv.id::text,
+				       COALESCE(ob.ob_id,''), COALESCE(ob.ob_version,1), COALESCE(ob.total_sam::double precision,0), COALESCE(ob.cpm_used::double precision,0),
+				       COALESCE(ps.total_qty,0), COALESCE(ps.material_pc::double precision,0), COALESCE(ps.cm_pc::double precision,0),
+				       COALESCE(ps.other_pc::double precision,0), COALESCE(ps.overhead_pc::double precision,0),
+				       COALESCE(ps.margin_pct::double precision,0), COALESCE(ps.fob_pc::double precision,0),
+				       COALESCE(ps.order_value::double precision,0), COALESCE(ps.base_fob_pc::double precision,0),
+				       COALESCE(ps.base_order_value::double precision,0), COALESCE(ps.fx_rate::double precision,1)
+				FROM costing_sheets_v52 cs
+				JOIN costing_versions_v52 cv ON cv.tenant_id=cs.tenant_id AND cv.sheet_id=cs.id AND cv.version_no=cs.current_version_no
+				LEFT JOIN costing_ob_pins_v52 ob ON ob.tenant_id=cv.tenant_id AND ob.version_id=cv.id
+				LEFT JOIN costing_price_summaries_v52 ps ON ps.tenant_id=cv.tenant_id AND ps.version_id=cv.id
+				WHERE cs.tenant_id=$1 AND cs.id=$2::uuid`, tenant, sheetID).Scan(
+				&unit, &buyer, &style, &po, &curr, &ordD, &shipD, &tentD, &validD, &stateStr, &verNo, &verID,
+				&obID, &obVer, &totalSAM, &cpmUsed, &totalQty, &matPc, &cmPc, &otherPc, &ohPc, &marginPct,
+				&fobPc, &orderVal, &baseFob, &baseVal, &fxRate)
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "Costing sheet not found", http.StatusNotFound)
+				return
+			}
+			if err != nil {
+				http.Error(w, "Failed to load costing sheet", http.StatusServiceUnavailable)
+				return
+			}
+			lines := []map[string]any{}
+			if lRows, lErr := tx.QueryContext(ctx, `SELECT colour, size, upc, qty FROM costing_order_matrix_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid ORDER BY colour, size`, tenant, verID); lErr == nil {
+				for lRows.Next() {
+					var col, sz, upc string
+					var qty int
+					if lRows.Scan(&col, &sz, &upc, &qty) == nil {
+						lines = append(lines, map[string]any{"colour": col, "size": sz, "upc": upc, "qty": qty})
+					}
+				}
+				lRows.Close()
+			}
+			bomLines := []map[string]any{}
+			if bRows, bErr := tx.QueryContext(ctx, `SELECT item_id, category, COALESCE(supplier_id,''), consumption::double precision, uom, wastage_pct::double precision, unit_price::double precision, stock_snapshot_qty::double precision, COALESCE(lead_time_days,21) FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid ORDER BY line_no`, tenant, verID); bErr == nil {
+				for bRows.Next() {
+					var item, cat, supp, uom string
+					var cons, wast, price, stock float64
+					var lead int
+					if bRows.Scan(&item, &cat, &supp, &cons, &uom, &wast, &price, &stock, &lead) == nil {
+						bomLines = append(bomLines, map[string]any{
+							"item_id": item, "category": cat, "supplier_id": supp,
+							"consumption": cons, "uom": uom, "wastage_pct": wast,
+							"unit_price": price, "avail_unreserved_stock": stock, "lead_time_days": lead,
+						})
+					}
+				}
+				bRows.Close()
+			}
+			if err = tx.Commit(); err != nil {
+				http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+				return
+			}
+			docJSON(w, http.StatusOK, map[string]any{
+				"sheet_id": sheetID, "version_id": verID, "version_no": verNo, "state": stateStr,
+				"unit_id": unit, "buyer_id": buyer, "style_id": style, "po_ref": po, "currency": curr,
+				"order_date": ordD, "requested_ship_date": shipD,
+				"tentative_confirmation_date": tentD, "quote_valid_until": validD,
+				"ob_id": obID, "ob_version": obVer, "total_sam": totalSAM, "cpm_used": cpmUsed,
+				"lines": lines, "bom_lines": bomLines,
+				"price_summary": map[string]any{
+					"total_qty": totalQty, "material_per_pc": matPc, "cm_per_pc": cmPc,
+					"other_per_pc": otherPc, "overhead_per_pc": ohPc, "margin_pct": marginPct,
+					"fob_pc": fobPc, "order_value": orderVal, "base_fob_pc": baseFob,
+					"base_order_value": baseVal, "fx_rate": fxRate,
+				},
+			})
+			return
+		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT cs.id::text, cs.buyer_id, cs.style_id, cs.po_ref, cs.currency,
 			       cs.requested_ship_date::text, cs.tentative_confirmation_date::text,
@@ -307,12 +389,12 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 			INSERT INTO costing_bom_lines_v52 (
 				tenant_id, version_id, line_no, item_id, category, colour, supplier_id,
 				consumption, uom, purchase_unit_multiple, wastage_pct, unit_price, price_currency,
-				gross_qty, stock_snapshot_qty, stock_snapshot_at, net_qty, line_cost_per_pc, created_by
-			) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+				gross_qty, stock_snapshot_qty, stock_snapshot_at, net_qty, line_cost_per_pc, lead_time_days, created_by
+			) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			tenant, verID, b.LineNo, b.ItemID, strings.ToUpper(b.Category), b.Colour, b.SupplierID,
 			b.Consumption, b.UOM, nonZeroFloat(b.PurchaseUnitMultiple, 1), b.WastagePct, b.UnitPrice,
 			nonEmptyOr(b.PriceCurrency, "USD"), b.GrossQty, b.AvailUnreservedStock, b.StockSnapshotAt,
-			b.NetQty, b.LineCostPerPc, actor)
+			b.NetQty, b.LineCostPerPc, nonZeroInt(b.LeadTimeDays, 21), actor)
 		if err != nil {
 			http.Error(w, "Failed to save BOM line: "+err.Error(), http.StatusUnprocessableEntity)
 			return
@@ -484,7 +566,7 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		SELECT line_no, item_id, category, supplier_id, consumption::double precision, uom,
 		       wastage_pct::double precision, unit_price::double precision, gross_qty::double precision,
 		       stock_snapshot_qty::double precision, stock_snapshot_at, net_qty::double precision,
-		       line_cost_per_pc::double precision
+		       line_cost_per_pc::double precision, COALESCE(lead_time_days, 21)
 		FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid ORDER BY line_no`, tenant, req.VersionID)
 	if err != nil {
 		http.Error(w, "Failed to load BOM lines", http.StatusServiceUnavailable)
@@ -495,12 +577,11 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		var b costing.BOMLineComputed
 		if err = bomRows.Scan(&b.LineNo, &b.ItemID, &b.Category, &b.SupplierID, &b.Consumption, &b.UOM,
 			&b.WastagePct, &b.UnitPrice, &b.GrossQty, &b.AvailUnreservedStock, &b.StockSnapshotAt,
-			&b.NetQty, &b.LineCostPerPc); err != nil {
+			&b.NetQty, &b.LineCostPerPc, &b.LeadTimeDays); err != nil {
 			bomRows.Close()
 			http.Error(w, "Failed to read BOM line row", http.StatusServiceUnavailable)
 			return
 		}
-		b.LeadTimeDays = 21
 		bomList = append(bomList, b)
 	}
 	if err = bomRows.Err(); err != nil {
@@ -509,6 +590,31 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	bomRows.Close()
+
+	ownedMach := req.OwnedMachinesByType
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_mach_roster`); spErr == nil {
+		dbMach := map[string]int{}
+		if mRows, mErr := tx.QueryContext(ctx, `
+			SELECT UPPER(TRIM(machine_type)), COUNT(*)::int
+			FROM machine_roster
+			WHERE tenant_id=$1 AND UPPER(COALESCE(status,'RUNNING')) NOT IN ('BREAKDOWN','DOWN','RETIRED')
+			GROUP BY UPPER(TRIM(machine_type))`, tenant); mErr == nil {
+			for mRows.Next() {
+				var mt string
+				var cnt int
+				if mRows.Scan(&mt, &cnt) == nil && mt != "" {
+					dbMach[mt] = cnt
+				}
+			}
+			mRows.Close()
+		} else {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_mach_roster`)
+		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_mach_roster`)
+		if len(dbMach) > 0 {
+			ownedMach = dbMach
+		}
+	}
 
 	prevIn := costing.PreviewInput{
 		OrderDate:                ordDate,
@@ -524,7 +630,7 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		OrderQty:                 totalQty,
 		BOMLines:                 bomList,
 		OBOperations:             req.OBOperations,
-		OwnedMachinesByType:      req.OwnedMachinesByType,
+		OwnedMachinesByType:      ownedMach,
 		BlockedMachinesByType:    blockedMach,
 		PoolOperatorsByGrade:     req.PoolOperatorsByGrade,
 		BlockedOperatorsByGrade:  blockedOps,
