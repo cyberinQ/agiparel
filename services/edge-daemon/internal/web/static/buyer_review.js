@@ -209,7 +209,15 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   syncUpcBtn();
   cell(r,upcWrap,'UPC / Item Barcode');
  }
- else{r.dataset.styleCode=item.style_code||'';field('material_sku',item.material_sku,'Material code');const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');field('per_garment',item.per_garment,'1.850');field('uom',item.uom,'m / pcs')}
+ else{
+  r.dataset.styleCode=item.style_code||'';
+  field('material_sku',item.material_sku,'Code');
+  const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');
+  field('description',item.description||'','Brief material description (e.g. 189 GSM twill, 4-hole button)');
+  const supp=field('supplier_name',item.supplier_name||'','Supplier name (or leave blank)');supp.setAttribute('list','ag-supplier-list');
+  field('per_garment',item.per_garment,'1.85 / 4');
+  field('uom',item.uom,'m / pcs / yd');
+ }
  const provenance=elt('div','origin-cell');
  const ord=input(item.source_ordinal??0,'ord','0');ord.type='number';ord.min='0';ord.max='5000';ord.dataset.field='source_ordinal';ord.hidden=true;
  provenance.append(ord);
@@ -710,7 +718,7 @@ function renderTechPackHints(){
   link.target='_blank';link.rel='noopener';
   const use=elt('button','secondary','Review as BOM line +',controls);use.type='button';
   use.addEventListener('click',()=>{
-    const tr=makeRow('material',{material_sku:hint.suggested_code,category:hint.category,per_garment:'',uom:'',source_ordinal:hint.source_ordinal});
+    const tr=makeRow('material',{material_sku:hint.suggested_code,category:hint.category,description:hint.material_label||hint.component||'',supplier_name:'',per_garment:'',uom:'',source_ordinal:hint.source_ordinal});
     use.disabled=true;use.textContent='Added for review';renderOrderSummary();
     tr.querySelector('[data-field="per_garment"]').focus();
     tr.scrollIntoView({behavior:'smooth',block:'center'});
@@ -730,6 +738,11 @@ async function analyze(){
   if(epoch!==analysisEpoch||$('po-source').value!==po||$('bom-source').value!==bom)return;
   preview=out;analyzedSources={po,bom};poOptions=out.po_options||[];
   materials=out.materials||[];techHints=out.techpack_material_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];
+  if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
+   let dl=document.querySelector?.('#ag-supplier-list');
+   if(!dl&&$('review')){dl=elt('datalist','',undefined,$('review'));dl.id='ag-supplier-list';}
+   if(dl){dl.replaceChildren();for(const sp of out.suppliers)opt(dl,sp,sp);}
+  }
   setOptions();renderTechPackHints();
   sourceExcerpts(out.po_source,'po-evidence','po-evidence-title');
   sourceExcerpts(out.bom_source,'bom-evidence','bom-evidence-title');

@@ -72,6 +72,8 @@ type buyerMaterial struct {
 	StyleCode     string `json:"style_code,omitempty"`
 	SKU           string `json:"material_sku"`
 	Category      string `json:"category"`
+	Description   string `json:"description,omitempty"`
+	SupplierName  string `json:"supplier_name,omitempty"`
 	PerGarment    string `json:"per_garment"`
 	UOM           string `json:"uom"`
 	SourceOrdinal int    `json:"source_ordinal"`
@@ -1165,11 +1167,27 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Database unavailable", 503)
 			return
 		}
+		suppliers := []string{}
+		if sRows, sErr := tx.QueryContext(ctx, `
+			SELECT DISTINCT s FROM (
+				SELECT NULLIF(TRIM(supplier_name), '') AS s FROM order_intake_bom_v5 WHERE tenant_id=$1
+				UNION
+				SELECT NULLIF(TRIM(supplier_id), '') AS s FROM costing_bom_lines_v52 WHERE tenant_id=$1
+			) q WHERE s IS NOT NULL ORDER BY s LIMIT 200`, tenant); sErr == nil {
+			for sRows.Next() {
+				var name string
+				if sRows.Scan(&name) == nil && name != "" {
+					suppliers = append(suppliers, name)
+				}
+			}
+			sRows.Close()
+		}
 		docJSON(w, 200, map[string]any{
 			"po_source":               po,
 			"bom_source":              bom,
 			"po_options":              opts,
 			"materials":               mats,
+			"suppliers":               suppliers,
 			"techpack_material_hints": techHints,
 			"techpack_bom_coverage":   techCoverage,
 			"drawings":                drawings,
@@ -1210,6 +1228,18 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeBuyerSaveFailure(w, err, "order draft")
 		return
+	}
+	for _, m := range req.Materials {
+		desc := strings.TrimSpace(m.Description)
+		supp := strings.TrimSpace(m.SupplierName)
+		if desc == "" && supp == "" {
+			continue
+		}
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE order_intake_bom_v5
+			SET description = $4, supplier_name = $5
+			WHERE tenant_id = $1 AND intake_id = $2 AND material_sku = $3`,
+			tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp)
 	}
 	mapping, err := json.Marshal(req)
 	if err != nil {

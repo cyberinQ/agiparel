@@ -392,4 +392,93 @@
 
   $('btn-load-intake')?.addEventListener('click', () => void loadIntakeIntoCosting($('intake-picker')?.value));
   void loadChapter02Intakes();
+
+  // S1 Register + FR-9 Cut/Tag + FR-10 Carton + FR-14 Sampling TNA
+  async function loadRegister() {
+    const tb = $('reg-body');
+    if (!tb) return;
+    try {
+      const res = await fetch('/api/v1/costing/sheets', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      tb.replaceChildren();
+      const rows = data.sheets || [];
+      if (!rows.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8; td.textContent = 'No saved costing sheets yet.';
+        tr.appendChild(td); tb.appendChild(tr); return;
+      }
+      for (const r of rows) {
+        const tr = document.createElement('tr');
+        [r.buyer_id, r.style_id, r.po_ref, r.requested_ship_date, '$' + Number(r.fob_pc || 0).toFixed(2), Number(r.margin_pct || 0).toFixed(1) + '%', r.verdict, r.state].forEach(v => {
+          const td = document.createElement('td'); td.textContent = String(v ?? ''); tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      }
+    } catch {}
+  }
+
+  $('btn-refresh-reg')?.addEventListener('click', () => void loadRegister());
+
+  $('btn-run-tna')?.addEventListener('click', async () => {
+    if (!state.versionId) { $('tna-status').textContent = 'Save draft and run Planning Preview first.'; return; }
+    const res = await fetch('/api/v1/costing/sampling-tna', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version_id: state.versionId })
+    });
+    if (!res.ok) { $('tna-status').textContent = 'TNA error: ' + await res.text(); return; }
+    const data = await res.json();
+    $('tna-status').textContent = `Plan Cut Date: ${String(data.plan_cut_date || '').slice(0, 10)} · Pre-order/Past flags: ${data.has_past_or_pre_order_flags ? 'YES (review dates)' : 'None'}`;
+    const tb = $('tna-body'); tb.replaceChildren();
+    for (const m of (data.milestones || [])) {
+      const tr = document.createElement('tr');
+      const flag = (m.before_order_date ? 'BEFORE ORDER DATE ' : '') + (m.in_past ? 'IN PAST' : '');
+      [m.name, String(m.target_date || '').slice(0, 10), m.offset_days + ' d', flag.trim() || 'OK'].forEach(v => {
+        const td = document.createElement('td'); td.textContent = String(v); tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    }
+  });
+
+  $('btn-run-cuttag')?.addEventListener('click', async () => {
+    if (!state.versionId) { $('cuttag-summary').textContent = 'Save costing draft first.'; return; }
+    const res = await fetch('/api/v1/costing/cut-tag-preview', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version_id: state.versionId })
+    });
+    if (!res.ok) { $('cuttag-summary').textContent = 'Cut/Tag error: ' + await res.text(); return; }
+    const data = await res.json();
+    $('cuttag-summary').textContent = `Order: ${data.total_order_qty} pcs → Cut: ${data.total_cut_qty} pcs · Est. Cuts: ${data.estimated_cuts} · Bundles: ${data.estimated_bundles} · RFID Tags: ${data.total_rfid_tags} (${data.garment_rfid_tags} garment + ${data.bundle_rfid_tags} bundle)`;
+    const wl = $('cuttag-warnings'); wl.replaceChildren();
+    for (const w of (data.warnings || [])) { const li = document.createElement('li'); li.textContent = w; wl.appendChild(li); }
+    const tb = $('cuttag-body'); tb.replaceChildren();
+    for (const b of (data.breakdown || [])) {
+      const tr = document.createElement('tr');
+      [b.colour, b.size, b.order_qty, b.cut_qty, b.estimated_cuts, b.estimated_bundles, b.total_rfid_tags].forEach(v => {
+        const td = document.createElement('td'); td.textContent = String(v); tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    }
+  });
+
+  $('btn-run-carton')?.addEventListener('click', async () => {
+    if (!state.versionId) { $('carton-summary').textContent = 'Save costing draft first.'; return; }
+    const pcsPer = Math.max(1, Number($('carton-pcs')?.value) || 24);
+    const plans = readMatrix().filter(x => x.qty > 0).map(x => ({
+      colour: x.colour, size: x.size, assortment: 'SOLID', pcs_per_carton: pcsPer,
+      cartons: Math.ceil(x.qty / pcsPer), length_cm: 60, width_cm: 40, height_cm: 30, weight_kg: 12
+    }));
+    const res = await fetch('/api/v1/costing/carton-preview', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version_id: state.versionId, declared_cartons: plans.reduce((a, p) => a + p.cartons, 0), plans })
+    });
+    if (!res.ok) { $('carton-summary').textContent = 'Carton error: ' + await res.text(); return; }
+    const data = await res.json();
+    $('carton-summary').textContent = `Cartons: ${data.computed_cartons} · Packed: ${data.packed_qty}/${data.total_order_qty} pcs · Total CBM: ${Number(data.total_cbm || 0).toFixed(2)} · Gross Weight: ${Number(data.total_gross_weight_kg || 0).toFixed(1)} kg · Complete: ${data.is_complete ? 'YES' : 'NO'}`;
+    const gl = $('carton-gaps'); gl.replaceChildren();
+    for (const g of (data.gaps || [])) { const li = document.createElement('li'); li.textContent = g; gl.appendChild(li); }
+  });
+
+  void loadRegister();
 })();

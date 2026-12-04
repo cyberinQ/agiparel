@@ -75,15 +75,15 @@
           <button id="btn-load-intake" type="button" class="secondary">Load Order into Costing →</button>
         </div>
         <div class="grid-3" style="margin-top:10px;">
-          <label>Unit ID <input id="unit-id" value="UNIT-OKHLA-02" /></label>
-          <label>Buyer ID <input id="buyer-id" value="PERY" /></label>
-          <label>Style ID <input id="style-id" value="KK524867" /></label>
-          <label>PO Ref <input id="po-ref" value="MK6574J9" /></label>
+          <label>Unit ID <input id="unit-id" value="" placeholder="e.g. UNIT-01" /></label>
+          <label>Buyer ID <input id="buyer-id" value="" placeholder="Buyer code" /></label>
+          <label>Style ID <input id="style-id" value="" placeholder="Style code" /></label>
+          <label>PO Ref <input id="po-ref" value="" placeholder="PO number" /></label>
           <label>Order Date <input id="order-date" type="date" /></label>
           <label>Requested Ship Date <input id="ship-date" type="date" /></label>
           <label>Tentative Confirmation Date <input id="tent-date" type="date" /></label>
           <label>Quote Valid Until <input id="valid-date" type="date" /></label>
-          <label>Pinned Released OB ID <input id="ob-id" value="OB-KK524867-V1" /></label>
+          <label>Pinned Released OB ID <input id="ob-id" value="" placeholder="OB version ID" /></label>
           <label>Target Margin % <input id="margin-pct" type="number" step="0.1" value="14.0" /></label>
           <label>Quote Currency <select id="quote-currency"><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="INR">INR</option></select></label>
           <label>FX Rate to Base <input id="fx-rate" type="number" step="0.0001" value="1.0000" /></label>
@@ -105,6 +105,10 @@
           <button type="button" class="tab-btn" data-tab="tab-ob">3. CM &amp; Pinned OB (FR-3)</button>
           <button type="button" class="tab-btn" data-tab="tab-other">4. Other Costs &amp; Margin (FR-4)</button>
           <button type="button" class="tab-btn" data-tab="tab-s3">5. S3 Bottlenecks &amp; Scenarios (FR-11)</button>
+          <button type="button" class="tab-btn" data-tab="tab-tna">6. Sampling TNA (FR-14)</button>
+          <button type="button" class="tab-btn" data-tab="tab-cuttag">7. Cut &amp; RFID Tags (FR-9)</button>
+          <button type="button" class="tab-btn" data-tab="tab-carton">8. Carton Plan (FR-10)</button>
+          <button type="button" class="tab-btn" data-tab="tab-reg">S1 · Costing Register</button>
         </div>
 
         <div id="tab-matrix" class="tab-pane">
@@ -115,9 +119,7 @@
           <table>
             <thead><tr><th>Colour</th><th>Size</th><th>UPC</th><th>Qty</th><th>Remove</th></tr></thead>
             <tbody id="matrix-body">
-              <tr><td><input value="BLUE" /></td><td><input value="30/30" /></td><td><input value="8901001001" /></td><td><input type="number" value="3000" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
-              <tr><td><input value="GREEN" /></td><td><input value="32/30" /></td><td><input value="8901001002" /></td><td><input type="number" value="6000" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
-              <tr><td><input value="BLACK" /></td><td><input value="34/30" /></td><td><input value="8901001003" /></td><td><input type="number" value="3000" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
+              <tr><td><input placeholder="Color" /></td><td><input placeholder="Size" /></td><td><input placeholder="UPC" /></td><td><input type="number" placeholder="Qty" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
             </tbody>
           </table>
         </div>
@@ -132,8 +134,7 @@
             <table>
               <thead><tr><th>Item ID</th><th>Category</th><th>Supplier</th><th>Cons./pc</th><th>UOM</th><th>Wastage %</th><th>Unit Price</th><th>Unreserved Stock</th><th>Lead (d)</th><th>Remove</th></tr></thead>
               <tbody id="bom-body">
-                <tr><td><input value="DENIM-STRETCH-12OZ" /></td><td><select><option value="FABRIC" selected>FABRIC</option><option value="TRIM">TRIM</option></select></td><td><input value="SUP-01" /></td><td><input type="number" step="0.01" value="1.50" /></td><td><input value="YD" /></td><td><input type="number" step="0.1" value="2" /></td><td><input type="number" step="0.01" value="3.10" /></td><td><input type="number" value="0" /></td><td><input type="number" value="28" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
-                <tr><td><input value="INNER-WAISTBAND" /></td><td><select><option value="FABRIC">FABRIC</option><option value="TRIM" selected>TRIM</option></select></td><td><input value="SUP-02" /></td><td><input type="number" step="0.01" value="1.34" /></td><td><input value="YD" /></td><td><input type="number" step="0.1" value="3" /></td><td><input type="number" step="0.01" value="0.45" /></td><td><input type="number" value="0" /></td><td><input type="number" value="18" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
+                <tr><td><input placeholder="Item SKU" /></td><td><select><option value="FABRIC" selected>FABRIC</option><option value="TRIM">TRIM</option></select></td><td><input placeholder="Supplier" /></td><td><input type="number" step="0.01" placeholder="0.00" /></td><td><input placeholder="M / PCS" /></td><td><input type="number" step="0.1" value="2" /></td><td><input type="number" step="0.01" placeholder="0.00" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
               </tbody>
             </table>
           </div>
@@ -174,6 +175,54 @@
           </div>
           <div id="scenario-compare-grid" class="grid-3" style="margin-top:12px;"></div>
         </div>
+        <div id="tab-tna" class="tab-pane" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <h3 style="margin:0;">FR-14 · Sampling TNA Preview (Back-Scheduled from Plan Cut Date)</h3>
+            <button type="button" class="secondary" id="btn-run-tna">Generate Sampling TNA →</button>
+          </div>
+          <p id="tna-status" style="font-size:13px;color:#475569;margin-top:8px;">Save draft and run Planning Preview first, then click Generate Sampling TNA.</p>
+          <table>
+            <thead><tr><th>Milestone</th><th>Target Date</th><th>Offset (Days before Cut)</th><th>Status / Flag</th></tr></thead>
+            <tbody id="tna-body"></tbody>
+          </table>
+        </div>
+
+        <div id="tab-cuttag" class="tab-pane" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <h3 style="margin:0;">FR-9 · Cut Quantity, Bundle &amp; RFID Tag Preview</h3>
+            <button type="button" class="secondary" id="btn-run-cuttag">Compute Cut &amp; Tag Preview →</button>
+          </div>
+          <p id="cuttag-summary" style="font-size:13px;color:#475569;margin-top:8px;">Applies +2% (min 1, max 15) cut allowance, max 210 plies, and estimates garment + bundle RFID tags.</p>
+          <ul id="cuttag-warnings" style="color:#b45309;font-size:12px;"></ul>
+          <table>
+            <thead><tr><th>Colour</th><th>Size</th><th>Order Qty</th><th>Cut Qty</th><th>Est. Cuts</th><th>Est. Bundles</th><th>Total RFID Tags</th></tr></thead>
+            <tbody id="cuttag-body"></tbody>
+          </table>
+        </div>
+
+        <div id="tab-carton" class="tab-pane" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <h3 style="margin:0;">FR-10 · Carton Plan Preview</h3>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <label style="margin:0;font-size:12px;">Pcs / Carton <input id="carton-pcs" type="number" value="24" style="width:72px;" /></label>
+              <button type="button" class="secondary" id="btn-run-carton">Compute Carton Plan →</button>
+            </div>
+          </div>
+          <p id="carton-summary" style="font-size:13px;color:#475569;margin-top:8px;">Validates Cartons × Pcs/Carton = Order Qty per colour/size and computes total CBM &amp; weight.</p>
+          <ul id="carton-gaps" style="color:#b91c1c;font-size:12px;"></ul>
+        </div>
+
+        <div id="tab-reg" class="tab-pane" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h3 style="margin:0;">S1 · Saved Costing Register</h3>
+            <button type="button" class="secondary" id="btn-refresh-reg">Refresh Register</button>
+          </div>
+          <table>
+            <thead><tr><th>Buyer</th><th>Style</th><th>PO</th><th>Ship Date</th><th>FOB / pc</th><th>Margin %</th><th>Verdict</th><th>State</th></tr></thead>
+            <tbody id="reg-body"></tbody>
+          </table>
+        </div>
+
       </div>
 
       <div class="panel-card" id="replan-panel" hidden>
