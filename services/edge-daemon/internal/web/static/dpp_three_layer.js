@@ -116,6 +116,30 @@
     $('dpp-summary').textContent =
       `Lines Logged: ${entries.length} · IE-Default: ${sumIE.toLocaleString()} · FH Adjusted: ${sumAdj.toLocaleString()} (Realism: ${fmtDelta(sumAdj - sumIE)}) · Actual: ${sumAct.toLocaleString()} (Execution: ${fmtDelta(sumAct - sumAdj)}, Total: ${fmtDelta(sumAct - sumIE)}) · Mid-day Overrides: ${midDayCount}`;
     $('dpp-export').disabled = entries.length === 0;
+    const viz = $('dpp-visual-bar');
+    if (viz) {
+      if (sumIE <= 0) {
+        viz.textContent = '';
+      } else {
+        const maxV = Math.max(1, sumIE, sumAdj, sumAct);
+        const wIE = Math.round((sumIE / maxV) * 420);
+        const wAdj = Math.round((sumAdj / maxV) * 420);
+        const wAct = Math.round((sumAct / maxV) * 420);
+        const actColor = sumAct < sumAdj ? '#dc2626' : '#16a34a';
+        viz.innerHTML = `<svg viewBox="0 0 620 74" width="100%" height="74" role="img" aria-label="3-Layer DPP Comparison" style="max-width:620px;display:block;">
+          <text x="0" y="16" font-size="11" font-weight="700" fill="#334155">L1 IE-Default</text>
+          <rect x="110" y="5" width="${wIE}" height="14" rx="4" fill="#94a3b8"></rect>
+          <text x="${118 + wIE}" y="16" font-size="11" font-weight="700" fill="#0f172a">${sumIE.toLocaleString()}</text>
+          <text x="0" y="40" font-size="11" font-weight="700" fill="#334155">L2 FH Adjusted</text>
+          <rect x="110" y="29" width="${wAdj}" height="14" rx="4" fill="#0284c7"></rect>
+          <text x="${118 + wAdj}" y="40" font-size="11" font-weight="700" fill="#0f172a">${sumAdj.toLocaleString()}</text>
+          <text x="0" y="64" font-size="11" font-weight="700" fill="#334155">L3 Actual</text>
+          <rect x="110" y="53" width="${wAct}" height="14" rx="4" fill="${actColor}"></rect>
+          <text x="${118 + wAct}" y="64" font-size="11" font-weight="700" fill="#0f172a">${sumAct.toLocaleString()}</text>
+        </svg>`;
+      }
+    }
+
   }
 
   function saveEntry() {

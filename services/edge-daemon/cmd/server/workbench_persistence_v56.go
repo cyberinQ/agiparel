@@ -17,6 +17,7 @@ func registerWorkbenchRoutesV56(mux *http.ServeMux, s *EdgeServer) {
 	mux.HandleFunc("/api/v1/workbench/hid-mappings", s.handleWorkbenchHIDMappingsV56)
 	mux.HandleFunc("/api/v1/workbench/rfid-tags", s.handleWorkbenchRFIDTagsV56)
 	mux.HandleFunc("/api/v1/workbench/entitlement-summary", s.handleWorkbenchEntitlementSummaryV56)
+	mux.HandleFunc("/api/v1/workbench/intelligence-pulse", s.handleWorkbenchIntelligencePulseV56)
 }
 
 func (s *EdgeServer) handleWorkbenchEntitlementSummaryV56(w http.ResponseWriter, r *http.Request) {
@@ -449,4 +450,60 @@ func (s *EdgeServer) handleWorkbenchRFIDTagsV56(w http.ResponseWriter, r *http.R
 		return
 	}
 	docJSON(w, http.StatusOK, map[string]any{"status": "SAVED", "count": len(req.Tags), "persisted": true})
+}
+
+func safeTenantTableCount(ctx context.Context, tx *sql.Tx, table, tenant string) *int {
+	if !workbenchTableExists(ctx, tx, table) {
+		return nil
+	}
+	_, _ = tx.ExecContext(ctx, "SAVEPOINT sp_cnt")
+	var cnt int
+	err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM public."+table+" WHERE tenant_id = $1", tenant).Scan(&cnt)
+	if err != nil {
+		_, _ = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT sp_cnt")
+		return nil
+	}
+	_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_cnt")
+	return &cnt
+}
+
+func (s *EdgeServer) handleWorkbenchIntelligencePulseV56(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "GET required", http.StatusMethodNotAllowed)
+		return
+	}
+	tenant, ok := sop2Ready(s, w)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if s.db == nil {
+		docJSON(w, http.StatusOK, map[string]any{"persisted": false, "metrics": map[string]any{}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	metrics := map[string]any{
+		"setup_facts":     safeTenantTableCount(ctx, tx, "factory_onboarding_facts", tenant),
+		"buyer_orders":    safeTenantTableCount(ctx, tx, "buyer_order_drafts", tenant),
+		"mill_rolls":      safeTenantTableCount(ctx, tx, "supplier_roll_sheet_v56", tenant),
+		"cut_drafts":      safeTenantTableCount(ctx, tx, "cut_lay_drafts", tenant),
+		"hid_bundle_maps": safeTenantTableCount(ctx, tx, "hid_bundle_mappings_v56", tenant),
+		"rfid_tags_total": safeTenantTableCount(ctx, tx, "rfid_tag_lifecycle_v56", tenant),
+		"dpp_entries":     safeTenantTableCount(ctx, tx, "dpp_three_layer_v56", tenant),
+	}
+	_ = tx.Commit()
+	docJSON(w, http.StatusOK, map[string]any{
+		"persisted": true,
+		"tenant_id": tenant,
+		"metrics":   metrics,
+	})
 }
