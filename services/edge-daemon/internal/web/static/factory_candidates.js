@@ -310,4 +310,112 @@
   scanBtnEl.parentElement?.append(scanAll, acceptAll);
  }
  mountBatchControls();
+
+ // Author: Sunil Jain, CyberinQ LLC — Auto-populate Chapter 01 Factory Basics from Chapter 10 master CSVs
+ function wireAutoSeedFromCh10() {
+  const btn = el('auto-seed-ch10');
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = '1';
+
+  btn.addEventListener('click', async () => {
+   btn.disabled = true;
+   const origText = btn.textContent;
+   btn.textContent = 'Importing Ch 10 CSVs…';
+   const setMsg = msg => {
+    const q = el('next-question');
+    if (q) q.textContent = msg;
+    notice(msg);
+   };
+   try {
+    const docData = await http('/api/v1/documents');
+    const allDocs = (docData.items || []).filter(d => d.current_version !== false && ['EXTRACTED', 'PARTIAL'].includes(d.status));
+    const masterDocs = allDocs.filter(d => isFactoryMasterDoc(d.filename));
+    if (!masterDocs.length) {
+     setMsg('No extracted master CSVs found in Chapter 10. Upload 01_machine_roster through 04_raw_material_catalog in Chapter 10 first.');
+     return;
+    }
+
+    // 1. Scan all uploaded master CSVs
+    for (let i = 0; i < masterDocs.length; i++) {
+     setMsg(`Scanning ${masterDocs[i].filename} (${i + 1}/${masterDocs.length})…`);
+     await http('/api/v1/factory-onboarding/candidates/scan', {
+      method: 'POST',
+      body: JSON.stringify({ document_id: masterDocs[i].id })
+     });
+    }
+
+    // 2. Read extracted candidates and current factory facts
+    const [candRes, modelRes] = await Promise.all([
+     http('/api/v1/factory-onboarding/candidates'),
+     http('/api/v1/factory-onboarding')
+    ]);
+    const items = candRes.items || [];
+    const existingFacts = modelRes.facts || {};
+
+    const machines = items.filter(c => /MACHINE/i.test(c.entity_type || ''));
+    const skills = items.filter(c => /SKILL|WORKER|WORKFORCE|OPERATOR/i.test(c.entity_type || ''));
+    const materials = items.filter(c => /MATERIAL|ITEM|INVENTORY|CATALOG/i.test(c.entity_type || ''));
+    const rates = items.filter(c => /RATE|OB|OPERATION|COST/i.test(c.entity_type || ''));
+
+    const docFor = (list, fallback) => (list[0]?.document_id || fallback?.id || '');
+    const uniq = arr => [...new Set(arr.map(x => String(x || '').trim()).filter(Boolean))];
+
+    const derived = [];
+    if (machines.length) {
+     const mDoc = docFor(machines, masterDocs[0]);
+     derived.push({ key: 'machines.sewing_count', value: String(machines.length), doc: mDoc });
+     const caps = uniq(machines.map(m => m.attributes?.machine_type || m.attributes?.type || m.attributes?.category || m.value)).slice(0, 12);
+     if (caps.length) derived.push({ key: 'machines.capabilities', value: caps.join(', '), doc: mDoc });
+     const statuses = uniq(machines.map(m => m.attributes?.status || m.attributes?.condition)).slice(0, 6);
+     if (statuses.length) derived.push({ key: 'machines.maintenance', value: `Roster statuses: ${statuses.join(', ')}`, doc: mDoc });
+    }
+    if (skills.length) {
+     const sDoc = docFor(skills, masterDocs[0]);
+     const workers = uniq(skills.map(w => w.attributes?.operator_id || w.attributes?.employee_id || w.attributes?.worker_id || w.value));
+     derived.push({ key: 'workforce.headcount', value: String(workers.length || skills.length), doc: sDoc });
+     const skillNames = uniq(skills.map(w => w.attributes?.skill || w.attributes?.operation || w.attributes?.grade || w.attributes?.machine_type || w.value)).slice(0, 12);
+     if (skillNames.length) derived.push({ key: 'workforce.skills', value: skillNames.join(', '), doc: sDoc });
+    }
+    if (materials.length) {
+     const matDoc = docFor(materials, masterDocs[0]);
+     const cats = uniq(materials.map(m => m.attributes?.category || m.attributes?.material_type || m.value)).slice(0, 12);
+     if (cats.length) derived.push({ key: 'materials.categories', value: cats.join(', '), doc: matDoc });
+    }
+    if (rates.length) {
+     const rDoc = docFor(rates, masterDocs[0]);
+     const curr = uniq(rates.map(r => r.attributes?.currency)).find(c => /^[A-Z]{3}$/.test(c));
+     if (curr) derived.push({ key: 'costs.currency', value: curr, doc: rDoc });
+    }
+
+    // 3. Persist derived provisional facts (skipping any already CONFIRMED by user)
+    let savedCount = 0;
+    for (const d of derived) {
+     const cur = existingFacts[d.key];
+     if (cur && cur.state === 'CONFIRMED') continue;
+     await http('/api/v1/factory-onboarding/facts', {
+      method: 'POST',
+      body: JSON.stringify({
+       field_key: d.key,
+       value: d.value,
+       state: 'PROVISIONAL',
+       source_document_id: d.doc,
+       expected_revision: Number(cur?.revision || 0),
+       note: 'Auto-populated from Chapter 10 master CSVs'
+      })
+     });
+     savedCount++;
+    }
+
+    await refresh();
+    setMsg(`Scanned ${masterDocs.length} master CSV(s) (${items.length} rows) and auto-populated ${savedCount} Factory Basics field(s). Reloading…`);
+    window.location.reload();
+   } catch (e) {
+    setMsg(`Import failed: ${e.message}`);
+   } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+   }
+  });
+ }
+ wireAutoSeedFromCh10();
 })();
