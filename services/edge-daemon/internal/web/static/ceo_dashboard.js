@@ -105,6 +105,19 @@
     if (factories.includes(prevF)) $('filter-factory').value = prevF;
     if (stages.includes(prevS)) $('filter-stage').value = prevS;
 
+
+    const totPlanned = boardRows.reduce((acc, r) => acc + Number(r.planned_qty || 0), 0);
+    const totActual = boardRows.reduce((acc, r) => acc + Number(r.actual_qty || 0), 0);
+    const netVar = totActual - totPlanned;
+    const shortRows = boardRows.filter(r => Number(r.variance_qty || 0) < 0).length;
+    if ($('kpi-attainment')) $('kpi-attainment').textContent = totPlanned > 0 ? `${((totActual / totPlanned) * 100).toFixed(1)}% (${totActual.toLocaleString()} / ${totPlanned.toLocaleString()})` : 'No active plan rows';
+    if ($('kpi-net-var')) $('kpi-net-var').textContent = `${netVar >= 0 ? '+' : ''}${netVar.toLocaleString()} pcs`;
+    if ($('kpi-short-rows')) $('kpi-short-rows').textContent = `${shortRows} row(s) below plan`;
+    fetch('/api/v1/workbench/entitlement-summary', { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(ent => { if (ent && $('kpi-bundle-tier')) $('kpi-bundle-tier').textContent = `${ent.bundle} (${ent.enabled_count} modules)`; })
+      .catch(() => {});
+
     renderStageRollups(boardRows);
     renderTable();
   }

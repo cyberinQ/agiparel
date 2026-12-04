@@ -37,7 +37,11 @@
   <section class="card" aria-labelledby="progress-title">
     <h2 id="progress-title">Step 2 — See progress</h2>
     <p class="ag-report-note">These counts are distinct garment IDs in a practice run, not real finished goods.</p>
-    <div class="ag-report-metrics" aria-label="Practice-run progress counts">
+        <div id="intel-funnel-bar" class="ag-report-readiness" style="margin-bottom:12px;">
+      <strong>Signal Summary (Practice / Evidence):</strong>
+      <p id="intel-signal-line">Select a cutting plan and click Show progress to compute stage conversion &amp; residual gaps at a glance.</p>
+    </div>
+<div class="ag-report-metrics" aria-label="Practice-run progress counts">
       <div class="ag-report-metric"><span>Sewing complete</span><strong id="metric-sewn">—</strong><small>Practice garments</small></div>
       <div class="ag-report-metric"><span>Quality accepted</span><strong id="metric-accepted">—</strong><small>Current QC state</small></div>
       <div class="ag-report-metric"><span>Waiting for QC</span><strong id="metric-hold">—</strong><small>Hold or reinspection</small></div>

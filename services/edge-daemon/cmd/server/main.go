@@ -357,6 +357,7 @@ func main() {
 	// Author: Sunil Jain, 2026-11-11 — Native SOP-2 advisory and frozen-policy preview.
 	registerCuttingSOP2Routes(mux, server)
 	registerEntitlementRoutes(mux)
+	registerWorkbenchRoutesV56(mux, server)
 	mux.HandleFunc("/cutting", func(w http.ResponseWriter, r *http.Request) {
 		data, err := web.GetCuttingViewHTML()
 		if err != nil {
