@@ -1281,8 +1281,8 @@ func writeBuyerSaveFailure(w http.ResponseWriter, err error, stage string) {
 }
 
 var (
-	peiColorHeaderRe = regexp.MustCompile(`(?im)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\b[^\n]*?N/A,\s*([A-Z][A-Z0-9 ]{1,24}?)\s+([0-9]{4}\.[0-9]{2}\.[0-9]{4})\s+([0-9]+\.[0-9]{2})\s+[0-9]+\.[0-9]{2}\s+([0-9]+\.[0-9]{2})\s+([0-9,]+\.[0-9]{2})`)
-	peiSKURowRe      = regexp.MustCompile(`(?m)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{3})\s+BC\s+([0-9]{2})\s+([0-9]{2})\s+([0-9]+)\s+([0-9,]+)\s+([0-9,]+)\b`)
+	peiColorHeaderRe = regexp.MustCompile(`(?im)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{2,4})\s+[A-Z0-9]{1,4}\b[^\n]*?N/A,\s*([A-Z][A-Z0-9 ]{1,24}?)\s+([0-9]{4}\.[0-9]{2}\.[0-9]{4})\s+([0-9]+\.[0-9]{2})\s+[0-9]+\.[0-9]{2}\s+([0-9]+\.[0-9]{2})\s+([0-9,]+\.[0-9]{2})`)
+	peiSKURowRe      = regexp.MustCompile(`(?m)\b([A-Z]{2,6}[0-9]{3,10})\s+([0-9]{2,4})\s+[A-Z0-9]{1,4}\s+([0-9]{2})\s+([0-9]{2})\s+([0-9]+)\s+([0-9,]+)\s+([0-9,]+)\b`)
 )
 
 func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, string) {
@@ -1415,9 +1415,9 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		FabricWeightGSM: extractFirstMatch(text, `(?im)FABRIC\s+WEIGHT:\s*([0-9]+\s*GSM)`),
 		HTSCode:         htsCode,
 		Accessories: map[string]string{
-			"LABEL":      extractFirstMatch(text, `(?im)Label\s+Name:\s*([A-Za-z0-9 _-]+)`),
-			"BODY_NO":    extractFirstMatch(text, `(?im)BODY\s+NUMBER:\s*([A-Za-z0-9_-]+)`),
-			"WASH":       extractFirstMatch(text, `(?im)WASH:\s*([^/\n]+)`),
+			"LABEL":   extractFirstMatch(text, `(?im)Label\s+Name:\s*([A-Za-z0-9 _-]+)`),
+			"BODY_NO": extractFirstMatch(text, `(?im)BODY\s+NUMBER:\s*([A-Za-z0-9_-]+)`),
+			"WASH":    extractFirstMatch(text, `(?im)WASH:\s*([^/\n]+)`),
 		},
 		PackingRules: []string{},
 	}
@@ -1445,6 +1445,13 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		return &buyerOrderOption{PONumber: poNum, StyleCode: styleCode, Details: d, SKUs: skus}, warn
 	}
 
-	warn := fmt.Sprintf("Structured PEI Prepack PO %s (%s): extracted %d colorway/size SKU lines with GS1 UPCs; verify quantities and buyer revisions before staging", poNum, styleCode, len(skus))
+	var sumExtracted int64
+	for _, sk := range skus {
+		sumExtracted += sk.Quantity
+	}
+	warn := fmt.Sprintf("Structured Prepack PO %s (%s): extracted %d colorway/size SKU lines (%d pcs); verify quantities and buyer revisions before staging", poNum, styleCode, len(skus), sumExtracted)
+	if totalQty > 0 && sumExtracted != totalQty {
+		warn = fmt.Sprintf("QUANTITY MISMATCH on PO %s (%s): extracted %d pcs across %d SKU lines vs printed Total Qty %d pcs — inspect source pages before staging", poNum, styleCode, sumExtracted, len(skus), totalQty)
+	}
 	return &buyerOrderOption{PONumber: poNum, StyleCode: styleCode, Details: d, SKUs: skus}, warn
 }
