@@ -14,6 +14,7 @@
   let state = { sheetId: null, versionId: null, verdict: 'PENDING', stale: true, lastPreview: null, lastPrice: null, scenarios: [] };
 
   function setStage(stage) {
+    if (typeof applyStageView === 'function') { applyStageView(stage); return; }
     document.querySelectorAll('#stage-pills .stage-pill').forEach(p => p.classList.toggle('active', p.dataset.stage === stage));
   }
 
@@ -230,7 +231,11 @@
       const card = document.createElement('div');
       card.className = 'panel-card';
       card.style.marginBottom = '0';
-      card.innerHTML = `<strong>Scenario ${idx + 1}</strong><p style="margin:4px 0;">Ship: ${sc.ship} · Unit: ${sc.unit}</p><p style="margin:4px 0;">FOB: ${sc.fob} · Slack: ${sc.slack}d</p><span class="verdict-chip verdict-${sc.verdict}">${sc.verdict}</span>`;
+      const stg = document.createElement('strong'); stg.textContent = `Scenario ${idx + 1}`;
+      const p1 = document.createElement('p'); p1.style.margin = '4px 0'; p1.textContent = `Ship: ${sc.ship} · Unit: ${sc.unit}`;
+      const p2 = document.createElement('p'); p2.style.margin = '4px 0'; p2.textContent = `FOB: ${sc.fob} · Slack: ${sc.slack}d`;
+      const sp = document.createElement('span'); sp.className = 'verdict-chip verdict-' + String(sc.verdict || 'PENDING').replace(/[^A-Z]/g, ''); sp.textContent = sc.verdict;
+      card.append(stg, p1, p2, sp);
       grid.appendChild(card);
     });
   });
@@ -584,7 +589,7 @@
     // Scope primary action buttons per stage (one primary focus per screen)
     const showBtn = (id, vis) => { const el = $(id); if (el) el.hidden = !vis; };
     showBtn('btn-save-draft', st === 'S2');
-    showBtn('btn-preview', st === 'S2' || st === 'S3');
+    showBtn('btn-run-preview', st === 'S2' || st === 'S3');
     showBtn('btn-submit', st === 'S2');
     showBtn('btn-approve', st === 'S4');
     showBtn('btn-confirm', st === 'S5');

@@ -100,8 +100,13 @@
     const factories = [...new Set(boardRows.map(r => r.factory_name).filter(Boolean))];
     const stages = [...new Set(boardRows.map(r => r.stage).filter(Boolean))];
     const prevF = $('filter-factory').value, prevS = $('filter-stage').value;
-    $('filter-factory').innerHTML = '<option value="">All Factories</option>' + factories.map(f => `<option value="${f}">${f}</option>`).join('');
-    $('filter-stage').innerHTML = '<option value="">All 6 Stages</option>' + stages.map(s => `<option value="${s}">${s}</option>`).join('');
+    const fillSelect = (el, label, vals) => {
+      el.replaceChildren();
+      const first = document.createElement('option'); first.value = ''; first.textContent = label; el.appendChild(first);
+      for (const v of vals) { const o = document.createElement('option'); o.value = v; o.textContent = v; el.appendChild(o); }
+    };
+    fillSelect($('filter-factory'), 'All Factories', factories);
+    fillSelect($('filter-stage'), 'All 6 Stages', stages);
     if (factories.includes(prevF)) $('filter-factory').value = prevF;
     if (stages.includes(prevS)) $('filter-stage').value = prevS;
 

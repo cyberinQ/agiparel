@@ -42,8 +42,9 @@ body[data-stage="S1"] .s2-only,
 body[data-stage="S1"] .s3-only,
 body[data-stage="S1"] .s4-only,
 body[data-stage="S1"] .s5-only,
-body[data-stage="S1"] .preview-col{display:none!important}
-body[data-stage="S1"] .costing-grid{grid-template-columns:1fr!important}
+body[data-stage="S1"] .preview-sticky,
+body[data-stage="S1"] .s1-hide{display:none!important}
+body[data-stage="S1"] .costing-shell{grid-template-columns:1fr!important}
 
 body[data-stage="S2"] .s1-only,
 body[data-stage="S2"] .s3-only,
@@ -94,9 +95,9 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
 
   <div class="costing-shell">
     <div>
-      <div class="panel-card">
+      <div class="panel-card s1-hide">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h2 style="margin:0;">S1/S2 · Order &amp; Costing Sheet</h2>
+          <h2 style="margin:0;">S2–S5 · Order &amp; Costing Sheet</h2>
           <div style="display:flex;gap:8px;align-items:center;">
             <label style="margin:0;font-size:12px;">Active Role:
               <select id="active-role" style="min-height:34px;padding:4px 8px;">
@@ -108,7 +109,7 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
             </label>
           </div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
+        <div class="s2-header-form" style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
           <label style="margin:0;font-size:12px;font-weight:700;flex:1;min-width:260px;">Load from Saved Buyer Order (Ch 02)
             <select id="intake-picker" style="width:100%;min-height:36px;padding:5px 8px;margin-top:4px;">
               <option value="">Loading saved Module 02 orders…</option>
@@ -132,7 +133,7 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
           </div>
         </details>
 
-        <div class="grid-3" style="margin-top:10px;">
+        <div class="grid-3 s2-header-form" style="margin-top:10px;">
           <label>Unit ID <input id="unit-id" value="" placeholder="e.g. UNIT-01" /></label>
           <label>Buyer ID <input id="buyer-id" value="" placeholder="Buyer code" /></label>
           <label>Style ID <input id="style-id" value="" placeholder="Style code" /></label>

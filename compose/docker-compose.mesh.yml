@@ -21,7 +21,7 @@ services:
     container_name: aerolake-bridge
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://agiparel_admin:dev_secret_vault_pg16@agiparel-postgres:5432/agiparel_dev?sslmode=disable
+      DATABASE_URL: postgres://agiparel_app:${AGIPAREL_APP_DB_PASSWORD:?Set AGIPAREL_APP_DB_PASSWORD}@agiparel-postgres:5432/${POSTGRES_DB:-agiparel_dev}?sslmode=disable
       AEROLAKE_FLIGHT_ADDR: aerolake-agentd:51051
       AEROLAKE_FLIGHT_ENDPOINT: aerolake-agentd:51051
     depends_on:

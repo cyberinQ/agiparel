@@ -1165,10 +1165,6 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		if po.Status == "PARTIAL" || bom.Status == "PARTIAL" {
 			issues = append(issues, "A source was only partially extracted; manual verification is essential")
 		}
-		if err = tx.Commit(); err != nil {
-			http.Error(w, "Database unavailable", 503)
-			return
-		}
 		suppliers := []string{}
 		supplierBySKU := map[string]string{}
 		if sRows, sErr := tx.QueryContext(ctx, `
@@ -1200,6 +1196,10 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			mRows.Close()
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Database unavailable", 503)
+			return
 		}
 		docJSON(w, 200, map[string]any{
 			"po_source":               po,
@@ -1454,7 +1454,7 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		BuyerStyleNo:    styleCode,
 		MaterialNo:      extractFirstMatch(text, `(?im)FABRIC\s+REFERENCE\s+NO\s*:\s*([A-Za-z0-9_-]+)`),
 		SupplierNo:      extractFirstMatch(text, `(?im)Supplier:\s*([A-Za-z0-9_-]+)`),
-		Customer:        "SUPREME INTERNATIONAL, LLC",
+		Customer:        extractFirstMatch(text, `(?im)(?:CUSTOMER|BUYER|BILL\s+TO|SOLD\s+TO)\s*:\s*([A-Z0-9][A-Z0-9 .,'&-]{2,60})`, `(?im)^\s*([A-Z][A-Z0-9 .,'&-]{2,40}(?:LLC|INC\.?|LTD\.?|CORP\.?))\s*$`),
 		Buyer:           extractFirstMatch(text, `(?im)ATTN:\s*([A-Z][A-Z .'-]{2,40})`),
 		VendorCode:      extractFirstMatch(text, `(?im)Supplier\s+Name:\s*([A-Z][A-Z0-9 .,'&-]{2,60})`),
 		GoodsSupplier:   extractFirstMatch(text, `(?im)(MEGA\s+GARMENTS[^\n]+)`),
