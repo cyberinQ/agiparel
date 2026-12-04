@@ -1168,6 +1168,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		suppliers := []string{}
+		supplierBySKU := map[string]string{}
 		if sRows, sErr := tx.QueryContext(ctx, `
 			SELECT DISTINCT s FROM (
 				SELECT NULLIF(TRIM(supplier_name), '') AS s FROM order_intake_bom_v5 WHERE tenant_id=$1
@@ -1182,12 +1183,29 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			}
 			sRows.Close()
 		}
+		if mRows, mErr := tx.QueryContext(ctx, `
+			SELECT UPPER(TRIM(sku)), TRIM(supp) FROM (
+				SELECT material_sku AS sku, supplier_name AS supp FROM order_intake_bom_v5 WHERE tenant_id=$1 AND TRIM(supplier_name) <> ''
+				UNION ALL
+				SELECT item_id AS sku, supplier_id AS supp FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND TRIM(supplier_id) <> ''
+			) q LIMIT 500`, tenant); mErr == nil {
+			for mRows.Next() {
+				var sku, supp string
+				if mRows.Scan(&sku, &supp) == nil && sku != "" && supp != "" {
+					if _, exists := supplierBySKU[sku]; !exists {
+						supplierBySKU[sku] = supp
+					}
+				}
+			}
+			mRows.Close()
+		}
 		docJSON(w, 200, map[string]any{
 			"po_source":               po,
 			"bom_source":              bom,
 			"po_options":              opts,
 			"materials":               mats,
 			"suppliers":               suppliers,
+			"supplier_by_sku":         supplierBySKU,
 			"techpack_material_hints": techHints,
 			"techpack_bom_coverage":   techCoverage,
 			"drawings":                drawings,

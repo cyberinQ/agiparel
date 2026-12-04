@@ -16,7 +16,7 @@ const api=async(url,opts={})=>{
  }
  return r.json();
 };
-let sources=[],preview=null,poOptions=[],materials=[],techHints=[],drawings=[],existingDrafts=[];
+let sources=[],preview=null,poOptions=[],materials=[],techHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
 let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='';
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
@@ -27,6 +27,33 @@ function readLastSelection(){
 function saveLastSelection(data){
  if(typeof window==='undefined'||!window.localStorage)return;
  try{window.localStorage.setItem(LAST_SEL_KEY,JSON.stringify({...data,saved_at:Date.now()}));}catch{}
+}
+function workDraftKey(poDoc,bomDoc,poNum){
+ return `agiparel:buyer-review:workdraft:v1:${poDoc||''}:${bomDoc||''}:${String(poNum||'').trim()}`;
+}
+function readWorkDraft(poDoc,bomDoc,poNum){
+ if(typeof window==='undefined'||!window.localStorage)return null;
+ try{return JSON.parse(window.localStorage.getItem(workDraftKey(poDoc,bomDoc,poNum))||'null');}catch{return null;}
+}
+function saveWorkDraft(){
+ if(typeof window==='undefined'||!window.localStorage||!analyzedSources)return;
+ const poNum=$('po-number').value.trim();
+ if(!poNum)return;
+ try{
+  window.localStorage.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,poNum),JSON.stringify({
+   po_number:poNum,
+   style_code:$('style-code').value.trim(),
+   skus:readRows('sku-rows'),
+   materials:readRows('bom-rows'),
+   review_note:$('review-note').value,
+   acknowledged:$('acknowledged').checked,
+   saved_at:Date.now()
+  }));
+ }catch{}
+}
+function clearWorkDraft(poDoc,bomDoc,poNum){
+ if(typeof window==='undefined'||!window.localStorage)return;
+ try{window.localStorage.removeItem(workDraftKey(poDoc,bomDoc,poNum));}catch{}
 }
 const optionEdits=new Map();
 const report=(id,msg,fail=false)=>{const n=$(id);n.textContent=msg;n.style.color=fail?'#a22b31':'#647a94'};
@@ -313,20 +340,42 @@ function mergeSavedSKUs(dbSKUs, pdfSKUs){
 function applyOption(i, forceFresh=false){
  if(!Number.isInteger(i)||i<0||i>=poOptions.length)return;
  const item=poOptions[i], saved=forceFresh?null:optionEdits.get(i);
- const dbDraft=(!saved&&!forceFresh)?existingDrafts.find(d=>d.po_number===item.po_number):null;
+ const localDraft=(!saved&&!forceFresh&&analyzedSources)?readWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number):null;
+ const dbDraft=(!saved&&!localDraft&&!forceFresh)?existingDrafts.find(d=>d.po_number===item.po_number):null;
  selectedOption=i;
  confirmedSupersedeDigest=saved?.supersede_digest??'';
- $('po-number').value=saved?.po_number??dbDraft?.po_number??item.po_number;
- $('style-code').value=saved?.style_code??dbDraft?.style_code??item.style_code;
+ $('po-number').value=saved?.po_number??localDraft?.po_number??dbDraft?.po_number??item.po_number;
+ $('style-code').value=saved?.style_code??localDraft?.style_code??dbDraft?.style_code??item.style_code;
  $('sku-rows').replaceChildren();
- const skuList=saved?.skus??(dbDraft?.skus?.length?mergeSavedSKUs(dbDraft.skus,item.skus):item.skus);
+ const skuList=saved?.skus??localDraft?.skus??(dbDraft?.skus?.length?mergeSavedSKUs(dbDraft.skus,item.skus):item.skus);
  for(const row of skuList)makeRow('sku',row);
  $('bom-rows').replaceChildren();
- const bomList=saved?.materials??(dbDraft?.materials?.length?dbDraft.materials:materials.filter(m=>!m.style_code||m.style_code===item.style_code));
+ let bomList=saved?.materials??localDraft?.materials??(dbDraft?.materials?.length?dbDraft.materials:materials.filter(m=>!m.style_code||m.style_code===item.style_code));
+ if(!bomList.length){
+  const hints=[...(item.po_materials||[]),...techHints];
+  const seenCode=new Set();
+  bomList=[];
+  for(const h of hints){
+   const code=(h.suggested_code||suggestMaterialCode(h.component)||'').trim();
+   const key=`${h.category}|${code||h.component}`.toUpperCase();
+   if(!code||seenCode.has(key))continue;
+   seenCode.add(key);
+   bomList.push({
+    material_sku:code,
+    category:h.category==='TRIM'?'TRIM':'FABRIC',
+    description:h.material_label||h.component||'',
+    supplier_name:supplierBySKU[code.toUpperCase()]||'',
+    per_garment:'',
+    uom:'',
+    source_ordinal:h.source_ordinal||0
+   });
+  }
+ }
  for(const row of bomList)makeRow('material',row);
  if(!bomList.length)makeRow('material');
- $('review-note').value=saved?.review_note??dbDraft?.review_note??'';
- $('acknowledged').checked=saved?.acknowledged??false;
+ $('review-note').value=saved?.review_note??localDraft?.review_note??dbDraft?.review_note??'';
+ $('acknowledged').checked=saved?.acknowledged??localDraft?.acknowledged??false;
+ if(localDraft)report('stage-message',`Restored unsaved local edits for PO ${item.po_number} from this browser. Click "Save draft order →" when ready to commit to PostgreSQL.`);
  $('result').querySelector?.('.reset-fresh-pdf-btn')?.remove();
  if(dbDraft){
   const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
@@ -540,6 +589,7 @@ function renderOrderSummary(){
  if(styleMismatches)flags.push(`${styleMismatches} material line(s) belong to another style`);
  if(!bom.some(m=>m.category==='FABRIC'))flags.push('No fabric requirement entered');
  $('order-checks').textContent=flags.length?`Before saving: ${flags.join(' · ')}.`:'Draft quantities still require buyer confirmation, revision and delivery checks before any commitment.';
+ saveWorkDraft();
 }
 function renderDrawingsCard(){
  const host=$('multiple-po');
@@ -737,7 +787,7 @@ async function analyze(){
   const out=await api(`/api/v1/buyer-review?po_document_id=${encodeURIComponent(po)}&bom_document_id=${encodeURIComponent(bom)}`);
   if(epoch!==analysisEpoch||$('po-source').value!==po||$('bom-source').value!==bom)return;
   preview=out;analyzedSources={po,bom};poOptions=out.po_options||[];
-  materials=out.materials||[];techHints=out.techpack_material_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];
+  materials=out.materials||[];techHints=out.techpack_material_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
   if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
    let dl=document.querySelector?.('#ag-supplier-list');
    if(!dl&&$('review')){dl=elt('datalist','',undefined,$('review'));dl.id='ag-supplier-list';}
@@ -875,6 +925,7 @@ async function stage(){
   $('result').hidden=false;
   $('result-title').textContent=`${out.intake.po_number} · ${out.intake.ordered_qty.toLocaleString()} pieces`;
   $('result-message').textContent=`Draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Review material needs next. Buying, stock and production remain on hold.`;
+  clearWorkDraft(req.po_document_id,req.bom_document_id,out.intake.po_number);
   saveLastSelection({po_document_id:req.po_document_id,bom_document_id:req.bom_document_id,po_number:out.intake.po_number,style_code:req.style_code,intake_id:out.intake.id});
   const savedEntry={intake_id:out.intake.id,po_number:out.intake.po_number,style_code:req.style_code,skus:req.skus,materials:req.materials,review_note:req.review_note,captured_at:new Date().toISOString()};
   const ei=existingDrafts.findIndex(d=>d.po_number===out.intake.po_number);
@@ -903,7 +954,9 @@ $('po-source').addEventListener('change',()=>{
 $('bom-source').addEventListener('change',invalidateReview);
 $('po-choice').addEventListener('change',e=>{captureOption();applyOption(Number(e.target.value));renderTechPackHints()});
 $('style-code').addEventListener('change',()=>{renderOrderSummary();renderTechPackHints()});
-$('acknowledged').addEventListener('change',()=>{if($('acknowledged').checked)checkLiveColleagueConflict()});
+$('acknowledged').addEventListener('change',()=>{if($('acknowledged').checked)checkLiveColleagueConflict();saveWorkDraft();});
+$('review-note').addEventListener('input',saveWorkDraft);
+$('po-number').addEventListener('input',saveWorkDraft);
 $('add-sku').addEventListener('click',()=>{makeRow('sku');renderOrderSummary()});
 $('review').addEventListener('click',e=>{if(e.target?.id==='assign-upcs')assignMissingUPCs()});
 $('add-material').addEventListener('click',()=>{makeRow('material');renderOrderSummary()});
