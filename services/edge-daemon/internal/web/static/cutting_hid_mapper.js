@@ -33,6 +33,32 @@
     } catch {}
   }
 
+
+  function syncFromServer() {
+    if (!draft || !draft.draft_id || typeof fetch !== 'function') return;
+    fetch(`/api/v1/workbench/hid-mappings?draft_id=${encodeURIComponent(draft.draft_id)}`, { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data && data.persisted && data.mappings && typeof data.mappings === 'object') {
+          mappings = { ...mappings, ...data.mappings };
+          cursor = findNextPending(0);
+          persist();
+          render();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function pushMappingToServer(payload) {
+    if (!draft || !draft.draft_id || typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/hid-mappings', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draft_id: draft.draft_id, ...payload })
+    }).catch(() => {});
+  }
+
   function activeSlice() {
     const startIdx = Math.max(0, (sliceStart || 1) - 1);
     const endIdx = Math.min(bundles.length, sliceEnd || bundles.length);
@@ -116,6 +142,7 @@
     mappings[current.label_code] = epc;
     historyStack.push({ label_code: current.label_code, epc, prevCursor: cursor });
     persist();
+    pushMappingToServer({ label_code: current.label_code, epc_hex: epc });
     cursor = findNextPending(cursor + 1);
     setStatus(`Mapped ${epc} → #${current.seq} (${current.label_code}). Ready for next tag.`, false);
     render();
@@ -136,6 +163,7 @@
     delete mappings[last.label_code];
     cursor = last.prevCursor;
     persist();
+    pushMappingToServer({ label_code: last.label_code, remove: true });
     setStatus(`Undid mapping for ${last.label_code} (tag ${last.epc} returned to pool).`, false);
     render();
     $('hid-scan-input').focus();
@@ -195,6 +223,7 @@
     $('hid-slice-start').value = '1';
     $('hid-slice-end').value = String(bundles.length);
     cursor = findNextPending(0);
+    syncFromServer();
     setStatus(`Loaded ${bundles.length} bundle(s) for Cut ${draft.cut_no}. Plug in CF-RU5202 (USB-HID) and tap tags sequentially.`, false);
     render();
   });

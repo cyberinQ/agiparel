@@ -11,10 +11,42 @@
   let rows = [];
   let excessRolls = [];
 
-  function persist() {
+  function persistLocal() {
     if (typeof localStorage === 'undefined') return;
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ poNumber, rows, excessRolls })); } catch {}
   }
+  function persist() {
+    persistLocal();
+    pushToServer();
+  }
+  function syncFromServer() {
+    if (typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/roll-sheet', { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data && data.persisted && Array.isArray(data.rows) && data.rows.length > 0) {
+          rows = data.rows;
+          if (!poNumber && rows[0].po_number) {
+            poNumber = rows[0].po_number;
+            if ($('rs-po')) $('rs-po').value = poNumber;
+          }
+          persistLocal();
+          render();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function pushToServer() {
+    if (typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/roll-sheet', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ po_number: poNumber, rows })
+    }).catch(() => {});
+  }
+
   function hydrate() {
     if (typeof localStorage === 'undefined') return;
     try {
@@ -228,4 +260,5 @@
 
   hydrate();
   render();
+  syncFromServer();
 })();

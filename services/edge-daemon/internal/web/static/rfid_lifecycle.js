@@ -13,10 +13,38 @@
     return String(raw || '').trim().toUpperCase().replace(/[^0-9A-F]/g, '');
   }
 
-  function persist() {
+  function persistLocal() {
     if (typeof localStorage === 'undefined') return;
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ tags, events: events.slice(0, 500) })); } catch {}
   }
+  function persist() {
+    persistLocal();
+    pushToServer();
+  }
+  function syncFromServer() {
+    if (typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/rfid-tags', { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data && data.persisted && data.tags && Object.keys(data.tags).length > 0) {
+          tags = { ...tags, ...data.tags };
+          persistLocal();
+          render();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function pushToServer() {
+    if (typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/rfid-tags', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tags })
+    }).catch(() => {});
+  }
+
 
   function hydrate() {
     if (typeof localStorage === 'undefined') return;
@@ -303,4 +331,5 @@
 
   hydrate();
   render();
+  syncFromServer();
 })();

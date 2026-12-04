@@ -34,6 +34,31 @@
     } catch {}
   }
 
+
+  function syncFromServer() {
+    if (typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/dpp', { credentials: 'same-origin', cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data && data.persisted && Array.isArray(data.entries) && data.entries.length > 0) {
+          entries = data.entries;
+          persist();
+          render();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function pushToServer(record) {
+    if (typeof fetch !== 'function') return;
+    fetch('/api/v1/workbench/dpp', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record)
+    }).catch(() => {});
+  }
+
   function setStatus(msg, isErr = false) {
     const el = $('dpp-status');
     el.textContent = msg;
@@ -143,6 +168,7 @@
     else entries.unshift(record);
 
     persist();
+    pushToServer(record);
     render();
     setStatus(`Saved 3-Layer DPP for ${lineId} / ${poId} (${stage}). Realism Gap: ${fmtDelta(fhAdjusted - ieDefault)}, Execution Gap: ${fmtDelta(actualQty - fhAdjusted)}.`, false);
   }
@@ -169,4 +195,5 @@
   }
   hydrate();
   render();
+  syncFromServer();
 })();
