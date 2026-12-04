@@ -74,6 +74,22 @@
           </label>
           <button id="btn-load-intake" type="button" class="secondary">Load Order into Costing →</button>
         </div>
+                <details id="cpm-master-panel" style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
+          <summary style="cursor:pointer;font-weight:700;font-size:13px;">Cost Master · Paid-Minutes CPM (D3) <span id="cpm-active-badge" style="font-weight:600;color:#0f766e;margin-left:8px;"></span></summary>
+          <div class="grid-3" style="margin-top:10px;">
+            <label>Unit ID <input id="cpm-unit" value="UNIT-01" /></label>
+            <label>Period <input id="cpm-period" value="2026-12" /></label>
+            <label>Currency <input id="cpm-curr" value="USD" maxlength="3" /></label>
+            <label>Total Factory Expense <input id="cpm-expense" type="number" step="1" placeholder="e.g. 120000" /></label>
+            <label>Total Paid Work Minutes <input id="cpm-minutes" type="number" step="1" placeholder="e.g. 2400000" /></label>
+            <label>Min Margin Floor % <input id="cpm-floor" type="number" step="0.1" value="8.0" /></label>
+          </div>
+          <div class="btn-row">
+            <button id="btn-save-cpm" type="button" class="secondary">Save Active CPM Rate</button>
+            <span id="cpm-status" style="font-size:12px;color:#475569;"></span>
+          </div>
+        </details>
+
         <div class="grid-3" style="margin-top:10px;">
           <label>Unit ID <input id="unit-id" value="" placeholder="e.g. UNIT-01" /></label>
           <label>Buyer ID <input id="buyer-id" value="" placeholder="Buyer code" /></label>

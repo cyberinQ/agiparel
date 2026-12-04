@@ -481,4 +481,46 @@
   });
 
   void loadRegister();
+
+  async function loadCostRates() {
+    try {
+      const res = await fetch('/api/v1/costing/rates', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const active = (data.rates || []).find(r => r.active) || (data.rates || [])[0];
+      if (active) {
+        if ($('cpm-active-badge')) $('cpm-active-badge').textContent = `${active.unit_id} · $${Number(active.cpm).toFixed(4)}/min (${active.period_label})`;
+        if ($('unit-id') && !$('unit-id').value.trim()) $('unit-id').value = active.unit_id;
+        if ($('cpm-unit')) $('cpm-unit').value = active.unit_id;
+        if ($('cpm-period')) $('cpm-period').value = active.period_label;
+        if ($('cpm-expense')) $('cpm-expense').value = active.total_factory_expense;
+        if ($('cpm-minutes')) $('cpm-minutes').value = active.total_paid_work_minutes;
+      } else {
+        if ($('cpm-active-badge')) $('cpm-active-badge').textContent = 'Not configured yet (required before Save Draft)';
+        if ($('cpm-master-panel')) $('cpm-master-panel').open = true;
+      }
+    } catch {}
+  }
+
+  $('btn-save-cpm')?.addEventListener('click', async () => {
+    const payload = {
+      unit_id: ($('cpm-unit')?.value || '').trim(),
+      period_label: ($('cpm-period')?.value || '').trim(),
+      base_currency: ($('cpm-curr')?.value || 'USD').trim(),
+      total_factory_expense: Number($('cpm-expense')?.value),
+      total_paid_work_minutes: Number($('cpm-minutes')?.value),
+      min_margin_floor_pct: Number($('cpm-floor')?.value) || 8.0
+    };
+    const res = await fetch('/api/v1/costing/rates', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) { $('cpm-status').textContent = 'Error: ' + await res.text(); return; }
+    const data = await res.json();
+    if ($('unit-id')) $('unit-id').value = data.unit_id;
+    $('cpm-status').textContent = `Saved active CPM: $${Number(data.cpm).toFixed(4)}/min for ${data.unit_id} (${data.period_label}).`;
+    await loadCostRates();
+  });
+
+  void loadCostRates();
 })();

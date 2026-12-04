@@ -15,6 +15,7 @@ import (
 )
 
 func registerCostingAndShopfloorRoutesV52(mux *http.ServeMux, s *EdgeServer) {
+	mux.HandleFunc("/api/v1/costing/rates", s.handleCostingRatesV52)
 	mux.HandleFunc("/api/v1/costing/sheets", s.handleCostingSheetsV52)
 	mux.HandleFunc("/api/v1/costing/preview", s.handleCostingPreviewV52)
 	mux.HandleFunc("/api/v1/costing/replan", s.handleCostingReplanV52)
@@ -1472,4 +1473,120 @@ func nonZeroInt(v, def int) int {
 		return v
 	}
 	return def
+}
+
+func (s *EdgeServer) handleCostingRatesV52(w http.ResponseWriter, r *http.Request) {
+	tenant, ok := sop2Ready(s, w)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	if r.Method == http.MethodGet {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT unit_id, period_label, total_factory_expense::double precision,
+			       total_paid_work_minutes::double precision, cpm::double precision,
+			       TRIM(base_currency), default_overhead_pct::double precision,
+			       min_margin_floor_pct::double precision, active
+			FROM cost_rates_v52
+			WHERE tenant_id=$1
+			ORDER BY active DESC, period_label DESC, unit_id ASC LIMIT 50`, tenant)
+		if err != nil {
+			http.Error(w, "Failed to query cost rates", http.StatusServiceUnavailable)
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var unit, period, curr string
+			var exp, mins, cpm, oh, floor float64
+			var active bool
+			if err = rows.Scan(&unit, &period, &exp, &mins, &cpm, &curr, &oh, &floor, &active); err != nil {
+				http.Error(w, "Failed to read cost rate row", http.StatusServiceUnavailable)
+				return
+			}
+			items = append(items, map[string]any{
+				"unit_id": unit, "period_label": period,
+				"total_factory_expense": exp, "total_paid_work_minutes": mins,
+				"cpm": cpm, "base_currency": curr,
+				"default_overhead_pct": oh, "min_margin_floor_pct": floor, "active": active,
+			})
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
+		docJSON(w, http.StatusOK, map[string]any{"rates": items})
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		UnitID               string  `json:"unit_id"`
+		PeriodLabel          string  `json:"period_label"`
+		TotalFactoryExpense  float64 `json:"total_factory_expense"`
+		TotalPaidWorkMinutes float64 `json:"total_paid_work_minutes"`
+		BaseCurrency         string  `json:"base_currency"`
+		DefaultOverheadPct   float64 `json:"default_overhead_pct"`
+		MinMarginFloorPct    float64 `json:"min_margin_floor_pct"`
+		ActorID              string  `json:"actor_id"`
+	}
+	if !candidateJSONBody(w, r, 16384, &req) {
+		return
+	}
+	actor, authOK := s.sop2AuthorizeTx(ctx, tx, w, r, tenant, "orders.manage", "finance", "COSTING_RATE_V1", req.ActorID)
+	if !authOK {
+		return
+	}
+	unitID := strings.TrimSpace(req.UnitID)
+	period := strings.TrimSpace(req.PeriodLabel)
+	if unitID == "" || period == "" || req.TotalFactoryExpense < 0 || req.TotalPaidWorkMinutes <= 0 {
+		http.Error(w, "unit_id, period_label, non-negative expense, and positive paid minutes are required", http.StatusBadRequest)
+		return
+	}
+	curr := strings.ToUpper(nonEmptyOr(req.BaseCurrency, "USD"))
+	if len(curr) != 3 {
+		curr = "USD"
+	}
+	floor := req.MinMarginFloorPct
+	if floor <= 0 {
+		floor = 8.0
+	}
+	var cpm float64
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO cost_rates_v52 (
+			tenant_id, unit_id, period_label, total_factory_expense, total_paid_work_minutes,
+			base_currency, default_overhead_pct, min_margin_floor_pct, active, created_by
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9)
+		ON CONFLICT (tenant_id, unit_id, period_label) DO UPDATE SET
+			total_factory_expense=EXCLUDED.total_factory_expense,
+			total_paid_work_minutes=EXCLUDED.total_paid_work_minutes,
+			base_currency=EXCLUDED.base_currency,
+			default_overhead_pct=EXCLUDED.default_overhead_pct,
+			min_margin_floor_pct=EXCLUDED.min_margin_floor_pct,
+			active=true
+		RETURNING cpm::double precision`,
+		tenant, unitID, period, req.TotalFactoryExpense, req.TotalPaidWorkMinutes,
+		curr, req.DefaultOverheadPct, floor, actor).Scan(&cpm)
+	if err != nil {
+		http.Error(w, "Failed to save cost rate: "+err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
+	docJSON(w, http.StatusCreated, map[string]any{
+		"unit_id": unitID, "period_label": period, "cpm": cpm, "base_currency": curr, "active": true,
+	})
 }

@@ -1260,11 +1260,16 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		if allowMode != "FIXED" {
 			allowMode = "PCT"
 		}
-		_, _ = tx.ExecContext(ctx, `
-			UPDATE order_intake_bom_v5
-			SET description = $4, supplier_name = $5, allowance_value = $6, allowance_mode = $7
-			WHERE tenant_id = $1 AND intake_id = $2 AND material_sku = $3`,
-			tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode)
+		if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_bom_meta`); spErr == nil {
+			if _, uErr := tx.ExecContext(ctx, `
+				UPDATE order_intake_bom_v5
+				SET description = $4, supplier_name = $5, allowance_value = $6, allowance_mode = $7
+				WHERE tenant_id = $1 AND intake_id = $2 AND material_sku = $3`,
+				tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode); uErr != nil {
+				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_bom_meta`)
+			}
+			_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_bom_meta`)
+		}
 	}
 	mapping, err := json.Marshal(req)
 	if err != nil {
