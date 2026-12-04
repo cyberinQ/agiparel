@@ -138,4 +138,11 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, {once: true});
   else mount();
+
+  if (typeof document !== 'undefined' && document.head && typeof document.querySelector === 'function' && !document.querySelector('script[src="/static/entitlement_nav.js"]')) {
+    const es = document.createElement('script');
+    es.src = '/static/entitlement_nav.js';
+    es.defer = true;
+    document.head.appendChild(es);
+  }
 })();
