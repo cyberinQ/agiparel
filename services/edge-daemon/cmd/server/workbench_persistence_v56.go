@@ -492,10 +492,10 @@ func (s *EdgeServer) handleWorkbenchIntelligencePulseV56(w http.ResponseWriter, 
 	defer tx.Rollback()
 
 	metrics := map[string]any{
-		"setup_facts":     safeTenantTableCount(ctx, tx, "factory_onboarding_facts", tenant),
-		"buyer_orders":    safeTenantTableCount(ctx, tx, "buyer_order_drafts", tenant),
+		"setup_facts":     safeTenantTableCount(ctx, tx, "factory_fact_events_v65b", tenant),
+		"buyer_orders":    safeTenantTableCount(ctx, tx, "buyer_order_handoffs_v65c1", tenant),
 		"mill_rolls":      safeTenantTableCount(ctx, tx, "supplier_roll_sheet_v56", tenant),
-		"cut_drafts":      safeTenantTableCount(ctx, tx, "cut_lay_drafts", tenant),
+		"cut_drafts":      safeTenantTableCount(ctx, tx, "cut_lay_drafts_v8", tenant),
 		"hid_bundle_maps": safeTenantTableCount(ctx, tx, "hid_bundle_mappings_v56", tenant),
 		"rfid_tags_total": safeTenantTableCount(ctx, tx, "rfid_tag_lifecycle_v56", tenant),
 		"dpp_entries":     safeTenantTableCount(ctx, tx, "dpp_three_layer_v56", tenant),
