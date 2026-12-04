@@ -344,6 +344,7 @@
         if (sumEl) {
           const parts = Array.from(byColor.entries()).map(([c, q]) => `${c}: ${q.toLocaleString()} pcs`);
           sumEl.textContent = `Computed Order Total: ${grandTotal.toLocaleString()} pcs (${skus.length} SKUs) — ${parts.join(' · ')}`;
+          if ($('sku-drawer-summary')) $('sku-drawer-summary').textContent = `Show / edit individual size & UPC rows (${skus.length} rows)`;
         }
       }
 
@@ -551,4 +552,78 @@
   });
 
   void loadCostRates();
+
+  // PRD v0.5 Section 9: 5-screen S1-S5 stepper controller & decluttered SKU drawer
+  function applyStageView(stage) {
+    const st = ['S1', 'S2', 'S3', 'S4', 'S5'].includes(stage) ? stage : 'S2';
+    document.body.dataset.stage = st;
+
+    // Highlight active stepper pill
+    document.querySelectorAll('.stage-pill, [data-stage]').forEach(el => {
+      if (el === document.body) return;
+      const target = el.dataset.stage || (el.textContent.match(/^(S[1-5])/) || [])[1];
+      if (!target) return;
+      el.classList.toggle('active', target === st);
+      el.style.background = target === st ? '#0f172a' : '';
+      el.style.color = target === st ? '#ffffff' : '';
+    });
+
+    // Show only tabs belonging to the current stage
+    const stageTabs = Array.from(document.querySelectorAll('.tab-btn[data-stage-tab]'));
+    let firstVisibleTab = null;
+    for (const btn of stageTabs) {
+      const show = btn.dataset.stageTab === st;
+      btn.hidden = !show;
+      if (show && !firstVisibleTab) firstVisibleTab = btn;
+    }
+    if (firstVisibleTab) {
+      const activeBtn = stageTabs.find(b => !b.hidden && b.classList.contains('active'));
+      (activeBtn || firstVisibleTab).click();
+    }
+
+    // Scope primary action buttons per stage (one primary focus per screen)
+    const showBtn = (id, vis) => { const el = $(id); if (el) el.hidden = !vis; };
+    showBtn('btn-save-draft', st === 'S2');
+    showBtn('btn-preview', st === 'S2' || st === 'S3');
+    showBtn('btn-submit', st === 'S2');
+    showBtn('btn-approve', st === 'S4');
+    showBtn('btn-confirm', st === 'S5');
+
+    // Collapse header form outside S2
+    const cpm = $('cpm-master-panel');
+    if (cpm) cpm.hidden = (st !== 'S2');
+
+    if (st === 'S1') void loadRegister();
+  }
+
+  // Make top S1-S5 stepper pills clickable
+  document.querySelectorAll('header button, header span, .stepper button, .stepper span, .stage-pill').forEach(el => {
+    const m = (el.textContent || '').trim().match(/^(S[1-5])/);
+    if (!m) return;
+    el.dataset.stage = m[1];
+    el.classList.add('stage-pill');
+    el.addEventListener('click', () => applyStageView(m[1]));
+  });
+
+  $('btn-new-costing')?.addEventListener('click', () => {
+    applyStageView('S2');
+    $('intake-picker')?.focus();
+  });
+
+  // Wrap the 30-row SKU table inside a collapsible <details> so S2 stays compact
+  const mbTable = $('matrix-body')?.closest('table');
+  if (mbTable && !mbTable.closest('.sku-drawer')) {
+    const det = document.createElement('details');
+    det.className = 'sku-drawer';
+    det.open = false;
+    const sum = document.createElement('summary');
+    sum.id = 'sku-drawer-summary';
+    sum.textContent = 'Show / edit individual size & UPC rows';
+    mbTable.parentNode.insertBefore(det, mbTable);
+    det.appendChild(sum);
+    det.appendChild(mbTable);
+  }
+
+  // Default to S2 · Cost & Preview on load
+  applyStageView('S2');
 })();

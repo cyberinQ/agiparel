@@ -34,6 +34,48 @@
     .tab-btn { background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; padding: 6px 12px; font-size: 12px; }
     .tab-btn.active { background: #1e293b; color: #fff; border-color: #1e293b; }
     .warn-note { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 8px 12px; border-radius: 8px; font-size: 12px; margin-top: 8px; }
+
+/* Author: Sunil Jain, CyberinQ LLC — PRD v0.5 Section 9 clean 5-screen S1-S5 stepper layout */
+.stage-pill{cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+.stage-pill:hover{border-color:#0f172a}
+body[data-stage="S1"] .s2-only,
+body[data-stage="S1"] .s3-only,
+body[data-stage="S1"] .s4-only,
+body[data-stage="S1"] .s5-only,
+body[data-stage="S1"] .preview-col{display:none!important}
+body[data-stage="S1"] .costing-grid{grid-template-columns:1fr!important}
+
+body[data-stage="S2"] .s1-only,
+body[data-stage="S2"] .s3-only,
+body[data-stage="S2"] .s4-only,
+body[data-stage="S2"] .s5-only{display:none!important}
+
+body[data-stage="S3"] .s1-only,
+body[data-stage="S3"] .s2-tab-only,
+body[data-stage="S3"] .s4-only,
+body[data-stage="S3"] .s5-only,
+body[data-stage="S3"] .s2-header-form{display:none!important}
+
+body[data-stage="S4"] .s1-only,
+body[data-stage="S4"] .s2-only,
+body[data-stage="S4"] .s3-only,
+body[data-stage="S4"] .s5-only,
+body[data-stage="S4"] .tab-bar,
+body[data-stage="S4"] .tab-pane,
+body[data-stage="S4"] .s2-header-form{display:none!important}
+
+body[data-stage="S5"] .s1-only,
+body[data-stage="S5"] .s2-only,
+body[data-stage="S5"] .s3-only,
+body[data-stage="S5"] .s4-only,
+body[data-stage="S5"] .tab-bar,
+body[data-stage="S5"] .tab-pane,
+body[data-stage="S5"] .s2-header-form{display:none!important}
+
+.stage-card{margin-top:12px;padding:16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px}
+.stage-card h3{margin:0 0 8px;font-size:15px}
+.sku-drawer summary{cursor:pointer;font-weight:600;font-size:13px;color:#0f172a;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;margin-bottom:8px}
+
   </style>
 </head>
 <body data-ag-phase="buyer">
@@ -116,15 +158,15 @@
 
       <div class="panel-card">
         <div class="tab-bar" role="tablist">
-          <button type="button" class="tab-btn active" data-tab="tab-matrix">1. Order Matrix (FR-1)</button>
-          <button type="button" class="tab-btn" data-tab="tab-bom">2. BOM &amp; Stock Netting (FR-2)</button>
-          <button type="button" class="tab-btn" data-tab="tab-ob">3. CM &amp; Pinned OB (FR-3)</button>
-          <button type="button" class="tab-btn" data-tab="tab-other">4. Other Costs &amp; Margin (FR-4)</button>
-          <button type="button" class="tab-btn" data-tab="tab-s3">5. S3 Bottlenecks &amp; Scenarios (FR-11)</button>
-          <button type="button" class="tab-btn" data-tab="tab-tna">6. Sampling TNA (FR-14)</button>
-          <button type="button" class="tab-btn" data-tab="tab-cuttag">7. Cut &amp; RFID Tags (FR-9)</button>
-          <button type="button" class="tab-btn" data-tab="tab-carton">8. Carton Plan (FR-10)</button>
-          <button type="button" class="tab-btn" data-tab="tab-reg">S1 · Costing Register</button>
+          <button type="button" class="tab-btn active" data-tab="tab-matrix" data-stage-tab="S2">1. Order Matrix (FR-1)</button>
+          <button type="button" class="tab-btn" data-tab="tab-bom" data-stage-tab="S2">2. BOM &amp; Stock Netting (FR-2)</button>
+          <button type="button" class="tab-btn" data-tab="tab-ob" data-stage-tab="S2">3. CM &amp; Pinned OB (FR-3)</button>
+          <button type="button" class="tab-btn" data-tab="tab-other" data-stage-tab="S2">4. Other Costs &amp; Margin (FR-4)</button>
+          <button type="button" class="tab-btn" data-tab="tab-s3" data-stage-tab="S3">5. S3 Bottlenecks &amp; Scenarios (FR-11)</button>
+          <button type="button" class="tab-btn" data-tab="tab-tna" data-stage-tab="S3">6. Sampling TNA (FR-14)</button>
+          <button type="button" class="tab-btn" data-tab="tab-cuttag" data-stage-tab="S3">7. Cut &amp; RFID Tags (FR-9)</button>
+          <button type="button" class="tab-btn" data-tab="tab-carton" data-stage-tab="S3">8. Carton Plan (FR-10)</button>
+          <button type="button" class="tab-btn" data-tab="tab-reg" data-stage-tab="S1">S1 · Costing Register</button>
         </div>
 
         <div id="tab-matrix" class="tab-pane">
@@ -231,7 +273,7 @@
         <div id="tab-reg" class="tab-pane" hidden>
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <h3 style="margin:0;">S1 · Saved Costing Register</h3>
-            <button type="button" class="secondary" id="btn-refresh-reg">Refresh Register</button>
+            <div style="display:flex;gap:8px;"><button type="button" class="secondary" id="btn-refresh-reg">Refresh</button><button type="button" id="btn-new-costing">+ New Costing →</button></div>
           </div>
           <table>
             <thead><tr><th>Buyer</th><th>Style</th><th>PO</th><th>Ship Date</th><th>FOB / pc</th><th>Margin %</th><th>Verdict</th><th>State</th></tr></thead>
