@@ -733,7 +733,8 @@ function renderSizePivotMatrix(skus, details){
   const rowGcd=posQtys.reduce((acc,v)=>gcd(acc,v),0);
   const baseSum=rowGcd>0?Math.round(rowUnits/rowGcd):0;
   const packCap=declaredCap>0?declaredCap:baseSum;
-  const isAssortedExact=packCap>0 && baseSum>0 && (packCap%baseSum===0) && (rowUnits%packCap===0);
+  const allSizesScaleExact=posQtys.every(v=>rowGcd>0 && v%rowGcd===0 && ((v/rowGcd)*((packCap||baseSum)/baseSum))%1===0);
+  const isAssortedExact=packCap>0 && baseSum>0 && (packCap%baseSum===0) && (rowUnits%packCap===0) && allSizesScaleExact;
   const ratioMult=isAssortedExact?(packCap/baseSum):0;
   let rowCartons=isAssortedExact?(rowUnits/packCap):0;
   for(const sz of sizes){
