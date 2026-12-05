@@ -357,6 +357,13 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 				WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID, nextVer)
 			verNo = nextVer
 		}
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `
+				UPDATE costing_order_matrix_lines_v52
+				SET sheet_active = false
+				WHERE tenant_id = $1 AND sheet_id = $2::uuid AND version_id <> $3::uuid AND sheet_active = true`,
+				tenant, sheetID, verID)
+		}
 	}
 	if err != nil {
 		http.Error(w, "Failed to prepare costing version: "+err.Error(), http.StatusServiceUnavailable)
