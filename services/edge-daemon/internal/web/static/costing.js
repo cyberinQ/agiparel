@@ -503,10 +503,24 @@
   $('btn-run-carton')?.addEventListener('click', async () => {
     if (!state.versionId) { $('carton-summary').textContent = 'Save costing draft first.'; return; }
     const pcsPer = Math.max(1, Number($('carton-pcs')?.value) || 24);
-    const plans = readMatrix().filter(x => x.qty > 0).map(x => ({
-      colour: x.colour, size: x.size, assortment: 'SOLID', pcs_per_carton: pcsPer,
-      cartons: Math.ceil(x.qty / pcsPer), length_cm: 60, width_cm: 40, height_cm: 30, weight_kg: 12
-    }));
+    const activeRows = readMatrix().filter(x => x.qty > 0);
+    const byColour = new Map();
+    for (const x of activeRows) {
+      byColour.set(x.colour, (byColour.get(x.colour) || 0) + x.qty);
+    }
+    const modeSel = $('carton-assortment')?.value || '';
+    const solidAllExact = activeRows.every(x => x.qty % pcsPer === 0);
+    const assortedAllExact = Array.from(byColour.values()).every(q => q % pcsPer === 0);
+    const useAssorted = modeSel ? modeSel === 'ASSORTED' : (!solidAllExact && assortedAllExact);
+    const plans = useAssorted
+      ? Array.from(byColour.entries()).map(([colour, qty]) => ({
+          colour, size: 'ASSORTED', assortment: 'ASSORTED', pcs_per_carton: pcsPer,
+          cartons: Math.ceil(qty / pcsPer), length_cm: 60, width_cm: 40, height_cm: 30, weight_kg: 12
+        }))
+      : activeRows.map(x => ({
+          colour: x.colour, size: x.size, assortment: 'SOLID', pcs_per_carton: pcsPer,
+          cartons: Math.ceil(x.qty / pcsPer), length_cm: 60, width_cm: 40, height_cm: 30, weight_kg: 12
+        }));
     const res = await fetch('/api/v1/costing/carton-preview', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ version_id: state.versionId, declared_cartons: plans.reduce((a, p) => a + p.cartons, 0), plans })

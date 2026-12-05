@@ -1422,6 +1422,10 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 				continue
 			}
 			seenSKU[dedup] = true
+			packRatio := extractFirstMatch(text,
+				`(?im)(?:PACK\s*RATIO|PREPACK|CARTON\s*PACK)\s*[:#]?\s*([0-9]{1,3}(?:\s*/\s*[0-9]{1,3})?)`,
+				`(?im)\b([0-9]{1,3})\s*(?:PCS|UNITS)\s*/\s*(?:CTN|CARTON|CASE)\b`,
+			)
 			skus = append(skus, buyerSKU{
 				Color:          colorLabel,
 				Size:           sizeLabel,
@@ -1429,7 +1433,7 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 				UPC:            upc,
 				MaterialNumber: st + "-" + colCode,
 				BuyerStyleNo:   st,
-				PackRatio:      "24/2",
+				PackRatio:      strings.ReplaceAll(packRatio, " ", ""),
 				UnitCost:       unitCost,
 				SourceOrdinal:  seg.Ordinal,
 			})
@@ -1442,9 +1446,12 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 	if totalAmt != "" {
 		totalAmt = "$" + totalAmt
 	}
-	totalCases := ""
-	if totalQty > 0 && totalQty%24 == 0 {
-		totalCases = strconv.FormatInt(totalQty/24, 10)
+	totalCases := extractFirstMatch(text, `(?im)(?:TOTAL\s+(?:CASES|CARTONS|CTNS))\s*[:#]?\s*([0-9,]{1,9})`)
+	if totalCases == "" && totalQty > 0 && len(skus) > 0 && skus[0].PackRatio != "" {
+		pcsStr := strings.Split(skus[0].PackRatio, "/")[0]
+		if pcsPerCtn, err := strconv.ParseInt(pcsStr, 10, 64); err == nil && pcsPerCtn > 0 && totalQty%pcsPerCtn == 0 {
+			totalCases = strconv.FormatInt(totalQty/pcsPerCtn, 10)
+		}
 	}
 
 	d := &buyerOrderDetails{
@@ -1457,8 +1464,8 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		Customer:        extractFirstMatch(text, `(?im)(?:CUSTOMER|BUYER|BILL\s+TO|SOLD\s+TO)\s*:\s*([A-Z0-9][A-Z0-9 .,'&-]{2,60})`, `(?im)^\s*([A-Z][A-Z0-9 .,'&-]{2,40}(?:LLC|INC\.?|LTD\.?|CORP\.?))\s*$`),
 		Buyer:           extractFirstMatch(text, `(?im)ATTN:\s*([A-Z][A-Z .'-]{2,40})`),
 		VendorCode:      extractFirstMatch(text, `(?im)Supplier\s+Name:\s*([A-Z][A-Z0-9 .,'&-]{2,60})`),
-		GoodsSupplier:   extractFirstMatch(text, `(?im)(MEGA\s+GARMENTS[^\n]+)`),
-		CountryOfOrigin: extractFirstMatch(text, `(?im)\b(KENYA|KE)\b`),
+		GoodsSupplier:   extractFirstMatch(text, `(?im)(?:GOODS\s+SUPPLIER|MANUFACTURER|FACTORY\s+NAME)\s*[:#]\s*([^\n]+)`, `(?im)Supplier\s+Name:\s*([A-Z][A-Z0-9 .,'&-]{2,60})`),
+		CountryOfOrigin: extractFirstMatch(text, `(?im)(?:COUNTRY\s+OF\s+ORIGIN|ORIGIN\s+COUNTRY|MADE\s+IN|COO)\s*[:#]?\s*([A-Za-z][A-Za-z .'-]{1,40})`),
 		FactoryID:       extractFirstMatch(text, `(?im)Factory:\s*([A-Za-z0-9_-]+)`),
 		Season:          extractFirstMatch(text, `(?im)\b(SP20[0-9]{2}|FA20[0-9]{2}|SU20[0-9]{2}|HO20[0-9]{2})\b`),
 		UnitCost:        unitCost,
