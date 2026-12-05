@@ -117,7 +117,7 @@ func (s *EdgeServer) listPickProposals(ctx context.Context, tenant string) ([]pi
 	}
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `SELECT id,po_number,style_code,ordered_qty,source_sha256,status
-      FROM order_intakes_v5 WHERE tenant_id=$1 ORDER BY captured_at DESC,id DESC LIMIT 100`, tenant)
+      FROM order_intakes_v5 WHERE tenant_id=$1 AND is_current=true ORDER BY captured_at DESC,id DESC LIMIT 100`, tenant)
 	if err != nil {
 		return nil, nil, err
 	}

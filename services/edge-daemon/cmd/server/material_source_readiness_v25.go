@@ -92,7 +92,7 @@ func loadSourceMaterialEvidence(ctx context.Context, tx *sql.Tx, tenant, plant, 
 		return out, err
 	}
 	var sourceCount int64
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM order_intakes_v5 WHERE tenant_id=$1 AND po_number=$2 AND style_code=$3`, tenant, out.PONumber, style).Scan(&sourceCount); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM order_intakes_v5 WHERE tenant_id=$1 AND po_number=$2 AND style_code=$3 AND is_current=true`, tenant, out.PONumber, style).Scan(&sourceCount); err != nil {
 		return out, err
 	}
 	if sourceCount > 1 {

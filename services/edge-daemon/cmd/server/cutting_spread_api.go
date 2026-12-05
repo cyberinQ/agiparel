@@ -176,7 +176,7 @@ func (s *EdgeServer) saveCuttingSpread(ctx context.Context, tenant string, v cut
 		var issueMM, previousMM int64
 		var rowCount int
 		e = tx.QueryRowContext(ctx, `SELECT count(*)::int,COALESCE(max(i.length_mm),0)::bigint FROM material_issues_v5 i JOIN store_rolls sr ON sr.tenant_id=i.tenant_id AND sr.id=i.roll_id
- WHERE i.tenant_id=$1 AND i.id=$2::uuid AND  (i.order_id=$3 OR (i.order_id=$4 AND (SELECT count(*) FROM order_intakes_v5 oo WHERE oo.tenant_id=$1 AND oo.po_number=$4)=1)) AND i.cut_no=$5 AND sr.factory_sku=$6 AND sr.shade_band=$7`, tenant, alloc.IssueID, intakeID, po, cutNo, fabric, shade).Scan(&rowCount, &issueMM)
+ WHERE i.tenant_id=$1 AND i.id=$2::uuid AND  (i.order_id=$3 OR (i.order_id=$4 AND (SELECT count(*) FROM order_intakes_v5 oo WHERE oo.tenant_id=$1 AND oo.po_number=$4 AND oo.is_current=true)=1)) AND i.cut_no=$5 AND sr.factory_sku=$6 AND sr.shade_band=$7`, tenant, alloc.IssueID, intakeID, po, cutNo, fabric, shade).Scan(&rowCount, &issueMM)
 		if e != nil {
 			return zero, false, e
 		}
@@ -263,7 +263,7 @@ func (s *EdgeServer) readCuttingSpreads(ctx context.Context, tenant, draftID str
 		// for a new spread; historical allocation totals remain visible.
 		rows, e = tx.QueryContext(ctx, `SELECT i.id::text,i.roll_id,i.length_mm,COALESCE((SELECT sum(a.allocated_mm) FROM cut_spread_issue_allocations_v8 a WHERE a.tenant_id=i.tenant_id AND a.issue_id=i.id),0)::bigint
  FROM material_issues_v5 i JOIN store_rolls sr ON sr.tenant_id=i.tenant_id AND sr.id=i.roll_id
- WHERE i.tenant_id=$1 AND  (i.order_id=$2 OR (i.order_id=$3 AND (SELECT count(*) FROM order_intakes_v5 oo WHERE oo.tenant_id=$1 AND oo.po_number=$3)=1)) AND i.cut_no=$4 AND sr.factory_sku=$5 AND sr.shade_band=$6
+ WHERE i.tenant_id=$1 AND  (i.order_id=$2 OR (i.order_id=$3 AND (SELECT count(*) FROM order_intakes_v5 oo WHERE oo.tenant_id=$1 AND oo.po_number=$3 AND oo.is_current=true)=1)) AND i.cut_no=$4 AND sr.factory_sku=$5 AND sr.shade_band=$6
  ORDER BY i.committed_at,i.id LIMIT 80`, tenant, draft.IntakeID, draft.PONumber, draft.CutNo, draft.FabricSKU, draft.ShadeBand)
 		if e != nil {
 			return nil, e

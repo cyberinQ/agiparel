@@ -249,7 +249,7 @@ func (s *EdgeServer) readCutDrafts(ctx context.Context, tenant, id string) ([]cu
 	defer tx.Rollback()
 	orders := []cutOrderOption{}
 	if id == "" {
-		rows, e := tx.QueryContext(ctx, `SELECT id,po_number,style_code,ordered_qty,status FROM order_intakes_v5 WHERE tenant_id=$1 AND status='PROPOSED' ORDER BY captured_at DESC,id DESC LIMIT 100`, tenant)
+		rows, e := tx.QueryContext(ctx, `SELECT id,po_number,style_code,ordered_qty,status FROM order_intakes_v5 WHERE tenant_id=$1 AND is_current=true AND status='PROPOSED' ORDER BY captured_at DESC,id DESC LIMIT 100`, tenant)
 		if e != nil {
 			return nil, nil, e
 		}

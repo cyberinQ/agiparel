@@ -485,7 +485,7 @@ func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter
 		writeIntakeJSON(w, 200, rep)
 		return
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT id,po_number,style_code,ordered_qty,status,captured_at FROM order_intakes_v5 WHERE tenant_id=$1 ORDER BY captured_at DESC LIMIT 30`, tenant)
+	rows, e := tx.QueryContext(ctx, `SELECT id,po_number,style_code,ordered_qty,status,captured_at FROM order_intakes_v5 WHERE tenant_id=$1 AND is_current=true ORDER BY captured_at DESC LIMIT 30`, tenant)
 	if e != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
