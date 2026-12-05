@@ -739,8 +739,15 @@ function renderSizePivotMatrix(skus, details){
    });
    if(ctnCount>0)elt('small','pivot-sub',`${ctnCount.toLocaleString()} ctns (${ratio})`,td);
   }
+  let ctnDisplay = details?.total_cases || '—';
+  if (hasCartonRule) {
+   const firstRatio = Array.from(g.cells.values()).find(e => e?.row?.pack_ratio?.includes('/'))?.row?.pack_ratio || '';
+   const pcsPerCtn = Number(firstRatio.split('/')[0]);
+   const assortedCtns = pcsPerCtn > 0 ? Math.ceil(rowUnits / pcsPerCtn) : rowCartons;
+   ctnDisplay = assortedCtns.toLocaleString('en-US');
+  }
   elt('td','pivot-total',rowUnits.toLocaleString('en-US'),tr);
-  elt('td','',hasCartonRule?rowCartons.toLocaleString('en-US'):(details?.total_cases||'—'),tr);
+  elt('td','',ctnDisplay,tr);
   elt('td','',g.unit_cost||'—',tr);
   const numericCost=Number(String(g.unit_cost||'').replace(/[^0-9.]/g,''));
   elt('td','pivot-total',numericCost>0?`$${(rowUnits*numericCost).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:(details?.total_order_value||'—'),tr);

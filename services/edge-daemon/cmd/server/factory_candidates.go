@@ -276,10 +276,14 @@ func (s *EdgeServer) handleFactoryCandidateReview(w http.ResponseWriter, r *http
 		return
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, "FACTORY_CAND_REVIEW:"+req.CandidateID); err != nil {
+		http.Error(w, "Database unavailable", 503)
+		return
+	}
 	var p factoryCandidateProposal
 	var rawAttributes []byte
 	err = tx.QueryRowContext(ctx, `SELECT document_id,source_ordinal,entity_type,entity_key,field_key,proposed_value,attributes
- FROM factory_document_candidates_v65b2 WHERE tenant_id=$1 AND candidate_id=$2 FOR UPDATE`, tenant, req.CandidateID).
+ FROM factory_document_candidates_v65b2 WHERE tenant_id=$1 AND candidate_id=$2`, tenant, req.CandidateID).
 		Scan(&p.DocumentID, &p.SourceOrdinal, &p.EntityType, &p.EntityKey, &p.FieldKey, &p.Value, &rawAttributes)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "Candidate not found", 404)

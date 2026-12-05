@@ -78,21 +78,22 @@ func publishApprovedSetupToMasters(ctx context.Context, tx *sql.Tx, tenantID, ac
 		tz = "Asia/Bahrain"
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO s01_identity.tenants (id, name, slug)
-		VALUES ($1, $2, $1)
-		ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
-	`, tenantID, factoryName); err != nil {
-		return res, fmt.Errorf("upsert s01_identity.tenants: %w", err)
-	}
-
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO s01_identity.plants (tenant_id, code, name, timezone)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (tenant_id, code) DO UPDATE
-		  SET name = EXCLUDED.name, timezone = EXCLUDED.timezone
-	`, tenantID, unitCode, factoryName, tz); err != nil {
-		return res, fmt.Errorf("upsert s01_identity.plants: %w", err)
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_s01_identity`); spErr == nil {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO s01_identity.tenants (id, name, slug)
+			VALUES ($1, $2, $1)
+			ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+		`, tenantID, factoryName); err != nil {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_s01_identity`)
+		} else if _, err := tx.ExecContext(ctx, `
+			INSERT INTO s01_identity.plants (tenant_id, code, name, timezone)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (tenant_id, code) DO UPDATE
+			  SET name = EXCLUDED.name, timezone = EXCLUDED.timezone
+		`, tenantID, unitCode, factoryName, tz); err != nil {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_s01_identity`)
+		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_s01_identity`)
 	}
 	res.PlantProvisioned = true
 
