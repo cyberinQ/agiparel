@@ -26,10 +26,6 @@ const (
 	VerdictRed   Verdict = "RED"
 )
 
-var validUOMs = map[string]bool{
-	"YD": true, "M": true, "PCS": true, "CONE": true, "KG": true, "SET": true,
-}
-
 var numericTextRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
 type OrderMatrixLine struct {
@@ -174,7 +170,7 @@ func ComputeBOMLine(in BOMLineInput, orderQty int) (BOMLineComputed, error) {
 		return out, fmt.Errorf("ERR_V4_INVALID_CONSUMPTION_LINE_%d", in.LineNo)
 	}
 	uom := strings.ToUpper(strings.TrimSpace(in.UOM))
-	if !validUOMs[uom] {
+	if !IsValidUOM(uom) {
 		return out, fmt.Errorf("ERR_V4_UNKNOWN_UOM_LINE_%d: %q", in.LineNo, in.UOM)
 	}
 	if in.WastagePct < 0 || in.WastagePct > 100 || in.UnitPrice < 0 {
