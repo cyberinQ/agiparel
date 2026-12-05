@@ -702,34 +702,45 @@ function renderSizePivotMatrix(skus, details){
  elt('th','','Material #',hr);
  elt('th','','Colorway',hr);
  elt('th','','Buyer Style #',hr);
+ const gcd=(a,b)=>{a=Math.abs(a);b=Math.abs(b);while(b){const t=b;b=a%b;a=t;}return a;};
  for(const sz of sizes){
-  let ratio='';
-  for(const g of byColor.values()){const c=g.cells.get(sz);if(c?.row?.pack_ratio){ratio=c.row.pack_ratio;break;}}
-  elt('th','',ratio?`Size ${sz} (${ratio})`:`Size ${sz}`,hr);
+  elt('th','',`Size ${sz}`,hr);
  }
  elt('th','','Total Units',hr);
  elt('th','','Cartons',hr);
  elt('th','','Unit Cost',hr);
  elt('th','','Line Total',hr);
  const tbody=elt('tbody','',undefined,tbl);
+ let boxCursor=1;
  for(const g of byColor.values()){
   const tr=elt('tr','',undefined,tbody);
   elt('td','',g.material_number||'—',tr);
   elt('td','',g.color.replaceAll('_',' '),tr);
   elt('td','',g.buyer_style_no||$('style-code').value||'—',tr);
-  let rowUnits=0, rowCartons=0, hasCartonRule=false;
+  const posQtys=[];
+  let rowUnits=0, declaredCap=0;
+  for(const sz of sizes){
+   const entry=g.cells.get(sz);
+   if(!entry)continue;
+   const q=Number(entry.row.quantity)||0;
+   if(q>0){rowUnits+=q;posQtys.push(q);}
+   const ratio=entry.row.pack_ratio||'';
+   if(!declaredCap && ratio){
+    const n=Number(String(ratio).split('/')[0]);
+    if(n>0)declaredCap=n;
+   }
+  }
+  const rowGcd=posQtys.reduce((acc,v)=>gcd(acc,v),0);
+  const baseSum=rowGcd>0?Math.round(rowUnits/rowGcd):0;
+  const packCap=declaredCap>0?declaredCap:baseSum;
+  const isAssortedExact=packCap>0 && baseSum>0 && (packCap%baseSum===0) && (rowUnits%packCap===0);
+  const ratioMult=isAssortedExact?(packCap/baseSum):0;
+  let rowCartons=isAssortedExact?(rowUnits/packCap):0;
   for(const sz of sizes){
    const td=elt('td','',undefined,tr);
    const entry=g.cells.get(sz);
    if(!entry){td.textContent='—';continue;}
    const q=Number(entry.row.quantity)||0;
-   rowUnits+=q;
-   const ratio=entry.row.pack_ratio||'';
-   let ctnCount=0;
-   if(ratio.includes('/')){
-    const ctnPcs=Number(ratio.split('/')[0]);
-    if(ctnPcs>0&&q>0){ctnCount=Math.ceil(q/ctnPcs);rowCartons+=ctnCount;hasCartonRule=true;}
-   }
    const inp=elt('input','pivot-qty-input',undefined,td);
    inp.type='number';inp.min='1';inp.max='100000000';inp.value=String(entry.row.quantity??'');
    inp.addEventListener('change',()=>{
@@ -737,17 +748,25 @@ function renderSizePivotMatrix(skus, details){
     const qField=targetRow?.querySelector('[data-field="quantity"]');
     if(qField){qField.value=inp.value.trim();renderOrderSummary();}
    });
-   if(ctnCount>0)elt('small','pivot-sub',`${ctnCount.toLocaleString()} ctns (${ratio})`,td);
-  }
-  let ctnDisplay = details?.total_cases || '—';
-  if (hasCartonRule) {
-   const firstRatio = Array.from(g.cells.values()).find(e => e?.row?.pack_ratio?.includes('/'))?.row?.pack_ratio || '';
-   const pcsPerCtn = Number(firstRatio.split('/')[0]);
-   const assortedCtns = pcsPerCtn > 0 ? Math.ceil(rowUnits / pcsPerCtn) : rowCartons;
-   ctnDisplay = assortedCtns.toLocaleString('en-US');
+   if(q>0 && isAssortedExact){
+    const pcsInCtn=(q/rowGcd)*ratioMult;
+    elt('small','pivot-sub',`${pcsInCtn} / ${packCap} pcs/ctn`,td);
+   }else if(q>0 && packCap>0){
+    const solidCtns=Math.ceil(q/packCap);
+    rowCartons+=solidCtns;
+    elt('small','pivot-sub',`${solidCtns.toLocaleString()} ctns (${packCap}/ctn)`,td);
+   }
   }
   elt('td','pivot-total',rowUnits.toLocaleString('en-US'),tr);
-  elt('td','',ctnDisplay,tr);
+  const ctnTd=elt('td','',undefined,tr);
+  if(rowCartons>0){
+   const startBox=boxCursor, endBox=boxCursor+rowCartons-1;
+   boxCursor=endBox+1;
+   elt('div','',`${rowCartons.toLocaleString('en-US')} ctns`,ctnTd);
+   elt('small','pivot-sub',`Boxes ${startBox}–${endBox}`,ctnTd);
+  }else{
+   ctnTd.textContent=details?.total_cases||'—';
+  }
   elt('td','',g.unit_cost||'—',tr);
   const numericCost=Number(String(g.unit_cost||'').replace(/[^0-9.]/g,''));
   elt('td','pivot-total',numericCost>0?`$${(rowUnits*numericCost).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:(details?.total_order_value||'—'),tr);
