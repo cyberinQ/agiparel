@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/intake"
 )
 
 const intakeMaxFile = 2 << 20
@@ -30,39 +32,9 @@ const intakeMaxRows = 2000
 
 var intakeCode = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./-]*$`)
 
-type intakeSKU struct {
-	Color    string `json:"color"`
-	Size     string `json:"size"`
-	UPC      string `json:"upc"`
-	Quantity int64  `json:"quantity"`
-}
-type intakeMaterial struct {
-	SKU            string `json:"material_sku"`
-	Category       string `json:"category"`
-	Description    string `json:"description,omitempty"`
-	SupplierName   string `json:"supplier_name,omitempty"`
-	PerGarment     string `json:"per_garment"`
-	UOM            string `json:"uom"`
-	AllowanceValue string `json:"allowance_value,omitempty"`
-	AllowanceMode  string `json:"allowance_mode,omitempty"`
-	Required       string `json:"required"`
-}
-type intakeReport struct {
-	ID           string           `json:"id,omitempty"`
-	PONumber     string           `json:"po_number"`
-	StyleCode    string           `json:"style_code"`
-	OrderedQty   int64            `json:"ordered_qty"`
-	Status       string           `json:"status"`
-	Readiness    string           `json:"readiness"`
-	Origin       string           `json:"origin"`
-	SourceSHA256 string           `json:"source_sha256"`
-	POFile       string           `json:"po_filename"`
-	BOMFile      string           `json:"bom_filename"`
-	CapturedAt   *time.Time       `json:"captured_at,omitempty"`
-	SKUs         []intakeSKU      `json:"skus"`
-	Materials    []intakeMaterial `json:"materials"`
-	Holds        []string         `json:"holds"`
-}
+type intakeSKU = intake.OrderSKU
+type intakeMaterial = intake.OrderMaterial
+type intakeReport = intake.OrderReport
 
 type sourceSubmission struct {
 	Report  intakeReport
@@ -167,7 +139,7 @@ func parseIntake(poRaw, bomRaw []byte, poName, bomName string) (sourceSubmission
 			return sourceSubmission{}, errors.New("total ordered quantity exceeds 100000000")
 		}
 		r.OrderedQty += q
-		r.SKUs = append(r.SKUs, intakeSKU{row[2], row[3], row[5], q})
+		r.SKUs = append(r.SKUs, intakeSKU{Color: row[2], Size: row[3], UPC: row[5], Quantity: q})
 	}
 	seenBOM := map[string]bool{}
 	fabric := false
@@ -345,52 +317,17 @@ func (s *EdgeServer) persistIntake(ctx context.Context, tenant string, sub sourc
 }
 
 func persistIntakeInTx(ctx context.Context, tx *sql.Tx, tenant string, sub sourceSubmission) (intakeReport, bool, error) {
-	var e error
-	if _, e = tx.ExecContext(ctx, `SELECT set_config('app.current_tenant_id',$1,true)`, tenant); e != nil {
+	if _, e := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant_id',$1,true)`, tenant); e != nil {
 		return intakeReport{}, false, e
 	}
 	id, e := newOrderIntakeID()
 	if e != nil {
 		return intakeReport{}, false, e
 	}
-	res, e := tx.ExecContext(ctx, `INSERT INTO order_intakes_v5(id,tenant_id,po_number,style_code,ordered_qty,source_sha256,po_filename,bom_filename,po_original,bom_original) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (tenant_id,source_sha256) DO NOTHING`, id, tenant, sub.Report.PONumber, sub.Report.StyleCode, sub.Report.OrderedQty, sub.Report.SourceSHA256, sub.Report.POFile, sub.Report.BOMFile, sub.PO, sub.BOM)
-	if e != nil {
-		return intakeReport{}, false, e
-	}
-	n, e := res.RowsAffected()
-	if e != nil {
-		return intakeReport{}, false, e
-	}
-	if n == 0 {
-		if e = tx.QueryRowContext(ctx, `SELECT id,captured_at FROM order_intakes_v5 WHERE tenant_id=$1 AND source_sha256=$2`, tenant, sub.Report.SourceSHA256).Scan(&sub.Report.ID, &sub.Report.CapturedAt); e != nil {
-			return intakeReport{}, false, e
-		}
-		return sub.Report, true, nil
-	}
-	for i, line := range sub.Report.SKUs {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO order_intake_skus_v5(tenant_id,intake_id,line_no,color_code,size_code,upc,ordered_qty) VALUES($1,$2,$3,$4,$5,$6,$7)`, tenant, id, i+1, line.Color, line.Size, line.UPC, line.Quantity); e != nil {
-			return intakeReport{}, false, e
-		}
-	}
-	for i, line := range sub.Report.Materials {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO order_intake_bom_v5(tenant_id,intake_id,line_no,material_sku,category,qty_per_garment,uom) VALUES($1,$2,$3,$4,$5,$6,$7)`, tenant, id, i+1, line.SKU, line.Category, line.PerGarment, line.UOM); e != nil {
-			return intakeReport{}, false, e
-		}
-	}
-	now := time.Now().UTC()
-	sub.Report.ID = id
-	sub.Report.CapturedAt = &now
-	return sub.Report, false, nil
+	return intake.PersistOrderIntakeTx(ctx, tx, tenant, id, sub.Report, sub.PO, sub.BOM)
 }
 
-type intakeListRow struct {
-	ID         string    `json:"id"`
-	PONumber   string    `json:"po_number"`
-	StyleCode  string    `json:"style_code"`
-	OrderedQty int64     `json:"ordered_qty"`
-	Status     string    `json:"status"`
-	CapturedAt time.Time `json:"captured_at"`
-}
+type intakeListRow = intake.OrderListRow
 
 func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter, r *http.Request, tenant string) {
 	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -409,73 +346,13 @@ func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter
 			http.Error(w, "Invalid intake ID", 400)
 			return
 		}
-		var pof, bomf, digest string
-		var captured time.Time
-		var rep intakeReport
-		e = tx.QueryRowContext(ctx, `SELECT id,po_number,style_code,ordered_qty,status,source_sha256,po_filename,bom_filename,captured_at FROM order_intakes_v5 WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&rep.ID, &rep.PONumber, &rep.StyleCode, &rep.OrderedQty, &rep.Status, &digest, &pof, &bomf, &captured)
-		if e == sql.ErrNoRows {
+		rep, err := intake.LoadOrderIntakeDetail(ctx, tx, tenant, id)
+		if errors.Is(err, intake.ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		if e != nil {
+		if err != nil {
 			http.Error(w, "Query failed", 503)
-			return
-		}
-		rep.Readiness = "HOLD"
-		rep.Origin = "SOURCE_CSV"
-		var linked bool
-		if e = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buyer_order_handoffs_v65c1 WHERE tenant_id=$1 AND intake_id=$2)`, tenant, id).Scan(&linked); e != nil {
-			http.Error(w, "Source linkage query failed", 503)
-			return
-		}
-		if linked {
-			rep.Origin = "REVIEWED_DOCUMENT_MAPPING"
-		}
-		rep.SourceSHA256 = digest
-		rep.POFile = pof
-		rep.BOMFile = bomf
-		rep.CapturedAt = &captured
-		rep.Holds = []string{"Source data is proposed; buyer revisions and owner approvals are not verified", "Tech pack, OB, packing and shipment obligations remain unverified", "Material availability and release gates remain outstanding"}
-		rep.SKUs = []intakeSKU{}
-		rep.Materials = []intakeMaterial{}
-		rows, qe := tx.QueryContext(ctx, `SELECT color_code,size_code,upc,ordered_qty FROM order_intake_skus_v5 WHERE tenant_id=$1 AND intake_id=$2 ORDER BY line_no`, tenant, id)
-		if qe != nil {
-			http.Error(w, "SKU query failed", 503)
-			return
-		}
-		for rows.Next() {
-			var s intakeSKU
-			if e = rows.Scan(&s.Color, &s.Size, &s.UPC, &s.Quantity); e != nil {
-				break
-			}
-			rep.SKUs = append(rep.SKUs, s)
-		}
-		if e == nil {
-			e = rows.Err()
-		}
-		rows.Close()
-		if e != nil {
-			http.Error(w, "SKU rows failed", 503)
-			return
-		}
-		rows, qe = tx.QueryContext(ctx, `SELECT material_sku,category,COALESCE(description,''),COALESCE(supplier_name,''),qty_per_garment::text,uom,COALESCE(allowance_value::text,'0'),COALESCE(allowance_mode,'PCT'),(qty_per_garment*$3)::numeric(24,3)::text FROM order_intake_bom_v5 WHERE tenant_id=$1 AND intake_id=$2 ORDER BY line_no`, tenant, id, rep.OrderedQty)
-		if qe != nil {
-			http.Error(w, "BOM query failed", 503)
-			return
-		}
-		for rows.Next() {
-			var m intakeMaterial
-			if e = rows.Scan(&m.SKU, &m.Category, &m.Description, &m.SupplierName, &m.PerGarment, &m.UOM, &m.AllowanceValue, &m.AllowanceMode, &m.Required); e != nil {
-				break
-			}
-			rep.Materials = append(rep.Materials, m)
-		}
-		if e == nil {
-			e = rows.Err()
-		}
-		rows.Close()
-		if e != nil {
-			http.Error(w, "BOM rows failed", 503)
 			return
 		}
 		if e = tx.Commit(); e != nil {
@@ -485,23 +362,7 @@ func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter
 		writeIntakeJSON(w, 200, rep)
 		return
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT id,po_number,style_code,ordered_qty,status,captured_at FROM order_intakes_v5 WHERE tenant_id=$1 AND is_current=true ORDER BY captured_at DESC LIMIT 30`, tenant)
-	if e != nil {
-		http.Error(w, "Database unavailable", 503)
-		return
-	}
-	list := []intakeListRow{}
-	for rows.Next() {
-		var item intakeListRow
-		if e = rows.Scan(&item.ID, &item.PONumber, &item.StyleCode, &item.OrderedQty, &item.Status, &item.CapturedAt); e != nil {
-			break
-		}
-		list = append(list, item)
-	}
-	if e == nil {
-		e = rows.Err()
-	}
-	rows.Close()
+	list, e := intake.ListOrderIntakes(ctx, tx, tenant)
 	if e != nil {
 		http.Error(w, "Database unavailable", 503)
 		return
