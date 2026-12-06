@@ -4,13 +4,13 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/cutting"
 	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/cutting/sop2"
 )
 
@@ -79,12 +79,8 @@ func (s *EdgeServer) handleSOP2RollOverride(w http.ResponseWriter, r *http.Reque
 	}
 	in.ActorNote = actor
 
-	var dbRoll, decision string
-	err = tx.QueryRowContext(ctx, `
-		SELECT roll_id, decision
-		FROM cut_sop2_roll_inspections_v46
-		WHERE tenant_id=$1 AND id=$2::uuid`, tenant, in.InspectionID).Scan(&dbRoll, &decision)
-	if errors.Is(err, sql.ErrNoRows) || dbRoll != in.RollID {
+	dbRoll, decision, err := cutting.LookupRollInspection(ctx, tx, tenant, in.InspectionID)
+	if errors.Is(err, cutting.ErrNotFound) || dbRoll != in.RollID {
 		docJSON(w, 404, map[string]string{"error": "ROLL_INSPECTION_NOT_FOUND"})
 		return
 	}
@@ -96,11 +92,7 @@ func (s *EdgeServer) handleSOP2RollOverride(w http.ResponseWriter, r *http.Reque
 		docJSON(w, 409, map[string]string{"error": "ONLY_REJECTED_ROLLS_REQUIRE_OVERRIDE"})
 		return
 	}
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_roll_overrides_v54(tenant_id, inspection_id, roll_id, accepted_by, reason)
-		VALUES($1, $2::uuid, $3, $4, $5)
-		RETURNING id::text`, tenant, in.InspectionID, in.RollID, in.ActorNote, in.Reason).Scan(&id)
+	id, err := cutting.InsertRollOverride(ctx, tx, tenant, in.InspectionID, in.RollID, in.ActorNote, in.Reason)
 	if err != nil {
 		docJSON(w, 409, map[string]string{"error": "ROLL_OVERRIDE_ALREADY_RECORDED_OR_DB_ERROR"})
 		return
@@ -155,36 +147,13 @@ func (s *EdgeServer) handleSOP2CommitRollAllocations(w http.ResponseWriter, r *h
 	in.ActorNote = actor
 
 	for _, a := range in.Allocations {
-		// §3: Verify mandatory inspection (ACCEPTED/PASS or manual override) for shell fabric
-		var approved bool
-		_ = tx.QueryRowContext(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM cut_sop2_roll_inspections_v46 i
-				WHERE i.tenant_id=$1 AND i.roll_id=$2
-				  AND (i.decision IN ('PASS','ACCEPTED')
-				       OR EXISTS(SELECT 1 FROM cut_sop2_roll_overrides_v54 o WHERE o.tenant_id=i.tenant_id AND o.inspection_id=i.id))
-			)`, tenant, a.RollID).Scan(&approved)
-		if !approved {
+		if !cutting.IsRollApprovedForCut(ctx, tx, tenant, a.RollID) {
 			docJSON(w, 409, map[string]string{"error": "UNINSPECTED_OR_REJECTED_SHELL_ROLL:" + a.RollID})
 			return
 		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_roll_allocations_v54(
-				tenant_id, intake_id, cut_seq, roll_id, shade, usable_width_mm,
-				allocated_plies, fabric_mm, reserve_mm, end_bit_mm, allocated_by
-			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-			tenant, in.IntakeID, in.CutSeq, a.RollID, in.Shade, in.UsableWidth,
-			a.Plies, a.FabricMM, a.ReservedMM, a.EndBitMM, in.ActorNote)
-		if err != nil {
+		if err = cutting.InsertRollAllocation(ctx, tx, tenant, in.IntakeID, in.CutSeq, in.Shade, in.UsableWidth, a, in.ActorNote); err != nil {
 			docJSON(w, 409, map[string]string{"error": "ROLL_ALLOCATION_DB_CONFLICT"})
 			return
-		}
-		if a.EndBitMM > 0 {
-			_, _ = tx.ExecContext(ctx, `
-				INSERT INTO cut_sop2_remnants_v54(
-					tenant_id, roll_id, shade, remnant_kind, length_mm, disposition, target_cut_seq, recorded_by
-				) VALUES($1,$2,$3,'RESERVE',$4,'HELD_FOR_RECUT',$5,$6)`,
-				tenant, a.RollID, in.Shade, a.EndBitMM, in.CutSeq, in.ActorNote)
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -244,11 +213,7 @@ func (s *EdgeServer) handleSOP2StyleSettings(w http.ResponseWriter, r *http.Requ
 	}
 	in.ActorNote = actor
 
-	var lastVer int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(version), 0)
-		FROM cut_sop2_style_settings_v54
-		WHERE tenant_id=$1 AND style_code=$2`, tenant, in.StyleCode).Scan(&lastVer)
+	lastVer := cutting.MaxStyleSettingsVersion(ctx, tx, tenant, in.StyleCode)
 	if lastVer > 0 && !cutDraftUUID.MatchString(in.ChangeRequestID) {
 		docJSON(w, 409, map[string]string{"error": "FROZEN_STYLE_LEAD_TIME_REQUIRES_APPROVED_CHANGE_REQUEST"})
 		return
@@ -257,19 +222,12 @@ func (s *EdgeServer) handleSOP2StyleSettings(w http.ResponseWriter, r *http.Requ
 	if in.ChangeRequestID != "" {
 		crPtr = in.ChangeRequestID
 	}
-	bd, _ := json.Marshal(in.LeadBreakdown)
-	mt, _ := json.Marshal(in.MarriageTemplate)
-	uc, _ := json.Marshal(in.UncardedSmallParts)
-	op, _ := json.Marshal(in.OutsideProcessParts)
-
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_style_settings_v54(
-			tenant_id, style_code, version, lead_days, lead_breakdown,
-			marriage_template, uncarded_small_parts, outside_process_parts, change_request_id, set_by
-		) VALUES($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9::uuid, $10)
-		RETURNING id::text`,
-		tenant, in.StyleCode, lastVer+1, in.LeadDays, string(bd), string(mt), string(uc), string(op), crPtr, in.ActorNote).Scan(&id)
+	id, err := cutting.InsertStyleSettings(ctx, tx, tenant, cutting.StyleSettingsInsert{
+		StyleCode: in.StyleCode, Version: lastVer + 1, LeadDays: in.LeadDays,
+		LeadBreakdown: in.LeadBreakdown, MarriageTemplate: in.MarriageTemplate,
+		UncardedSmallParts: in.UncardedSmallParts, OutsideProcessParts: in.OutsideProcessParts,
+		ChangeRequestID: crPtr, SetBy: in.ActorNote,
+	})
 	if err != nil {
 		http.Error(w, "Style settings save failed", 503)
 		return
@@ -330,14 +288,8 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 	}
 	in.ActorNote = actor
 
-	var targetID string
-	var targetVer int
-	err = tx.QueryRowContext(ctx, `
-		SELECT id::text, version
-		FROM cut_sop2_target_versions_v46
-		WHERE tenant_id=$1 AND intake_id=$2
-		ORDER BY version DESC LIMIT 1`, tenant, in.IntakeID).Scan(&targetID, &targetVer)
-	if errors.Is(err, sql.ErrNoRows) {
+	targetID, targetVer, err := cutting.LatestTargetVersion(ctx, tx, tenant, in.IntakeID)
+	if errors.Is(err, cutting.ErrNotFound) {
 		docJSON(w, 409, map[string]string{"error": "PO_TARGETS_MUST_BE_FROZEN_FIRST"})
 		return
 	}
@@ -345,38 +297,17 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Target lookup failed", 503)
 		return
 	}
-	var lastPlanVer int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(plan_version), 0)
-		FROM cut_sop2_plan_cuts_v54
-		WHERE tenant_id=$1 AND intake_id=$2`, tenant, in.IntakeID).Scan(&lastPlanVer)
+	lastPlanVer := cutting.MaxCutPlanVersion(ctx, tx, tenant, in.IntakeID)
 	if lastPlanVer > 0 && !cutDraftUUID.MatchString(in.ChangeRequestID) {
 		docJSON(w, 409, map[string]string{"error": "FROZEN_CUT_PLAN_CHANGE_REQUIRES_APPROVED_CHANGE_REQUEST"})
 		return
 	}
 
-	frozenTargets := map[string]int64{}
-	requiredColours := map[string]bool{}
-	tRows, err := tx.QueryContext(ctx, `
-		SELECT color_code, size_code, frozen_target
-		FROM cut_sop2_target_skus_v46
-		WHERE tenant_id=$1 AND target_id=$2::uuid`, tenant, targetID)
+	frozenTargets, requiredColours, err := cutting.LoadFrozenTargetSKUs(ctx, tx, tenant, targetID)
 	if err != nil {
 		http.Error(w, "Target SKU query failed", 503)
 		return
 	}
-	for tRows.Next() {
-		var c, z string
-		var qty int64
-		if err = tRows.Scan(&c, &z, &qty); err != nil {
-			tRows.Close()
-			http.Error(w, "Scan error", 503)
-			return
-		}
-		frozenTargets[c+"\x00"+z] = qty
-		requiredColours[c] = true
-	}
-	tRows.Close()
 
 	plannedTotals := map[string]int64{}
 	coveredColours := map[string]bool{}
@@ -393,12 +324,8 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 			plannedTotals[c.ColourCode+"\x00"+sz] += int64(c.Plies)
 		}
 		planInputs = append(planInputs, sop2.PlannedCutInput{
-			ColourCode:      c.ColourCode,
-			CutSeq:          c.CutSeq,
-			Plies:           c.Plies,
-			BundleMinPcs:    c.BundleMinPcs,
-			BundleMaxPcs:    c.BundleMaxPcs,
-			OrderedSizesL2R: c.OrderedSizesL2R,
+			ColourCode: c.ColourCode, CutSeq: c.CutSeq, Plies: c.Plies,
+			BundleMinPcs: c.BundleMinPcs, BundleMaxPcs: c.BundleMaxPcs, OrderedSizesL2R: c.OrderedSizesL2R,
 		})
 	}
 	if len(coveredColours) != len(requiredColours) {
@@ -428,6 +355,7 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 		bStart, bEnd int
 	}
 	spans := map[int]*cutSpan{}
+	bundleRows := make([]cutting.BundleAllocationRow, 0, len(allocs))
 	for _, a := range allocs {
 		sp, ok := spans[a.CutSeq]
 		if !ok {
@@ -447,40 +375,30 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 				sp.bEnd = a.BundleNo
 			}
 		}
+		bundleRows = append(bundleRows, cutting.BundleAllocationRow{
+			IntakeID: in.IntakeID, PlanVersion: nextPlanVer, CutSeq: a.CutSeq,
+			ColourCode: a.ColourCode, MarkerPosition: a.MarkerPosition, SizeCode: a.SizeCode,
+			BundleNo: a.BundleNo, PlyStart: a.PlyStart, PlyEnd: a.PlyEnd,
+			GarmentStart: a.GarmentStart, GarmentEnd: a.GarmentEnd, QuantityPcs: a.Quantity,
+		})
 	}
 
+	cutRows := make([]cutting.PlanCutRow, 0, len(in.Cuts))
 	for _, c := range in.Cuts {
-		posJSON, _ := json.Marshal(c.OrderedSizesL2R)
 		sp := spans[c.CutSeq]
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_plan_cuts_v54(
-				tenant_id, intake_id, target_version, plan_version, colour_code, cut_seq,
-				marker_id, marker_length_mm, usable_width_mm, marker_positions, planned_plies,
-				bundle_min_pcs, bundle_max_pcs, reserve_length_mm,
-				garment_no_start, garment_no_end, bundle_no_start, bundle_no_end,
-				change_request_id, frozen_by
-			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16,$17,$18,$19::uuid,$20)`,
-			tenant, in.IntakeID, targetVer, nextPlanVer, c.ColourCode, c.CutSeq,
-			c.MarkerID, c.MarkerLengthMM, c.UsableWidthMM, string(posJSON), c.Plies,
-			c.BundleMinPcs, c.BundleMaxPcs, c.ReserveLengthMM,
-			sp.gStart, sp.gEnd, sp.bStart, sp.bEnd, crPtr, in.ActorNote)
-		if err != nil {
-			http.Error(w, "Cut plan insert failed", 503)
-			return
-		}
+		cutRows = append(cutRows, cutting.PlanCutRow{
+			IntakeID: in.IntakeID, TargetVersion: targetVer, PlanVersion: nextPlanVer,
+			ColourCode: c.ColourCode, CutSeq: c.CutSeq, MarkerID: c.MarkerID,
+			MarkerLengthMM: c.MarkerLengthMM, UsableWidthMM: c.UsableWidthMM,
+			OrderedSizesL2R: c.OrderedSizesL2R, Plies: c.Plies,
+			BundleMinPcs: c.BundleMinPcs, BundleMaxPcs: c.BundleMaxPcs,
+			ReserveLengthMM: c.ReserveLengthMM, GarmentStart: sp.gStart, GarmentEnd: sp.gEnd,
+			BundleStart: sp.bStart, BundleEnd: sp.bEnd, ChangeRequestID: crPtr, FrozenBy: in.ActorNote,
+		})
 	}
-	for _, a := range allocs {
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_bundle_allocations_v54(
-				tenant_id, intake_id, plan_version, cut_seq, colour_code, marker_position,
-				size_code, bundle_no, ply_start, ply_end, garment_no_start, garment_no_end, quantity_pcs
-			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-			tenant, in.IntakeID, nextPlanVer, a.CutSeq, a.ColourCode, a.MarkerPosition,
-			a.SizeCode, a.BundleNo, a.PlyStart, a.PlyEnd, a.GarmentStart, a.GarmentEnd, a.Quantity)
-		if err != nil {
-			http.Error(w, "Bundle allocation insert failed", 503)
-			return
-		}
+	if err = cutting.InsertCutPlanAndBundles(ctx, tx, tenant, cutRows, bundleRows); err != nil {
+		http.Error(w, "Cut plan insert failed", 503)
+		return
 	}
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", 503)
@@ -535,23 +453,11 @@ func (s *EdgeServer) handleSOP2PersistSchedule(w http.ResponseWriter, r *http.Re
 	}
 	in.ActorNote = actor
 
-	var ver int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(version), 0)
-		FROM cut_sop2_schedule_versions_v46
-		WHERE tenant_id=$1 AND COALESCE(plan_date, factory_date)=$2::date`, tenant, in.PlanDate).Scan(&ver)
-	itemsRaw, _ := json.Marshal(in.Items)
-	h := sop2Hash(in)
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_schedule_versions_v46(
-			tenant_id, factory_date, plan_date, version, sewing_plan_version, source_sewing_plan_sha256,
-			style_lead_version, daily_capacity_minutes, capacity_snapshot_sha256, accepted_plan, items,
-			status, request_key, request_sha256, actor_note, created_by
-		) VALUES($1, $2::date, $2::date, $3, $4, $8, $5, $6, $8, $7::jsonb, $7::jsonb, 'FROZEN', $9, $8, $10, $10)
-		RETURNING id::text`,
-		tenant, in.PlanDate, ver+1, in.SewingPlanVersion, in.StyleLeadVersion,
-		in.DailyCapacityPcs, string(itemsRaw), h, in.RequestKey, in.ActorNote).Scan(&id)
+	id, ver, err := cutting.InsertFrozenSchedule(ctx, tx, tenant, cutting.ScheduleInsert{
+		PlanDate: in.PlanDate, SewingPlanVersion: in.SewingPlanVersion, StyleLeadVersion: in.StyleLeadVersion,
+		DailyCapacityPcs: in.DailyCapacityPcs, Items: in.Items, Hash: sop2Hash(in),
+		RequestKey: in.RequestKey, ActorNote: in.ActorNote,
+	})
 	if err != nil {
 		http.Error(w, "Daily schedule freeze failed", 503)
 		return
@@ -560,7 +466,7 @@ func (s *EdgeServer) handleSOP2PersistSchedule(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Commit failed", 503)
 		return
 	}
-	docJSON(w, 201, map[string]any{"id": id, "plan_date": in.PlanDate, "version": ver + 1, "frozen": true})
+	docJSON(w, 201, map[string]any{"id": id, "plan_date": in.PlanDate, "version": ver, "frozen": true})
 }
 
 func (s *EdgeServer) handleSOP2NFCPool(w http.ResponseWriter, r *http.Request) {
@@ -601,12 +507,8 @@ func (s *EdgeServer) handleSOP2NFCPool(w http.ResponseWriter, r *http.Request) {
 	}
 	in.ActorNote = actor
 
-	var latestStatus string
-	err = tx.QueryRowContext(ctx, `
-		SELECT status FROM cut_sop2_nfc_pool_events_v54
-		WHERE tenant_id=$1 AND nfc_uid=$2
-		ORDER BY created_at DESC LIMIT 1`, tenant, in.NFCUID).Scan(&latestStatus)
-	if err == nil && (latestStatus == "FAULTY" || (in.Action == "LINK" && latestStatus != "AVAILABLE" && latestStatus != "RETURNED_TO_CUTTING")) {
+	if latestStatus, found := cutting.LatestNFCCardStatus(ctx, tx, tenant, in.NFCUID); found &&
+		(latestStatus == "FAULTY" || (in.Action == "LINK" && latestStatus != "AVAILABLE" && latestStatus != "RETURNED_TO_CUTTING")) {
 		docJSON(w, 409, map[string]string{"error": "NFC_CARD_NOT_AVAILABLE_OR_FAULTY:" + latestStatus})
 		return
 	}
@@ -626,22 +528,12 @@ func (s *EdgeServer) handleSOP2NFCPool(w http.ResponseWriter, r *http.Request) {
 			docJSON(w, 400, map[string]string{"error": "REPLACED_UID_REQUIRED"})
 			return
 		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_nfc_pool_events_v54(tenant_id, nfc_uid, status, sub_bundle_code, actor_id, note)
-			VALUES($1, $2, 'FAULTY', $3, $4, 'Marked faulty during card replacement')`,
-			tenant, in.ReplacedUID, in.SubBundleCode, in.ActorNote)
-		if err != nil {
+		if err = cutting.MarkNFCCardFaulty(ctx, tx, tenant, in.ReplacedUID, in.SubBundleCode, in.ActorNote); err != nil {
 			http.Error(w, "Faulty card log failed", 503)
 			return
 		}
 	}
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_nfc_pool_events_v54(
-			tenant_id, nfc_uid, status, sub_bundle_code, replaced_uid, line_id, challan_no, actor_id
-		) VALUES($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id::text`,
-		tenant, in.NFCUID, nextStatus, in.SubBundleCode, in.ReplacedUID, in.LineID, in.ChallanNo, in.ActorNote).Scan(&id)
+	id, err := cutting.InsertNFCPoolEvent(ctx, tx, tenant, in.NFCUID, nextStatus, in.SubBundleCode, in.ReplacedUID, in.LineID, in.ChallanNo, in.ActorNote)
 	if err != nil {
 		http.Error(w, "NFC event save failed", 503)
 		return
@@ -692,14 +584,7 @@ func (s *EdgeServer) handleSOP2NFCHandovers(w http.ResponseWriter, r *http.Reque
 	}
 	in.CuttingReceiverBy = actor
 
-	var id string
-	var deltaCards, deltaUHF int
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_nfc_handovers_v55(
-			tenant_id, line_id, issued_cards, returned_cards, issued_uhf, returned_uhf, line_handover_by, cutting_receiver_by
-		) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-		RETURNING id::text, delta_cards, delta_uhf`,
-		tenant, in.LineID, in.IssuedCards, in.ReturnedCards, in.IssuedUHF, in.ReturnedUHF, in.LineHandoverBy, in.CuttingReceiverBy).Scan(&id, &deltaCards, &deltaUHF)
+	id, deltaCards, deltaUHF, err := cutting.InsertNFCHandover(ctx, tx, tenant, in.LineID, in.IssuedCards, in.ReturnedCards, in.IssuedUHF, in.ReturnedUHF, in.LineHandoverBy, in.CuttingReceiverBy)
 	if err != nil {
 		http.Error(w, "NFC handover record failed", 503)
 		return
@@ -752,11 +637,7 @@ func (s *EdgeServer) handleSOP2ConfirmMarriages(w http.ResponseWriter, r *http.R
 		if a > b {
 			a, b = b, a
 		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_marriage_edges_v46(tenant_id, draft_id, label_left, label_right, family_key)
-			VALUES($1,$2::uuid,$3,$4,$5) ON CONFLICT DO NOTHING`,
-			tenant, in.DraftID, a, b, in.FamilyKey)
-		if err != nil {
+		if err = cutting.InsertMarriageEdge(ctx, tx, tenant, in.DraftID, a, b, in.FamilyKey); err != nil {
 			http.Error(w, "Marriage insert failed", 503)
 			return
 		}
@@ -801,12 +682,13 @@ func (s *EdgeServer) handleSOP2SewingJoin(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var label1, label2 string
-	if err = tx.QueryRowContext(ctx, `SELECT sub_bundle_code FROM cut_sop2_nfc_pool_events_v54 WHERE tenant_id=$1 AND nfc_uid=$2 AND status='BOUND' ORDER BY created_at DESC LIMIT 1`, tenant, in.FirstNFCUID).Scan(&label1); err != nil {
+	label1, err := cutting.FindBoundSubBundle(ctx, tx, tenant, in.FirstNFCUID)
+	if err != nil {
 		docJSON(w, 409, map[string]string{"error": "FIRST_CARD_NOT_BOUND"})
 		return
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT sub_bundle_code FROM cut_sop2_nfc_pool_events_v54 WHERE tenant_id=$1 AND nfc_uid=$2 AND status='BOUND' ORDER BY created_at DESC LIMIT 1`, tenant, in.SecondNFCUID).Scan(&label2); err != nil {
+	label2, err := cutting.FindBoundSubBundle(ctx, tx, tenant, in.SecondNFCUID)
+	if err != nil {
 		docJSON(w, 409, map[string]string{"error": "SECOND_CARD_NOT_BOUND"})
 		return
 	}
@@ -814,22 +696,11 @@ func (s *EdgeServer) handleSOP2SewingJoin(w http.ResponseWriter, r *http.Request
 	if a > b {
 		a, b = b, a
 	}
-	var married bool
-	_ = tx.QueryRowContext(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM cut_sop2_marriage_edges_v46
-			WHERE tenant_id=$1 AND draft_id=$2::uuid AND label_left=$3 AND label_right=$4
-		)`, tenant, in.DraftID, a, b).Scan(&married)
-	if !married {
+	if !cutting.IsMarriageEdgeConfirmed(ctx, tx, tenant, in.DraftID, a, b) {
 		docJSON(w, 409, map[string]string{"error": "MARRIAGE_NOT_CONFIRMED_OR_WRONG_FAMILY"})
 		return
 	}
-	// §7.6: Second card tapped is released to the collection box; first card continues for joined sub-bundle.
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO cut_sop2_nfc_pool_events_v54(tenant_id, nfc_uid, status, sub_bundle_code, actor_id, note)
-		VALUES($1,$2,'RELEASED_TO_BOX',$3,$4,'Released after verified sewing marriage join')`,
-		tenant, in.SecondNFCUID, label2, in.ActorNote)
-	if err != nil {
+	if err = cutting.ReleaseNFCCardToBox(ctx, tx, tenant, in.SecondNFCUID, label2, in.ActorNote); err != nil {
 		http.Error(w, "Card release failed", 503)
 		return
 	}
@@ -876,14 +747,7 @@ func (s *EdgeServer) handleSOP2LineStock(w http.ResponseWriter, r *http.Request)
 	}
 	in.ActorNote = actor
 
-	colour := nonEmptyOr(in.ColourCode, "ALL")
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO cut_sop2_line_stock_v55(tenant_id, line_id, intake_id, colour_code, min_stock_pcs, available_pcs, updated_by)
-		VALUES($1,$2,$3,$4,$5,0,$6)
-		ON CONFLICT (tenant_id, line_id, intake_id, colour_code) DO UPDATE SET
-			min_stock_pcs=EXCLUDED.min_stock_pcs, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-		tenant, in.LineID, in.IntakeID, colour, in.MinStockPcs, in.ActorNote)
-	if err != nil {
+	if err = cutting.UpsertLineStockMin(ctx, tx, tenant, in.LineID, in.IntakeID, nonEmptyOr(in.ColourCode, "ALL"), in.MinStockPcs, in.ActorNote); err != nil {
 		http.Error(w, "Line stock save failed", 503)
 		return
 	}
@@ -938,12 +802,7 @@ func (s *EdgeServer) handleSOP2BundleIssues(w http.ResponseWriter, r *http.Reque
 		audit, err := sop2.VerifyFamily(in.SubBundles, in.Marriage, in.Scanned)
 		marriageConfirmed := true
 		if cutDraftUUID.MatchString(in.DraftID) && len(in.Marriage) > 0 {
-			var confirmedEdges int
-			_ = tx.QueryRowContext(ctx, `
-				SELECT COUNT(*)::int FROM cut_sop2_marriage_edges_v46
-				WHERE tenant_id=$1 AND draft_id=$2::uuid AND family_key=$3`,
-				tenant, in.DraftID, in.FamilyID).Scan(&confirmedEdges)
-			marriageConfirmed = confirmedEdges >= len(in.Marriage)
+			marriageConfirmed = cutting.CountConfirmedMarriageEdges(ctx, tx, tenant, in.DraftID, in.FamilyID) >= len(in.Marriage)
 		}
 		if err != nil || !audit.Complete || !audit.ValidMarriage || !marriageConfirmed {
 			reason := "INCOMPLETE_BUNDLE_OR_UNCONFIRMED_MARRIAGE"
@@ -954,11 +813,7 @@ func (s *EdgeServer) handleSOP2BundleIssues(w http.ResponseWriter, r *http.Reque
 			} else if !marriageConfirmed {
 				reason = "MARRIAGE_NOT_CONFIRMED_AT_BUNDLING_DESK"
 			}
-			_, _ = tx.ExecContext(ctx, `
-				INSERT INTO cut_sop2_bundle_issues_v54(
-					tenant_id, intake_id, family_id, bundle_no, sewing_line_id, pieces_issued, event_kind, reason, actor_id
-				) VALUES($1,$2,$3,$4,$5,$6,'BLOCKED',$7,$8)`,
-				tenant, in.IntakeID, in.FamilyID, in.BundleNo, in.SewingLineID, maxInt(in.PiecesIssued, 1), reason, in.ActorNote)
+			_, _ = cutting.InsertBundleIssueEvent(ctx, tx, tenant, in.IntakeID, in.FamilyID, in.BundleNo, in.SewingLineID, maxInt(in.PiecesIssued, 1), "BLOCKED", reason, in.ActorNote)
 			_ = tx.Commit()
 			docJSON(w, 409, map[string]any{"error": "BUNDLE_ISSUE_BLOCKED", "reason": reason, "audit": audit})
 			return
@@ -970,35 +825,12 @@ func (s *EdgeServer) handleSOP2BundleIssues(w http.ResponseWriter, r *http.Reque
 		docJSON(w, 400, map[string]string{"error": "INVALID_BUNDLE_ISSUE_ACTION"})
 		return
 	}
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_bundle_issues_v54(
-			tenant_id, intake_id, family_id, bundle_no, sewing_line_id, pieces_issued, event_kind, reason, actor_id
-		) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		RETURNING id::text`,
-		tenant, in.IntakeID, in.FamilyID, in.BundleNo, in.SewingLineID, in.PiecesIssued, kind, in.Reason, in.ActorNote).Scan(&id)
+	id, err := cutting.InsertBundleIssueEvent(ctx, tx, tenant, in.IntakeID, in.FamilyID, in.BundleNo, in.SewingLineID, in.PiecesIssued, kind, in.Reason, in.ActorNote)
 	if err != nil {
 		http.Error(w, "Bundle issue event failed", 503)
 		return
 	}
-
-	// §8: Automatically update sewing line's cut stock on ISSUED, and reverse on DISPUTED
-	colour := nonEmptyOr(in.ColourCode, "ALL")
-	if kind == "ISSUED" {
-		_, _ = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_line_stock_v55(tenant_id, line_id, intake_id, colour_code, available_pcs, updated_by)
-			VALUES($1,$2,$3,$4,$5,$6)
-			ON CONFLICT (tenant_id, line_id, intake_id, colour_code) DO UPDATE SET
-				available_pcs = cut_sop2_line_stock_v55.available_pcs + EXCLUDED.available_pcs,
-				updated_by = EXCLUDED.updated_by, updated_at = now()`,
-			tenant, in.SewingLineID, in.IntakeID, colour, in.PiecesIssued, in.ActorNote)
-	} else if kind == "DISPUTED" {
-		_, _ = tx.ExecContext(ctx, `
-			UPDATE cut_sop2_line_stock_v55
-			SET available_pcs = GREATEST(0, available_pcs - $5), updated_by = $6, updated_at = now()
-			WHERE tenant_id=$1 AND line_id=$2 AND intake_id=$3 AND colour_code=$4`,
-			tenant, in.SewingLineID, in.IntakeID, colour, in.PiecesIssued, in.ActorNote)
-	}
+	cutting.AdjustLineStockOnBundleEvent(ctx, tx, tenant, in.SewingLineID, in.IntakeID, nonEmptyOr(in.ColourCode, "ALL"), in.PiecesIssued, kind, in.ActorNote)
 
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", 503)
@@ -1044,15 +876,7 @@ func (s *EdgeServer) handleSOP2Recuts(w http.ResponseWriter, r *http.Request) {
 	}
 	in.ActorNote = actor
 
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_recuts_v54(
-			tenant_id, intake_id, sub_bundle_code, garment_no, part_code,
-			original_roll_id, reserve_roll_id, shade, used_mm, approved_by
-		) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-		RETURNING id::text`,
-		tenant, in.IntakeID, in.SubBundleCode, in.GarmentNo, in.PartCode,
-		in.Recut.OriginalRollID, in.Recut.ReserveRollID, in.Recut.OriginalShade, in.Recut.NeededMM, in.ActorNote).Scan(&id)
+	id, err := cutting.InsertRecutApproval(ctx, tx, tenant, in.IntakeID, in.SubBundleCode, in.GarmentNo, in.PartCode, in.Recut, in.ActorNote)
 	if err != nil {
 		http.Error(w, "Recut approval save failed", 503)
 		return
@@ -1106,17 +930,7 @@ func (s *EdgeServer) handleSOP2PersistReconcile(w http.ResponseWriter, r *http.R
 	if cutDraftUUID.MatchString(in.SpreadID) {
 		spreadPtr = in.SpreadID
 	}
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_material_reconciliations_v46(
-			tenant_id, spread_id, intake_id, cut_no, issued_mm, plies_mm, reserve_used_mm,
-			short_lays_mm, reserve_returned_mm, endbits_mm, defects_mm,
-			request_key, actor_note, recorded_by
-		) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)
-		RETURNING id::text`,
-		tenant, spreadPtr, in.IntakeID, in.CutNo, in.Balance.IssuedMM, in.Balance.PliesMM,
-		in.Balance.ReserveUsedMM, in.Balance.ShortLaysMM, in.Balance.ReserveReturnedMM,
-		in.Balance.EndBitsMM, in.Balance.DefectCutoutsMM, in.RequestKey, in.ActorNote).Scan(&id)
+	id, err := cutting.InsertMaterialReconciliation(ctx, tx, tenant, spreadPtr, in.IntakeID, in.CutNo, in.Balance, in.RequestKey, in.ActorNote)
 	if err != nil {
 		http.Error(w, "Reconciliation persist failed", 503)
 		return
@@ -1173,20 +987,11 @@ func (s *EdgeServer) handleSOP2ChangeRequests(w http.ResponseWriter, r *http.Req
 			docJSON(w, 400, map[string]string{"error": "CHANGE_REQUEST_REQUIRES_AFFECTED_ROLES_AND_REASON"})
 			return
 		}
-		imp, _ := json.Marshal(in.Impact)
-		roles, _ := json.Marshal(in.AffectedRoles)
-		prop, _ := json.Marshal(in.ProposedPayload)
-		h := sop2Hash(in.ProposedPayload)
-		var id string
-		err = tx.QueryRowContext(ctx, `
-			INSERT INTO cut_sop2_change_requests_v46(
-				tenant_id, intake_id, plan_kind, resource_type, target_ref, resource_id,
-				reason, reason_code, impact, affected_roles, required_roles,
-				proposed_payload, proposed_payload_sha256, status, request_key, requested_by
-			) VALUES($1,$2,$3,$3,$4,$4,$5,$5,$6::jsonb,$7::jsonb,$7::jsonb,$8::jsonb,$9,'PENDING',$10,$11)
-			RETURNING id::text`,
-			tenant, in.IntakeID, in.PlanKind, in.TargetRef, in.Reason,
-			string(imp), string(roles), string(prop), h, in.RequestKey, in.ActorNote).Scan(&id)
+		id, err := cutting.InsertChangeRequest(ctx, tx, tenant, cutting.ChangeRequestInsert{
+			IntakeID: in.IntakeID, PlanKind: in.PlanKind, TargetRef: in.TargetRef, Reason: in.Reason,
+			Impact: in.Impact, AffectedRoles: in.AffectedRoles, ProposedPayload: in.ProposedPayload,
+			PayloadHash: sop2Hash(in.ProposedPayload), RequestKey: in.RequestKey, RequestedBy: in.ActorNote,
+		})
 		if err != nil {
 			http.Error(w, "Change request insert failed", 503)
 			return
@@ -1204,33 +1009,17 @@ func (s *EdgeServer) handleSOP2ChangeRequests(w http.ResponseWriter, r *http.Req
 			docJSON(w, 400, map[string]string{"error": "CHANGE_APPROVAL_INVALID"})
 			return
 		}
-		var rolesRaw []byte
-		err = tx.QueryRowContext(ctx, `
-			SELECT affected_roles FROM cut_sop2_change_requests_v46
-			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, in.ChangeRequestID).Scan(&rolesRaw)
+		required, err := cutting.LoadChangeRequestRoles(ctx, tx, tenant, in.ChangeRequestID)
 		if err != nil {
 			docJSON(w, 404, map[string]string{"error": "CHANGE_REQUEST_NOT_FOUND"})
 			return
 		}
 		proofID := sop2Hash(map[string]any{"cr": in.ChangeRequestID, "role": in.ApproverRole, "actor": in.ActorNote})
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_change_approvals_v46(
-				tenant_id, change_id, change_request_id, role, role_code,
-				decision, note, actor_subject, approved_by, proof_id
-			) VALUES($1, $2::uuid, $2::uuid, $3, $3, $4, $5, $6, $6, $7)`,
-			tenant, in.ChangeRequestID, in.ApproverRole, in.Decision, in.Reason, in.ActorNote, proofID)
+		approvedCount, err := cutting.RecordChangeApproval(ctx, tx, tenant, in.ChangeRequestID, in.ApproverRole, in.Decision, in.Reason, in.ActorNote, proofID)
 		if err != nil {
 			docJSON(w, 409, map[string]string{"error": "DUPLICATE_ROLE_APPROVAL_OR_DB_ERROR"})
 			return
 		}
-		var required []string
-		_ = json.Unmarshal(rolesRaw, &required)
-		var approvedCount int
-		_ = tx.QueryRowContext(ctx, `
-			SELECT COUNT(DISTINCT role_code)::int
-			FROM cut_sop2_change_approvals_v46
-			WHERE tenant_id=$1 AND change_request_id=$2::uuid AND decision='APPROVED'`,
-			tenant, in.ChangeRequestID).Scan(&approvedCount)
 		allApproved := in.Decision == "APPROVED" && approvedCount >= len(required)
 		newStatus := "PENDING"
 		if in.Decision == "REJECTED" {
@@ -1238,9 +1027,7 @@ func (s *EdgeServer) handleSOP2ChangeRequests(w http.ResponseWriter, r *http.Req
 		} else if allApproved {
 			newStatus = "APPROVED"
 		}
-		_, _ = tx.ExecContext(ctx, `
-			UPDATE cut_sop2_change_requests_v46 SET status=$3
-			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, in.ChangeRequestID, newStatus)
+		cutting.UpdateChangeRequestStatus(ctx, tx, tenant, in.ChangeRequestID, newStatus)
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Commit failed", 503)
 			return
@@ -1298,17 +1085,7 @@ func (s *EdgeServer) handleSOP2SewingPlanChanged(w http.ResponseWriter, r *http.
 	}
 	in.ActorNote = actor
 
-	rolesJSON, _ := json.Marshal(roles)
-	h := sop2Hash(in)
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_change_requests_v46(
-			tenant_id, intake_id, plan_kind, resource_type, target_ref, resource_id,
-			reason, reason_code, affected_roles, required_roles,
-			proposed_payload_sha256, status, request_key, requested_by
-		) VALUES($1,$2,'SEWING_PLAN','SEWING_PLAN',$2,$2,$3,'SEWING_PLAN_CHANGED',$4::jsonb,$4::jsonb,$5,'PENDING',$6,$7)
-		RETURNING id::text`,
-		tenant, in.IntakeID, in.Reason, string(rolesJSON), h, in.RequestKey, nonEmptyOr(in.ActorNote, "planning_system")).Scan(&id)
+	id, err := cutting.InsertSewingPlanChangeCascade(ctx, tx, tenant, in.IntakeID, in.Reason, roles, sop2Hash(in), in.RequestKey, nonEmptyOr(in.ActorNote, "planning_system"))
 	if err != nil {
 		http.Error(w, "Sewing change cascade insert failed", 503)
 		return
