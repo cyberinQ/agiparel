@@ -168,8 +168,13 @@ func LoadOrderSourceForCut(ctx context.Context, tx *sql.Tx, tenant, intakeID str
 func ListProposedOrdersForCut(ctx context.Context, tx *sql.Tx, tenant string) ([]OrderOption, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, po_number, style_code, ordered_qty, status
-		FROM order_intakes_v5
-		WHERE tenant_id=$1 AND is_current=true AND status='PROPOSED'
+		FROM (
+			SELECT DISTINCT ON (po_number, style_code)
+			       id, po_number, style_code, ordered_qty, status, captured_at
+			FROM order_intakes_v5
+			WHERE tenant_id=$1 AND status='PROPOSED'
+			ORDER BY po_number, style_code, captured_at DESC, id DESC
+		) latest
 		ORDER BY captured_at DESC, id DESC LIMIT 100`, tenant)
 	if err != nil {
 		return nil, err

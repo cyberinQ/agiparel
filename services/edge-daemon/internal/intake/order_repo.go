@@ -186,8 +186,13 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 func ListOrderIntakes(ctx context.Context, tx *sql.Tx, tenant string) ([]OrderListRow, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, po_number, style_code, ordered_qty, status, captured_at
-		FROM order_intakes_v5
-		WHERE tenant_id=$1 AND is_current=true
+		FROM (
+			SELECT DISTINCT ON (po_number, style_code)
+			       id, po_number, style_code, ordered_qty, status, captured_at
+			FROM order_intakes_v5
+			WHERE tenant_id=$1
+			ORDER BY po_number, style_code, captured_at DESC, id DESC
+		) latest
 		ORDER BY captured_at DESC LIMIT 30`, tenant)
 	if err != nil {
 		return nil, err
