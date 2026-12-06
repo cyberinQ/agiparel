@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/cutting"
 )
 
 const cutSpreadHold = "REPORTED_PENDING_INDEPENDENT_VERIFICATION"
@@ -91,14 +93,13 @@ func (s *EdgeServer) handleCuttingSpreads(w http.ResponseWriter, r *http.Request
 }
 
 func loadCutDraftForSpread(ctx context.Context, tx *sql.Tx, tenant, draftID string) (cutDraftReport, error) {
-	var raw []byte
-	var sha string
-	e := tx.QueryRowContext(ctx, `SELECT s.snapshot,s.snapshot_sha256 FROM cut_lay_snapshots_v8 s WHERE s.tenant_id=$1 AND s.lay_draft_id=$2::uuid`, tenant, draftID).Scan(&raw, &sha)
+	raw, sha, e := cutting.LoadLaySnapshot(ctx, tx, tenant, draftID)
 	if e != nil {
 		return cutDraftReport{}, e
 	}
 	return decodeCutSnapshot(raw, sha)
 }
+
 func (s *EdgeServer) saveCuttingSpread(ctx context.Context, tenant string, v cutSpreadInput) (cutSpreadReceipt, bool, error) {
 	var zero cutSpreadReceipt
 	if e := validateCutSpread(v); e != nil {
@@ -109,45 +110,39 @@ func (s *EdgeServer) saveCuttingSpread(ctx context.Context, tenant string, v cut
 		return zero, false, e
 	}
 	defer tx.Rollback()
-	// Same per-order lock as the 08A draft writer. The lock prevents revisions
-	// racing with the attribution transaction.
-	var intakeID string
-	var cutNo, latest int
-	var po, fabric, shade string
-	e = tx.QueryRowContext(ctx, `SELECT d.intake_id,d.cut_no,o.po_number,d.fabric_sku,d.shade_band FROM cut_lay_drafts_v8 d JOIN order_intakes_v5 o ON o.tenant_id=d.tenant_id AND o.id=d.intake_id WHERE d.tenant_id=$1 AND d.id=$2::uuid`, tenant, v.DraftID).Scan(&intakeID, &cutNo, &po, &fabric, &shade)
-	if errors.Is(e, sql.ErrNoRows) {
+	hdr, e := cutting.LoadDraftHeaderForSpread(ctx, tx, tenant, v.DraftID)
+	if errors.Is(e, cutting.ErrNotFound) {
 		return zero, false, errors.New("ERR_CUT_DRAFT_NOT_FOUND")
 	}
 	if e != nil {
 		return zero, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, "CUT08A:"+intakeID); e != nil {
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, "CUT08A:"+hdr.IntakeID); e != nil {
 		return zero, false, e
 	}
-	// Serialize all issue allocations across drafts, including concurrent
-	// operators, without relying on client-side counts or UI session state.
-	// Advisory key is tenant-scoped; it also avoids scans racing the readback.
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, tenant, "CUT08B:ISSUE_ALLOCATIONS"); e != nil {
 		return zero, false, e
 	}
 	hash := cutSpreadInputHash(v)
-	var receipt cutSpreadReceipt
-	var storedHash string
-	e = tx.QueryRowContext(ctx, `SELECT id::text,lay_draft_id::text,request_key,input_sha256,reported_actual_plies,measured_marker_length_mm,reported_consumption_mm,draft_snapshot_sha256,state,created_at::text FROM cut_spread_reports_v8 WHERE tenant_id=$1 AND request_key=$2`, tenant, v.RequestKey).Scan(&receipt.ReportID, &receipt.DraftID, &receipt.RequestKey, &storedHash, &receipt.ActualPlies, &receipt.MeasuredMarkerLengthMM, &receipt.ConsumptionMM, &receipt.SnapshotSHA, &receipt.State, &receipt.CreatedAt)
-	if e == nil {
-		if storedHash != hash {
+	replayRow, found, e := cutting.FindSpreadReplay(ctx, tx, tenant, v.RequestKey)
+	if e != nil {
+		return zero, false, e
+	}
+	if found {
+		if replayRow.InputSHA256 != hash {
 			return zero, false, errors.New("ERR_CUT_SPREAD_REQUEST_KEY_REUSE")
 		}
 		if e = tx.Commit(); e != nil {
 			return zero, false, e
 		}
-		return receipt, true, nil
+		return cutSpreadReceipt{
+			ReportID: replayRow.ReportID, DraftID: replayRow.DraftID, RequestKey: replayRow.RequestKey,
+			ActualPlies: replayRow.ActualPlies, MeasuredMarkerLengthMM: replayRow.MeasuredMarkerLengthMM,
+			ConsumptionMM: replayRow.ConsumptionMM, SnapshotSHA: replayRow.SnapshotSHA,
+			State: replayRow.State, CreatedAt: replayRow.CreatedAt,
+		}, true, nil
 	}
-	if !errors.Is(e, sql.ErrNoRows) {
-		return zero, false, e
-	}
-	var existing int
-	e = tx.QueryRowContext(ctx, `SELECT count(*) FROM cut_spread_reports_v8 WHERE tenant_id=$1 AND lay_draft_id=$2::uuid`, tenant, v.DraftID).Scan(&existing)
+	existing, e := cutting.CountSpreadReportsForDraft(ctx, tx, tenant, v.DraftID)
 	if e != nil {
 		return zero, false, e
 	}
@@ -161,59 +156,41 @@ func (s *EdgeServer) saveCuttingSpread(ctx context.Context, tenant string, v cut
 	if draft.ReportedPlies != v.ActualPlies {
 		return zero, false, errors.New("ERR_CUT_SPREAD_PLY_MISMATCH_REVISE_DRAFT")
 	}
-	e = tx.QueryRowContext(ctx, `SELECT max(revision) FROM cut_lay_drafts_v8 WHERE tenant_id=$1 AND intake_id=$2 AND cut_no=$3`, tenant, intakeID, cutNo).Scan(&latest)
+	latest, e := cutting.MaxLayDraftRevision(ctx, tx, tenant, hdr.IntakeID, hdr.CutNo)
 	if e != nil {
 		return zero, false, e
 	}
 	if latest != draft.Revision {
 		return zero, false, errors.New("ERR_CUT_SPREAD_STALE_DRAFT")
 	}
-	// Every claimed mm must have a corresponding signed warehouse issue whose
-	// real cut, order, SKU and shade all agree with the source-linked draft.
-	// Never treat raw roll passport entries or 07D pick proposals as issued stock.
 	sorted := normalizedCutSpread(v).Allocations
+	allocInserts := make([]cutting.SpreadAllocationInsert, 0, len(sorted))
 	for _, alloc := range sorted {
-		var issueMM, previousMM int64
-		var rowCount int
-		e = tx.QueryRowContext(ctx, `SELECT count(*)::int,COALESCE(max(i.length_mm),0)::bigint FROM material_issues_v5 i JOIN store_rolls sr ON sr.tenant_id=i.tenant_id AND sr.id=i.roll_id
- WHERE i.tenant_id=$1 AND i.id=$2::uuid AND  (i.order_id=$3 OR (i.order_id=$4 AND (SELECT count(*) FROM order_intakes_v5 oo WHERE oo.tenant_id=$1 AND oo.po_number=$4 AND oo.is_current=true)=1)) AND i.cut_no=$5 AND sr.factory_sku=$6 AND sr.shade_band=$7`, tenant, alloc.IssueID, intakeID, po, cutNo, fabric, shade).Scan(&rowCount, &issueMM)
-		if e != nil {
-			return zero, false, e
+		matched, issueMM, previousMM, err := cutting.CheckIssueMatchAndAttribution(ctx, tx, tenant, alloc.IssueID, hdr.IntakeID, hdr.PONumber, hdr.CutNo, hdr.FabricSKU, hdr.ShadeBand)
+		if err != nil {
+			return zero, false, err
 		}
-		if rowCount != 1 {
+		if !matched {
 			return zero, false, errors.New("ERR_CUT_SPREAD_ISSUE_NOT_MATCHED")
-		}
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(allocated_mm),0)::bigint FROM cut_spread_issue_allocations_v8 WHERE tenant_id=$1 AND issue_id=$2::uuid`, tenant, alloc.IssueID).Scan(&previousMM)
-		if e != nil {
-			return zero, false, e
 		}
 		if previousMM < 0 || previousMM > issueMM || alloc.AllocatedMM > issueMM-previousMM {
 			return zero, false, errors.New("ERR_CUT_SPREAD_ISSUE_OVERATTRIBUTED")
 		}
+		allocInserts = append(allocInserts, cutting.SpreadAllocationInsert{IssueID: alloc.IssueID, AllocatedMM: alloc.AllocatedMM})
 	}
-	e = tx.QueryRowContext(ctx, `INSERT INTO cut_spread_reports_v8(tenant_id,lay_draft_id,request_key,input_sha256,draft_snapshot_sha256,reported_actual_plies,measured_marker_length_mm,reported_consumption_mm,evidence_note)
- VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9) RETURNING id::text,created_at::text`, tenant, v.DraftID, v.RequestKey, hash, draft.SnapshotSHA256, v.ActualPlies, v.MeasuredMarkerLengthMM, v.ConsumptionMM, v.Note).Scan(&receipt.ReportID, &receipt.CreatedAt)
+	reportID, createdAt, e := cutting.InsertSpreadReportAndAllocations(ctx, tx, tenant, v.DraftID, v.RequestKey, hash, draft.SnapshotSHA256, v.ActualPlies, v.MeasuredMarkerLengthMM, v.ConsumptionMM, v.Note, allocInserts)
 	if e != nil {
 		return zero, false, e
-	}
-	for _, alloc := range sorted {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO cut_spread_issue_allocations_v8(tenant_id,spread_report_id,issue_id,allocated_mm) VALUES($1,$2::uuid,$3::uuid,$4)`, tenant, receipt.ReportID, alloc.IssueID, alloc.AllocatedMM); e != nil {
-			return zero, false, e
-		}
 	}
 	if e = tx.Commit(); e != nil {
 		return zero, false, e
 	}
-	receipt.DraftID = v.DraftID
-	receipt.RequestKey = v.RequestKey
-	receipt.ActualPlies = v.ActualPlies
-	receipt.MeasuredMarkerLengthMM = v.MeasuredMarkerLengthMM
-	receipt.ConsumptionMM = v.ConsumptionMM
-	receipt.SnapshotSHA = draft.SnapshotSHA256
-	receipt.State = cutSpreadHold
-	receipt.Allocations = sorted
-	receipt.TotalBundles = draft.BundleCount
-	return receipt, false, nil
+	return cutSpreadReceipt{
+		ReportID: reportID, DraftID: v.DraftID, RequestKey: v.RequestKey,
+		ActualPlies: v.ActualPlies, MeasuredMarkerLengthMM: v.MeasuredMarkerLengthMM,
+		ConsumptionMM: v.ConsumptionMM, SnapshotSHA: draft.SnapshotSHA256,
+		State: cutSpreadHold, CreatedAt: createdAt, Allocations: sorted, TotalBundles: draft.BundleCount,
+	}, false, nil
 }
 
 func (s *EdgeServer) readCuttingSpreads(ctx context.Context, tenant, draftID string) (map[string]any, error) {
@@ -222,35 +199,18 @@ func (s *EdgeServer) readCuttingSpreads(ctx context.Context, tenant, draftID str
 		return nil, e
 	}
 	defer tx.Rollback()
-	out := []cutSpreadReceipt{}
-	var rows *sql.Rows
-	if draftID != "" {
-		rows, e = tx.QueryContext(ctx, `SELECT s.id::text,s.lay_draft_id::text,s.request_key,s.reported_actual_plies,s.measured_marker_length_mm,s.reported_consumption_mm,s.draft_snapshot_sha256,s.state,s.created_at::text,
- (SELECT count(*) FROM cut_bundle_scan_witnesses_v8 x WHERE x.tenant_id=s.tenant_id AND x.spread_report_id=s.id),
- (SELECT count(*) FROM cut_bundle_drafts_v8 b WHERE b.tenant_id=s.tenant_id AND b.lay_draft_id=s.lay_draft_id)
- FROM cut_spread_reports_v8 s WHERE s.tenant_id=$1 AND s.lay_draft_id=$2::uuid`, tenant, draftID)
-	} else {
-		rows, e = tx.QueryContext(ctx, `SELECT s.id::text,s.lay_draft_id::text,s.request_key,s.reported_actual_plies,s.measured_marker_length_mm,s.reported_consumption_mm,s.draft_snapshot_sha256,s.state,s.created_at::text,
- (SELECT count(*) FROM cut_bundle_scan_witnesses_v8 x WHERE x.tenant_id=s.tenant_id AND x.spread_report_id=s.id),
- (SELECT count(*) FROM cut_bundle_drafts_v8 b WHERE b.tenant_id=s.tenant_id AND b.lay_draft_id=s.lay_draft_id)
- FROM cut_spread_reports_v8 s WHERE s.tenant_id=$1 ORDER BY s.created_at DESC LIMIT 100`, tenant)
-	}
+	rows, e := cutting.ListSpreadReports(ctx, tx, tenant, draftID)
 	if e != nil {
 		return nil, e
 	}
-	for rows.Next() {
-		var x cutSpreadReceipt
-		if e = rows.Scan(&x.ReportID, &x.DraftID, &x.RequestKey, &x.ActualPlies, &x.MeasuredMarkerLengthMM, &x.ConsumptionMM, &x.SnapshotSHA, &x.State, &x.CreatedAt, &x.ScannedBundles, &x.TotalBundles); e != nil {
-			break
-		}
-		out = append(out, x)
-	}
-	if x := rows.Err(); e == nil {
-		e = x
-	}
-	rows.Close()
-	if e != nil {
-		return nil, e
+	out := make([]cutSpreadReceipt, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, cutSpreadReceipt{
+			ReportID: r.ReportID, DraftID: r.DraftID, RequestKey: r.RequestKey,
+			ActualPlies: r.ActualPlies, MeasuredMarkerLengthMM: r.MeasuredMarkerLengthMM,
+			ConsumptionMM: r.ConsumptionMM, SnapshotSHA: r.SnapshotSHA, State: r.State,
+			CreatedAt: r.CreatedAt, ScannedBundles: r.ScannedBundles, TotalBundles: r.TotalBundles,
+		})
 	}
 	issues := []cutEligibleIssue{}
 	scans := []map[string]any{}
@@ -259,48 +219,17 @@ func (s *EdgeServer) readCuttingSpreads(ctx context.Context, tenant, draftID str
 		if e != nil {
 			return nil, e
 		}
-		// Only an issue matching this exact order/cut/material/shade may be offered
-		// for a new spread; historical allocation totals remain visible.
-		rows, e = tx.QueryContext(ctx, `SELECT i.id::text,i.roll_id,i.length_mm,COALESCE((SELECT sum(a.allocated_mm) FROM cut_spread_issue_allocations_v8 a WHERE a.tenant_id=i.tenant_id AND a.issue_id=i.id),0)::bigint
- FROM material_issues_v5 i JOIN store_rolls sr ON sr.tenant_id=i.tenant_id AND sr.id=i.roll_id
- WHERE i.tenant_id=$1 AND  (i.order_id=$2 OR (i.order_id=$3 AND (SELECT count(*) FROM order_intakes_v5 oo WHERE oo.tenant_id=$1 AND oo.po_number=$3 AND oo.is_current=true)=1)) AND i.cut_no=$4 AND sr.factory_sku=$5 AND sr.shade_band=$6
- ORDER BY i.committed_at,i.id LIMIT 80`, tenant, draft.IntakeID, draft.PONumber, draft.CutNo, draft.FabricSKU, draft.ShadeBand)
+		eligRows, e := cutting.ListEligibleIssuesForSpread(ctx, tx, tenant, draft.IntakeID, draft.PONumber, draft.CutNo, draft.FabricSKU, draft.ShadeBand)
 		if e != nil {
 			return nil, e
 		}
-		for rows.Next() {
-			var item cutEligibleIssue
-			if e = rows.Scan(&item.IssueID, &item.RollID, &item.IssuedMM, &item.AlreadyAttributedMM); e != nil {
-				break
-			}
-			item.AvailableForAttributionMM = item.IssuedMM - item.AlreadyAttributedMM
-			if item.AvailableForAttributionMM < 0 {
-				return nil, errors.New("CUT_ISSUE_LEDGER_CORRUPT")
-			}
-			issues = append(issues, item)
+		for _, item := range eligRows {
+			issues = append(issues, cutEligibleIssue{
+				IssueID: item.IssueID, RollID: item.RollID, IssuedMM: item.IssuedMM,
+				AlreadyAttributedMM: item.AlreadyAttributedMM, AvailableForAttributionMM: item.AvailableForAttributionMM,
+			})
 		}
-		if x := rows.Err(); e == nil {
-			e = x
-		}
-		rows.Close()
-		if e != nil {
-			return nil, e
-		}
-		rows, e = tx.QueryContext(ctx, `SELECT label_code,epc_hex,scanner_subject,created_at::text,witness_state FROM cut_bundle_scan_witnesses_v8 WHERE tenant_id=$1 AND lay_draft_id=$2::uuid ORDER BY created_at,label_code LIMIT 650`, tenant, draftID)
-		if e != nil {
-			return nil, e
-		}
-		for rows.Next() {
-			var label, epc, subject, at, state string
-			if e = rows.Scan(&label, &epc, &subject, &at, &state); e != nil {
-				break
-			}
-			scans = append(scans, map[string]any{"label_code": label, "epc_hex": epc, "witness_subject": subject, "created_at": at, "state": state})
-		}
-		if x := rows.Err(); e == nil {
-			e = x
-		}
-		rows.Close()
+		scans, e = cutting.ListBundleWitnessesForDraft(ctx, tx, tenant, draftID)
 		if e != nil {
 			return nil, e
 		}
