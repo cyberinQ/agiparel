@@ -110,7 +110,7 @@ func TestBuyerWalmartPDFPageHint(t *testing.T) {
  TOTAL ALL COLORS 7,200 9,600 16,800
  `}
 	result, warning := detectWalmartSalesOrder(page)
-	if result == nil || warning == "" || result.PONumber != "REP3" || result.StyleCode != "GM09Y094" || len(result.SKUs) != 2 || result.SKUs[1].Quantity != 9600 || result.SKUs[0].Color != "SOFT_SILVER" {
+	if result == nil || warning == "" || result.PONumber != "12345" || result.StyleCode != "GM09Y094" || len(result.SKUs) != 2 || result.SKUs[1].Quantity != 9600 || result.SKUs[0].Color != "SOFT_SILVER" {
 		t.Fatalf("failed explicit PDF page mapping: %+v %q", result, warning)
 	}
 	bad := page

@@ -447,9 +447,13 @@ func detectStructuredPDFOrder(seg buyerEvidence) (*buyerOrderOption, string) {
 		}
 		return nil, ""
 	}
+	poNumber := custPO
+	if salesOrderNo != "" {
+		poNumber = salesOrderNo
+	}
 	details := extractGenericPageDetails(seg.Content, custPO, salesOrderNo, styleCode)
 	poMats := extractGenericPOMaterials(seg.Ordinal, details)
-	option := &buyerOrderOption{PONumber: custPO, StyleCode: styleCode, SKUs: []buyerSKU{}, Details: details, POMaterials: poMats}
+	option := &buyerOrderOption{PONumber: poNumber, StyleCode: styleCode, SKUs: []buyerSKU{}, Details: details, POMaterials: poMats}
 	for _, line := range lines {
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(line)), "TOTAL") {
 			continue
