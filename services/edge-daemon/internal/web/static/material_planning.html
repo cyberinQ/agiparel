@@ -9,6 +9,7 @@
 <script src="/static/workspace_nav.js" defer></script>
 <script src="/static/portal.js" defer></script>
 <script src="/static/material_planning.js" defer></script>
+<script src="/static/material_planning_inline.js" defer></script>
  <link rel="stylesheet" href="/static/worker_help_v49.css">
  <script src="/static/worker_help_v49.js" defer></script>
 </head>
@@ -33,7 +34,7 @@
   <div id="message" class="message" role="status" aria-live="polite">Choose an order to begin.</div>
   <h3>Materials in this order</h3>
   <div id="material-lines" class="material-list" aria-live="polite"><p class="empty">Choose a saved buyer order above.</p></div>
-  <details class="review-details" id="evidence-inputs"><summary>Check stock and costs</summary>
+  <details class="review-details" id="evidence-inputs" open><summary>Check stock and costs</summary>
    <div class="details-body">
     <p class="support">Upload the originals in <a href="/documents">Upload Records</a>. For this calculation, choose Excel stock and rate sheets with the headings shown in the blank templates. PDFs and photos must be reviewed in Upload Records first.</p>
     <form id="scenario-form">
