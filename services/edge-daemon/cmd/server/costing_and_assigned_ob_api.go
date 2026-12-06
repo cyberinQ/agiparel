@@ -576,42 +576,9 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 
 	if r.Method == http.MethodGet {
 		poID := strings.TrimSpace(r.URL.Query().Get("po_id"))
-		rows, err := tx.QueryContext(ctx, `
-			SELECT id::text, unit_id, po_id, ob_id, ob_version, plan_version, operation_id, operation_seq,
-			       sam::double precision, target_qty, completed_qty, operator_id, operator_name,
-			       machine_id, machine_no, machine_name, block_from::text, block_to::text,
-			       status, changed_by, changer_role, change_reason, changed_at
-			FROM ob_assignments_v52
-			WHERE tenant_id=$1 AND ($2='' OR po_id=$2) AND status='ASSIGNED'
-			ORDER BY po_id ASC, operation_seq ASC`, tenant, poID)
+		out, err := commercial.ListAssignedOB(ctx, tx, tenant, poID)
 		if err != nil {
 			http.Error(w, "Failed to query assigned OB", http.StatusServiceUnavailable)
-			return
-		}
-		defer rows.Close()
-		out := []map[string]any{}
-		for rows.Next() {
-			var id, unit, po, obID, opID, empID, empName, mID, mNo, mName, bFrom, bTo, status, chgBy, role, reason string
-			var obVer, planVer, opSeq, tgt, comp int
-			var sam float64
-			var chgAt time.Time
-			if err = rows.Scan(&id, &unit, &po, &obID, &obVer, &planVer, &opID, &opSeq, &sam, &tgt, &comp,
-				&empID, &empName, &mID, &mNo, &mName, &bFrom, &bTo, &status, &chgBy, &role, &reason, &chgAt); err != nil {
-				http.Error(w, "Failed to read assigned OB row", http.StatusServiceUnavailable)
-				return
-			}
-			out = append(out, map[string]any{
-				"id": id, "unit_id": unit, "po_id": po, "ob_id": obID, "ob_version": obVer,
-				"plan_version": planVer, "operation_id": opID, "operation_seq": opSeq,
-				"sam": sam, "target_qty": tgt, "completed_qty": comp,
-				"operator_id": empID, "operator_name": empName,
-				"machine_id": mID, "machine_no": mNo, "machine_name": mName,
-				"block_from": bFrom, "block_to": bTo, "status": status,
-				"changed_by": chgBy, "changer_role": role, "change_reason": reason, "changed_at": chgAt,
-			})
-		}
-		if err = rows.Err(); err != nil {
-			http.Error(w, "Assigned OB scan failed", http.StatusServiceUnavailable)
 			return
 		}
 		if err = tx.Commit(); err != nil {
@@ -667,43 +634,25 @@ func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var curPlanVer int
-	err = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(plan_version), 0) FROM ob_assignments_v52
-		WHERE tenant_id=$1 AND po_id=$2`, tenant, req.POID).Scan(&curPlanVer)
-	if err != nil {
-		http.Error(w, "Failed to query current plan version", http.StatusServiceUnavailable)
-		return
-	}
-	nextPlanVer := curPlanVer + 1
-
-	if _, err = tx.ExecContext(ctx, `
-		UPDATE ob_assignments_v52 SET status='SUPERSEDED'
-		WHERE tenant_id=$1 AND po_id=$2 AND status='ASSIGNED'`, tenant, req.POID); err != nil {
-		http.Error(w, "Failed to supersede prior OB assignments", http.StatusServiceUnavailable)
-		return
-	}
-
+	ops := make([]commercial.AssignedOBOpInput, 0, len(req.Operations))
 	for _, op := range req.Operations {
 		if !validCanonicalID(op.OperatorID) || !validCanonicalID(op.MachineID) {
 			http.Error(w, "ERR_INVALID_OPERATOR_OR_MACHINE_ID", http.StatusUnprocessableEntity)
 			return
 		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO ob_assignments_v52 (
-				tenant_id, unit_id, po_id, ob_id, ob_version, plan_version,
-				operation_id, operation_seq, sam, target_qty,
-				operator_id, operator_name, machine_id, machine_no, machine_name,
-				block_from, block_to, status, changed_by, changer_role, change_reason
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17::date,'ASSIGNED',$18,$19,$20)`,
-			tenant, req.UnitID, req.POID, req.OBID, req.OBVersion, nextPlanVer,
-			op.OperationID, op.OperationSeq, op.SAM, op.TargetQty,
-			op.OperatorID, op.OperatorName, op.MachineID, op.MachineNo, op.MachineName,
-			op.BlockFrom, op.BlockTo, req.ChangedBy, role, req.ChangeReason)
-		if err != nil {
-			http.Error(w, "Failed to save assigned OB operation: "+err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
+		ops = append(ops, commercial.AssignedOBOpInput{
+			OperationID: op.OperationID, OperationSeq: op.OperationSeq, SAM: op.SAM, TargetQty: op.TargetQty,
+			OperatorID: op.OperatorID, OperatorName: op.OperatorName, MachineID: op.MachineID,
+			MachineNo: op.MachineNo, MachineName: op.MachineName, BlockFrom: op.BlockFrom, BlockTo: op.BlockTo,
+		})
+	}
+	nextPlanVer, err := commercial.PublishAssignedOB(ctx, tx, tenant, commercial.PublishAssignedOBInput{
+		UnitID: req.UnitID, POID: req.POID, OBID: req.OBID, OBVersion: req.OBVersion,
+		ChangedBy: req.ChangedBy, ChangerRole: role, ChangeReason: req.ChangeReason, Operations: ops,
+	})
+	if err != nil {
+		http.Error(w, "Failed to save assigned OB operation: "+err.Error(), http.StatusUnprocessableEntity)
+		return
 	}
 	if err = s.appendCostingAudit(ctx, tx, tenant, "ASSIGNED_OB", req.POID, req.ChangedBy, role, "PUBLISH_PLAN_VERSION", nil, map[string]any{"plan_version": nextPlanVer}, req.ChangeReason); err != nil {
 		http.Error(w, "Failed to write OB assignment audit event", http.StatusServiceUnavailable)
@@ -748,16 +697,13 @@ func (s *EdgeServer) handleAssignedOBPieceScanoutV52(w http.ResponseWriter, r *h
 		return
 	}
 
-	var status string
-	var comp, tgt int
-	err = tx.QueryRowContext(ctx, `
-		UPDATE ob_assignments_v52
-		SET completed_qty = completed_qty + $4
-		WHERE tenant_id=$1 AND po_id=$2 AND operation_id=$3 AND status='ASSIGNED'
-		RETURNING status, completed_qty, target_qty`,
-		tenant, req.POID, req.OperationID, req.PiecesDelta).Scan(&status, &comp, &tgt)
-	if err != nil {
+	status, comp, tgt, err := commercial.RecordAssignedOBScanout(ctx, tx, tenant, req.POID, req.OperationID, req.PiecesDelta)
+	if errors.Is(err, commercial.ErrNotFound) {
 		http.Error(w, "Active OB assignment not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Failed to record piece scanout", http.StatusServiceUnavailable)
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -847,15 +793,7 @@ func (s *EdgeServer) handleWorkstationStoppageV52(w http.ResponseWriter, r *http
 		return
 	}
 
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO workstation_stoppages_v52 (
-			tenant_id, plant_id, line_id, station_id, operator_id, operation_id,
-			category, started_at, supervisor_alerted_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),clock_timestamp())
-		RETURNING id::text`,
-		tenant, nonEmptyOr(req.PlantID, "PLANT_DEFAULT"), req.LineID, req.StationID,
-		req.OperatorID, req.OperationID, strings.ToUpper(req.Category)).Scan(&id)
+	id, err := commercial.LogWorkstationStoppage(ctx, tx, tenant, req.PlantID, req.LineID, req.StationID, req.OperatorID, req.OperationID, req.Category)
 	if err != nil {
 		http.Error(w, "Failed to log stoppage: "+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -886,50 +824,9 @@ func (s *EdgeServer) handleOperatorSkillMatrixV52(w http.ResponseWriter, r *http
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(ctx, `
-		SELECT a.operator_id, a.operator_name, a.operation_id,
-		       SUM(a.completed_qty)::int AS pieces,
-		       SUM(a.completed_qty * a.sam)::double precision AS earned_min,
-		       COALESCE((
-		           SELECT COUNT(*) FROM operator_defect_ledger_v52 d
-		           WHERE d.tenant_id=a.tenant_id AND d.responsible_operator_id=a.operator_id
-		             AND d.operation_id=a.operation_id
-		       ), 0)::int AS defects,
-		       COALESCE((
-		           SELECT COUNT(*) FROM operator_defect_ledger_v52 d
-		           WHERE d.tenant_id=a.tenant_id AND d.responsible_operator_id=a.operator_id
-		             AND d.operation_id=a.operation_id AND d.status='OPEN'
-		       ), 0)::int AS open_alterations
-		FROM ob_assignments_v52 a
-		WHERE a.tenant_id=$1
-		GROUP BY a.tenant_id, a.operator_id, a.operator_name, a.operation_id
-		ORDER BY a.operator_id, a.operation_id`, tenant)
+	matrix, err := commercial.LoadOperatorSkillMatrix(ctx, tx, tenant)
 	if err != nil {
 		http.Error(w, "Failed to query skill matrix", http.StatusServiceUnavailable)
-		return
-	}
-	defer rows.Close()
-	matrix := []map[string]any{}
-	for rows.Next() {
-		var opID, opName, operation string
-		var pcs, defects, openAlt int
-		var earnedMin float64
-		if err = rows.Scan(&opID, &opName, &operation, &pcs, &earnedMin, &defects, &openAlt); err != nil {
-			http.Error(w, "Failed to read skill matrix row", http.StatusServiceUnavailable)
-			return
-		}
-		dhu := 0.0
-		if pcs > 0 {
-			dhu = (float64(defects) / float64(pcs)) * 100.0
-		}
-		matrix = append(matrix, map[string]any{
-			"operator_id": opID, "operator_name": opName, "operation_id": operation,
-			"pieces_completed": pcs, "earned_sam_minutes": earnedMin,
-			"dhu": dhu, "open_alterations": openAlt,
-		})
-	}
-	if err = rows.Err(); err != nil {
-		http.Error(w, "Skill matrix scan failed", http.StatusServiceUnavailable)
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -980,16 +877,11 @@ func (s *EdgeServer) handleOutsideProcessChallanV52(w http.ResponseWriter, r *ht
 		return
 	}
 
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO outside_process_challans_v52 (
-			tenant_id, plant_id, lot_number, challan_barcode, vendor_id, process_code,
-			po_id, style_id, color_code, sent_qty, tags_sent_count, agreed_turnaround_hours
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-		RETURNING id::text`,
-		tenant, nonEmptyOr(req.PlantID, "PLANT_DEFAULT"), req.LotNumber, barcode, req.VendorID,
-		req.ProcessCode, req.POID, req.StyleID, req.ColorCode, req.SentQty, req.TagsSent,
-		nonZeroInt(req.SLAHours, 48)).Scan(&id)
+	id, err := commercial.CreateOutsideProcessChallan(ctx, tx, tenant, commercial.ChallanInput{
+		PlantID: req.PlantID, LotNumber: req.LotNumber, Barcode: barcode, VendorID: req.VendorID,
+		ProcessCode: req.ProcessCode, POID: req.POID, StyleID: req.StyleID, ColorCode: req.ColorCode,
+		SentQty: req.SentQty, TagsSent: req.TagsSent, SLAHours: req.SLAHours,
+	})
 	if err != nil {
 		http.Error(w, "Failed to issue vendor challan: "+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -1041,11 +933,7 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 
 	epc := strings.ToUpper(strings.TrimSpace(req.EPCHex))
 	if strings.ToUpper(req.Action) == "RELEASE" {
-		if _, err = tx.ExecContext(ctx, `
-			UPDATE roll_tag_mappings_v52
-			SET released_at=clock_timestamp(), release_reason=$3
-			WHERE tenant_id=$1 AND epc_hex=$2 AND released_at IS NULL`,
-			tenant, epc, nonEmptyOr(req.ReleaseReason, "COMPLETED_AND_RETURNED_TO_POOL")); err != nil {
+		if err = commercial.ReleaseRollTag(ctx, tx, tenant, epc, req.ReleaseReason); err != nil {
 			http.Error(w, "Failed to release tag mapping", http.StatusServiceUnavailable)
 			return
 		}
@@ -1057,16 +945,7 @@ func (s *EdgeServer) handleReusableRollTagIntervalV52(w http.ResponseWriter, r *
 		return
 	}
 
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO roll_tag_mappings_v52 (
-			tenant_id, plant_id, epc_hex, tag_type, target_type, target_id, mapped_by
-		) VALUES ($1,$2,$3,$4,$5,$6,$7)
-		RETURNING id::text`,
-		tenant, nonEmptyOr(req.PlantID, "PLANT_DEFAULT"), epc,
-		nonEmptyOr(strings.ToUpper(req.TagType), "ACTIVE"),
-		nonEmptyOr(strings.ToUpper(req.TargetType), "ROLL"),
-		req.TargetID, req.ActorID).Scan(&id)
+	id, err := commercial.MapRollTag(ctx, tx, tenant, req.PlantID, epc, req.TagType, req.TargetType, req.TargetID, req.ActorID)
 	if err != nil {
 		http.Error(w, "ERR_TAG_ALREADY_MAPPED_OR_INVALID: "+err.Error(), http.StatusConflict)
 		return
