@@ -40,7 +40,7 @@ function saveWorkDraft(){
  const poNum=$('po-number').value.trim();
  if(!poNum)return;
  try{
-  window.localStorage.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,poNum),JSON.stringify({
+  const draftObj={
    po_number:poNum,
    style_code:$('style-code').value.trim(),
    skus:readRows('sku-rows'),
@@ -48,8 +48,29 @@ function saveWorkDraft(){
    review_note:$('review-note').value,
    acknowledged:$('acknowledged').checked,
    saved_at:Date.now()
-  }));
+  };
+  window.localStorage.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,poNum),JSON.stringify(draftObj));
+  syncWorkDraftToServer(analyzedSources.po,analyzedSources.bom,poNum,draftObj);
  }catch{}
+}
+function syncDownstreamLinks(intakeId){
+ if(!intakeId)return;
+ const mp=document.querySelector?.('#result a[href^="/material-planning"]');
+ if(mp)mp.href=`/material-planning?intake=${encodeURIComponent(intakeId)}`;
+ const cs=document.querySelector?.('#result a[href^="/costing"]');
+ if(cs)cs.href=`/costing?intake=${encodeURIComponent(intakeId)}`;
+}
+let workDraftTimer=null;
+function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload){
+ if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return;
+ if(workDraftTimer)clearTimeout(workDraftTimer);
+ workDraftTimer=setTimeout(()=>{
+  fetch('/api/v1/buyer-review/work-draft',{
+   method:'PUT',credentials:'same-origin',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
+  }).catch(()=>{});
+ },600);
 }
 function clearWorkDraft(poDoc,bomDoc,poNum){
  if(typeof window==='undefined'||!window.localStorage)return;
@@ -361,22 +382,34 @@ function applyOption(i, forceFresh=false){
  let bomList=saved?.materials??localDraft?.materials??(dbDraft?.materials?.length?dbDraft.materials:materials.filter(m=>!m.style_code||m.style_code===item.style_code));
  if(!bomList.length){
   const hints=[...(item.po_materials||[]),...techHints];
-  const seenCode=new Set();
+  const byMaterial=new Map();
   bomList=[];
   for(const h of hints){
    const code=(h.suggested_code||suggestMaterialCode(h.component)||'').trim();
-   const key=`${h.category}|${code||h.component}`.toUpperCase();
-   if(!code||seenCode.has(key))continue;
-   seenCode.add(key);
-   bomList.push({
+   if(!code)continue;
+   const normComp=String(h.component||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+   const key=`${h.category}|${code}`.toUpperCase();
+   const altKey=normComp?`${h.category}|COMP:${normComp}`:'';
+   const existing=byMaterial.get(key)||(altKey?byMaterial.get(altKey):null);
+   const suppHint=(h.reference_no||supplierBySKU[code.toUpperCase()]||'').trim();
+   if(existing){
+    if(suppHint && !existing.supplier_name.includes(suppHint)){
+     existing.supplier_name=existing.supplier_name?`${existing.supplier_name} / ${suppHint}`:suppHint;
+    }
+    continue;
+   }
+   const rowObj={
     material_sku:code,
     category:h.category==='TRIM'?'TRIM':'FABRIC',
     description:h.material_label||h.component||'',
-    supplier_name:supplierBySKU[code.toUpperCase()]||'',
+    supplier_name:suppHint,
     per_garment:'',
     uom:'',
     source_ordinal:h.source_ordinal||0
-   });
+   };
+   byMaterial.set(key,rowObj);
+   if(altKey)byMaterial.set(altKey,rowObj);
+   bomList.push(rowObj);
   }
  }
  for(const row of bomList)makeRow('material',row);
@@ -389,6 +422,7 @@ function applyOption(i, forceFresh=false){
   const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
   const when=dbDraft.captured_at?new Date(dbDraft.captured_at).toLocaleString():'previously';
   $('result').hidden=false;
+  syncDownstreamLinks(dbDraft.intake_id);
   $('result-title').textContent=`${dbDraft.po_number} · ${qty.toLocaleString()} pieces (Saved Draft)`;
   $('result-message').textContent=`Restored saved draft ${dbDraft.intake_id} (${dbDraft.reviewed_by||'manager'}, ${when}) from database. Proceed to Material Planning or reload fresh from PDF to replace with updated extraction.`;
   const resetBtn=elt('button','secondary reset-fresh-pdf-btn',`Reload fresh from PDF (${item.skus.length} lines)`,$('result'));
@@ -1112,6 +1146,7 @@ async function stage(){
   }
   clearConflictBanner();
   $('result').hidden=false;
+  syncDownstreamLinks(out.intake.id);
   $('result-title').textContent=`${out.intake.po_number} · ${out.intake.ordered_qty.toLocaleString()} pieces`;
   $('result-message').textContent=`Draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Review material needs next. Buying, stock and production remain on hold.`;
   clearWorkDraft(req.po_document_id,req.bom_document_id,out.intake.po_number);

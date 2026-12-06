@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -476,6 +477,10 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer tx.Rollback()
+	if editorUser := strings.TrimSpace(os.Getenv("AGIPAREL_EDITOR_USER")); editorUser != "" && strings.EqualFold(resolveOperatorID(r, ""), editorUser) {
+		http.Error(w, "ERR_ROLE_APPROVAL_FORBIDDEN: editor account cannot approve; approver (dev) review required", http.StatusForbidden)
+		return
+	}
 	approver, authCode, authErr := s.authorizeV55Write(ctx, tx, r, tenant, "orders.manage", "factory_head", "COSTING_DECIDE_V1", req.ApproverID)
 	if authErr != nil {
 		docJSON(w, authCode, map[string]string{"error": authErr.Error()})

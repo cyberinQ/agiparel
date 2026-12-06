@@ -31,7 +31,14 @@ func operatorAccessGate(next http.Handler, user, password string) http.Handler {
 			return
 		}
 		suppliedUser, suppliedPassword, ok := r.BasicAuth()
-		if !ok || !sameSecret(user, suppliedUser) || !sameSecret(password, suppliedPassword) {
+		editorUser := strings.TrimSpace(os.Getenv("AGIPAREL_EDITOR_USER"))
+		editorPass := os.Getenv("AGIPAREL_EDITOR_PASSWORD")
+		if editorPass == "" {
+			editorPass = password
+		}
+		isPrimary := ok && sameSecret(user, suppliedUser) && sameSecret(password, suppliedPassword)
+		isEditor := ok && editorUser != "" && sameSecret(editorUser, suppliedUser) && sameSecret(editorPass, suppliedPassword)
+		if !isPrimary && !isEditor {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Agiparel Factory Operations", charset="UTF-8"`)
 			http.Error(w, "Operator authentication required", http.StatusUnauthorized)
 			return

@@ -66,8 +66,10 @@ services:
       # DEV-only Basic barrier for legacy HMI/API routes; never use for production identity.
       AGIPAREL_OPERATOR_USER: ${AGIPAREL_OPERATOR_USER:-dev}
       AGIPAREL_OPERATOR_PASSWORD: ${AGIPAREL_OPERATOR_PASSWORD:-1212}
+      AGIPAREL_EDITOR_USER: ${AGIPAREL_EDITOR_USER:-dev1}
+      AGIPAREL_EDITOR_PASSWORD: ${AGIPAREL_EDITOR_PASSWORD:-1212}
       # DEV-ONLY: explicitly enabled reviewer; never a production workforce role.
-      AGIPAREL_REVIEW_MANAGER_USER: ${AGIPAREL_REVIEW_MANAGER_USER:-}
+      AGIPAREL_REVIEW_MANAGER_USER: ${AGIPAREL_REVIEW_MANAGER_USER:-dev}
       # DEVELOPMENT ONLY: server-pinned tenant for operator intake; never accept client-supplied tenant.
       AGIPAREL_OPERATOR_TENANT: ${AGIPAREL_OPERATOR_TENANT:-dev}
       # Dev-only SOP-2 immutable target/inspection preview; never production authority.

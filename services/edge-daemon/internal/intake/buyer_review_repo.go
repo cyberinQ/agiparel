@@ -192,3 +192,64 @@ func UpsertBuyerOrderHandoff(ctx context.Context, tx *sql.Tx, tenant, intakeID, 
 	}
 	return handoffID, err
 }
+
+type SharedWorkDraft struct {
+	PODocumentID  string          `json:"po_document_id"`
+	BOMDocumentID string          `json:"bom_document_id"`
+	PONumber      string          `json:"po_number"`
+	Payload       json.RawMessage `json:"payload"`
+	UpdatedBy     string          `json:"updated_by"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+func EnsureWorkDraftSchema(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS public.buyer_work_drafts_v56 (
+			tenant_id varchar(64) NOT NULL,
+			po_document_id varchar(64) NOT NULL,
+			bom_document_id varchar(64) NOT NULL,
+			po_number varchar(64) NOT NULL,
+			payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+			updated_by varchar(64) NOT NULL DEFAULT 'dev1',
+			updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY (tenant_id, po_document_id, bom_document_id, po_number)
+		)`)
+	return err
+}
+
+func LoadSharedWorkDraft(ctx context.Context, tx *sql.Tx, tenant, poDocID, bomDocID, poNumber string) (*SharedWorkDraft, error) {
+	if err := EnsureWorkDraftSchema(ctx, tx); err != nil {
+		return nil, err
+	}
+	var d SharedWorkDraft
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `
+		SELECT po_document_id, bom_document_id, po_number, payload, updated_by, updated_at
+		FROM public.buyer_work_drafts_v56
+		WHERE tenant_id=$1 AND po_document_id=$2 AND bom_document_id=$3 AND po_number=$4`,
+		tenant, poDocID, bomDocID, poNumber).Scan(
+		&d.PODocumentID, &d.BOMDocumentID, &d.PONumber, &raw, &d.UpdatedBy, &d.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.Payload = json.RawMessage(raw)
+	return &d, nil
+}
+
+func UpsertSharedWorkDraft(ctx context.Context, tx *sql.Tx, tenant, poDocID, bomDocID, poNumber string, payload []byte, updatedBy string) error {
+	if err := EnsureWorkDraftSchema(ctx, tx); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO public.buyer_work_drafts_v56 (tenant_id, po_document_id, bom_document_id, po_number, payload, updated_by, updated_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6, clock_timestamp())
+		ON CONFLICT (tenant_id, po_document_id, bom_document_id, po_number) DO UPDATE SET
+			payload = EXCLUDED.payload,
+			updated_by = EXCLUDED.updated_by,
+			updated_at = clock_timestamp()`,
+		tenant, poDocID, bomDocID, poNumber, string(payload), updatedBy)
+	return err
+}

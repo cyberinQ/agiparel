@@ -1155,8 +1155,15 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			"drawings":                drawings,
 			"existing_drafts":         existingDrafts,
 			"issues":                  issues,
-			"status":                  "UNREVIEWED",
-			"release":                 "HOLD",
+			"current_actor":           resolveOperatorID(r, ""),
+			"actor_role": func() string {
+				if strings.EqualFold(resolveOperatorID(r, ""), strings.TrimSpace(os.Getenv("AGIPAREL_EDITOR_USER"))) {
+					return "EDITOR"
+				}
+				return "APPROVER"
+			}(),
+			"status":  "UNREVIEWED",
+			"release": "HOLD",
 		})
 		return
 	}
@@ -1447,4 +1454,66 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		warn = fmt.Sprintf("QUANTITY MISMATCH on PO %s (%s): extracted %d pcs across %d SKU lines vs printed Total Qty %d pcs — inspect source pages before staging", poNum, styleCode, sumExtracted, len(skus), totalQty)
 	}
 	return &buyerOrderOption{PONumber: poNum, StyleCode: styleCode, Details: d, SKUs: skus}, warn
+}
+
+func (s *EdgeServer) handleBuyerWorkDraft(w http.ResponseWriter, r *http.Request) {
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	if r.Method == http.MethodGet {
+		poDoc := strings.TrimSpace(r.URL.Query().Get("po_document_id"))
+		bomDoc := strings.TrimSpace(r.URL.Query().Get("bom_document_id"))
+		poNum := strings.TrimSpace(r.URL.Query().Get("po_number"))
+		if !validDocSourceID(poDoc) || !validDocSourceID(bomDoc) || poNum == "" {
+			docJSON(w, http.StatusBadRequest, map[string]string{"error": "po_document_id, bom_document_id, and po_number required"})
+			return
+		}
+		d, err := intake.LoadSharedWorkDraft(ctx, tx, tenant, poDoc, bomDoc, poNum)
+		if err != nil {
+			http.Error(w, "Failed to load shared work draft", http.StatusServiceUnavailable)
+			return
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"draft": d})
+		return
+	}
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		w.Header().Set("Allow", "GET, PUT, POST")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PODocumentID  string          `json:"po_document_id"`
+		BOMDocumentID string          `json:"bom_document_id"`
+		PONumber      string          `json:"po_number"`
+		Payload       json.RawMessage `json:"payload"`
+	}
+	if !candidateJSONBody(w, r, 131072, &req) {
+		return
+	}
+	if !validDocSourceID(req.PODocumentID) || !validDocSourceID(req.BOMDocumentID) || strings.TrimSpace(req.PONumber) == "" {
+		docJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid shared draft key"})
+		return
+	}
+	actor := resolveOperatorID(r, "")
+	if err = intake.UpsertSharedWorkDraft(ctx, tx, tenant, req.PODocumentID, req.BOMDocumentID, strings.TrimSpace(req.PONumber), req.Payload, actor); err != nil {
+		http.Error(w, "Failed to save shared work draft", http.StatusServiceUnavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+		return
+	}
+	docJSON(w, http.StatusOK, map[string]any{"saved": true, "updated_by": actor})
 }
