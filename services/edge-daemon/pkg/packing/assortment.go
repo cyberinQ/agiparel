@@ -18,11 +18,17 @@ const (
 )
 
 // SKUDemand represents one colour/size/UPC quantity line from a buyer PO.
+// Optional PackGroup, PcsPerCarton, and PcsPerBlister allow multiple carton
+// pack specs within the same colorway (e.g., 24/2 for sizes 30,32,40,42 and
+// 48/2 for sizes 34,36,38) with zero hardcoding.
 type SKUDemand struct {
-	Color string `json:"color"`
-	Size  string `json:"size"`
-	UPC   string `json:"upc"`
-	Qty   int    `json:"qty"`
+	Color         string `json:"color"`
+	Size          string `json:"size"`
+	UPC           string `json:"upc"`
+	Qty           int    `json:"qty"`
+	PackGroup     string `json:"pack_group,omitempty"`
+	PcsPerCarton  int    `json:"pcs_per_carton,omitempty"`
+	PcsPerBlister int    `json:"pcs_per_blister,omitempty"`
 }
 
 // BoxSpecSI stores physical carton dimensions and gross weight in canonical SI units (meters, kg).
@@ -43,50 +49,56 @@ func (b BoxSpecSI) VolumeCBM() float64 {
 
 // ExplicitGroupRule defines a tech-pack or buyer packing-list carton group directly.
 type ExplicitGroupRule struct {
-	Label       string      `json:"label"`
-	BoxIDPrefix string      `json:"box_id_prefix"`
-	Cartons     int         `json:"cartons"`
-	Items       []RatioSlot `json:"items"`
-	Box         BoxSpecSI   `json:"box"`
+	Label         string      `json:"label"`
+	BoxIDPrefix   string      `json:"box_id_prefix"`
+	Cartons       int         `json:"cartons"`
+	PcsPerBlister int         `json:"pcs_per_blister,omitempty"`
+	Items         []RatioSlot `json:"items"`
+	Box           BoxSpecSI   `json:"box"`
 }
 
 // PlanRequest is the zero-hardcoding input to BuildPackingPlan.
 type PlanRequest struct {
-	PONumber       string              `json:"po_number"`
-	Mode           PackMode            `json:"mode"`
-	PcsPerCarton   int                 `json:"pcs_per_carton"`
-	Box            BoxSpecSI           `json:"box"`
-	SKUs           []SKUDemand         `json:"skus"`
-	ExplicitGroups []ExplicitGroupRule `json:"explicit_groups,omitempty"`
+	PONumber        string              `json:"po_number"`
+	Mode            PackMode            `json:"mode"`
+	PcsPerCarton    int                 `json:"pcs_per_carton"`
+	PcsPerBlister   int                 `json:"pcs_per_blister,omitempty"`
+	DeclaredCartons int                 `json:"declared_cartons,omitempty"`
+	Box             BoxSpecSI           `json:"box"`
+	SKUs            []SKUDemand         `json:"skus"`
+	ExplicitGroups  []ExplicitGroupRule `json:"explicit_groups,omitempty"`
 }
 
 // CartonGroup is one homogeneous range of identical physical cartons [StartBox..EndBox].
 type CartonGroup struct {
-	GroupIndex    int         `json:"group_index"`
-	Label         string      `json:"label"`
-	Mode          PackMode    `json:"mode"`
-	StartBox      int         `json:"start_box"`
-	EndBox        int         `json:"end_box"`
-	Cartons       int         `json:"cartons"`
-	PcsPerCarton  int         `json:"pcs_per_carton"`
-	TotalPcs      int         `json:"total_pcs"`
-	BoxIDPrefix   string      `json:"box_id_prefix"`
-	Slots         []RatioSlot `json:"slots"`
-	Box           BoxSpecSI   `json:"box"`
-	TotalCBM      float64     `json:"total_cbm"`
-	TotalWeightKg float64     `json:"total_weight_kg"`
-	IsResidual    bool        `json:"is_residual"`
+	GroupIndex        int         `json:"group_index"`
+	Label             string      `json:"label"`
+	Mode              PackMode    `json:"mode"`
+	StartBox          int         `json:"start_box"`
+	EndBox            int         `json:"end_box"`
+	Cartons           int         `json:"cartons"`
+	PcsPerCarton      int         `json:"pcs_per_carton"`
+	PcsPerBlister     int         `json:"pcs_per_blister,omitempty"`
+	BlistersPerCarton int         `json:"blisters_per_carton,omitempty"`
+	TotalPcs          int         `json:"total_pcs"`
+	BoxIDPrefix       string      `json:"box_id_prefix"`
+	Slots             []RatioSlot `json:"slots"`
+	Box               BoxSpecSI   `json:"box"`
+	TotalCBM          float64     `json:"total_cbm"`
+	TotalWeightKg     float64     `json:"total_weight_kg"`
+	IsResidual        bool        `json:"is_residual"`
 }
 
 // PackingPlan is the deterministic, conserved carton packing output.
 type PackingPlan struct {
-	PONumber      string        `json:"po_number"`
-	Groups        []CartonGroup `json:"groups"`
-	TotalCartons  int           `json:"total_cartons"`
-	TotalPcs      int           `json:"total_pcs"`
-	TotalCBM      float64       `json:"total_cbm"`
-	TotalWeightKg float64       `json:"total_weight_kg"`
-	Warnings      []string      `json:"warnings,omitempty"`
+	PONumber        string        `json:"po_number"`
+	Groups          []CartonGroup `json:"groups"`
+	TotalCartons    int           `json:"total_cartons"`
+	TotalPcs        int           `json:"total_pcs"`
+	TotalCBM        float64       `json:"total_cbm"`
+	TotalWeightKg   float64       `json:"total_weight_kg"`
+	Warnings        []string      `json:"warnings,omitempty"`
+	Inconsistencies []string      `json:"inconsistencies,omitempty"`
 }
 
 func gcd(a, b int) int {
@@ -125,7 +137,7 @@ func BuildPackingPlan(req PlanRequest) (PackingPlan, error) {
 	}
 
 	boxCursor := 1
-	addGroup := func(label string, m PackMode, cartons int, slots []RatioSlot, box BoxSpecSI, prefix string, residual bool) {
+	addGroup := func(label string, m PackMode, cartons int, slots []RatioSlot, box BoxSpecSI, prefix string, pcsPerBlister int, residual bool) {
 		if cartons <= 0 || len(slots) == 0 {
 			return
 		}
@@ -133,24 +145,41 @@ func BuildPackingPlan(req PlanRequest) (PackingPlan, error) {
 		for _, sl := range slots {
 			pcsPer += sl.TargetQty
 		}
+		blistersPerCtn := 0
+		if pcsPerBlister > 0 {
+			if pcsPer%pcsPerBlister != 0 {
+				plan.Inconsistencies = append(plan.Inconsistencies,
+					fmt.Sprintf("%s: %d pcs/ctn is not divisible by %d pcs/polybag", label, pcsPer, pcsPerBlister))
+			} else {
+				blistersPerCtn = pcsPer / pcsPerBlister
+			}
+			for _, sl := range slots {
+				if sl.TargetQty%pcsPerBlister != 0 {
+					plan.Inconsistencies = append(plan.Inconsistencies,
+						fmt.Sprintf("%s (UPC %s): %d pcs/ctn is not a whole multiple of %d pcs/polybag", label, sl.UPC, sl.TargetQty, pcsPerBlister))
+				}
+			}
+		}
 		if prefix == "" {
 			prefix = fmt.Sprintf("%s-G%02d", plan.PONumber, len(plan.Groups)+1)
 		}
 		g := CartonGroup{
-			GroupIndex:    len(plan.Groups) + 1,
-			Label:         label,
-			Mode:          m,
-			StartBox:      boxCursor,
-			EndBox:        boxCursor + cartons - 1,
-			Cartons:       cartons,
-			PcsPerCarton:  pcsPer,
-			TotalPcs:      cartons * pcsPer,
-			BoxIDPrefix:   prefix,
-			Slots:         slots,
-			Box:           box,
-			TotalCBM:      float64(cartons) * box.VolumeCBM(),
-			TotalWeightKg: float64(cartons) * box.WeightKg,
-			IsResidual:    residual,
+			GroupIndex:        len(plan.Groups) + 1,
+			Label:             label,
+			Mode:              m,
+			StartBox:          boxCursor,
+			EndBox:            boxCursor + cartons - 1,
+			Cartons:           cartons,
+			PcsPerCarton:      pcsPer,
+			PcsPerBlister:     pcsPerBlister,
+			BlistersPerCarton: blistersPerCtn,
+			TotalPcs:          cartons * pcsPer,
+			BoxIDPrefix:       prefix,
+			Slots:             slots,
+			Box:               box,
+			TotalCBM:          float64(cartons) * box.VolumeCBM(),
+			TotalWeightKg:     float64(cartons) * box.WeightKg,
+			IsResidual:        residual,
 		}
 		boxCursor += cartons
 		plan.Groups = append(plan.Groups, g)
@@ -173,32 +202,58 @@ func BuildPackingPlan(req PlanRequest) (PackingPlan, error) {
 			if label == "" {
 				label = fmt.Sprintf("Group %d", i+1)
 			}
-			addGroup(label, PackModeExplicitRecipe, eg.Cartons, eg.Items, eg.Box, eg.BoxIDPrefix, false)
+			blister := eg.PcsPerBlister
+			if blister <= 0 {
+				blister = req.PcsPerBlister
+			}
+			addGroup(label, PackModeExplicitRecipe, eg.Cartons, eg.Items, eg.Box, eg.BoxIDPrefix, blister, false)
 		}
-		return plan, nil
 
 	case PackModeAssortedSize:
 		if len(req.SKUs) == 0 {
 			return plan, errors.New("ERR_PACK_EMPTY_SKUS")
 		}
-		var colorOrder []string
-		byColor := map[string][]SKUDemand{}
+		var groupOrder []string
+		byGroup := map[string][]SKUDemand{}
+		groupCap := map[string]int{}
+		groupBlister := map[string]int{}
 		for _, s := range req.SKUs {
 			if s.Qty <= 0 {
 				continue
 			}
 			c := strings.TrimSpace(s.Color)
-			if _, ok := byColor[c]; !ok {
-				colorOrder = append(colorOrder, c)
+			capVal := s.PcsPerCarton
+			if capVal <= 0 {
+				capVal = req.PcsPerCarton
 			}
-			byColor[c] = append(byColor[c], s)
+			blisterVal := s.PcsPerBlister
+			if blisterVal <= 0 {
+				blisterVal = req.PcsPerBlister
+			}
+			pg := strings.TrimSpace(s.PackGroup)
+			if pg == "" && (s.PcsPerCarton > 0 || s.PcsPerBlister > 0) {
+				if blisterVal > 0 {
+					pg = fmt.Sprintf("%d/%d", capVal, blisterVal)
+				} else {
+					pg = fmt.Sprintf("%d", capVal)
+				}
+			}
+			key := c
+			if pg != "" {
+				key = c + " [" + pg + "]"
+			}
+			if _, ok := byGroup[key]; !ok {
+				groupOrder = append(groupOrder, key)
+				groupCap[key] = capVal
+				groupBlister[key] = blisterVal
+			}
+			byGroup[key] = append(byGroup[key], s)
 		}
-		for _, c := range colorOrder {
-			if err := solveAssortedGroup(c, byColor[c], req.PcsPerCarton, req.Box, PackModeAssortedSize, addGroup, &plan.Warnings); err != nil {
+		for _, key := range groupOrder {
+			if err := solveAssortedGroup(key, byGroup[key], groupCap[key], groupBlister[key], req.Box, PackModeAssortedSize, addGroup, &plan.Warnings, &plan.Inconsistencies); err != nil {
 				return plan, err
 			}
 		}
-		return plan, nil
 
 	case PackModeAssortedColorSize:
 		if len(req.SKUs) == 0 {
@@ -210,48 +265,63 @@ func BuildPackingPlan(req PlanRequest) (PackingPlan, error) {
 				active = append(active, s)
 			}
 		}
-		if err := solveAssortedGroup("ALL_COLORS", active, req.PcsPerCarton, req.Box, PackModeAssortedColorSize, addGroup, &plan.Warnings); err != nil {
+		if err := solveAssortedGroup("ALL_COLORS", active, req.PcsPerCarton, req.PcsPerBlister, req.Box, PackModeAssortedColorSize, addGroup, &plan.Warnings, &plan.Inconsistencies); err != nil {
 			return plan, err
 		}
-		return plan, nil
 
 	case PackModeSolid:
 		if len(req.SKUs) == 0 {
 			return plan, errors.New("ERR_PACK_EMPTY_SKUS")
 		}
-		if req.PcsPerCarton <= 0 {
-			return plan, errors.New("ERR_PACK_INVALID_PCS_PER_CARTON")
-		}
 		for _, s := range req.SKUs {
 			if s.Qty <= 0 {
 				continue
 			}
-			full := s.Qty / req.PcsPerCarton
-			rem := s.Qty % req.PcsPerCarton
+			capVal := s.PcsPerCarton
+			if capVal <= 0 {
+				capVal = req.PcsPerCarton
+			}
+			if capVal <= 0 {
+				return plan, errors.New("ERR_PACK_INVALID_PCS_PER_CARTON")
+			}
+			blisterVal := s.PcsPerBlister
+			if blisterVal <= 0 {
+				blisterVal = req.PcsPerBlister
+			}
+			full := s.Qty / capVal
+			rem := s.Qty % capVal
 			label := fmt.Sprintf("%s / %s", s.Color, s.Size)
 			if full > 0 {
-				addGroup(label, PackModeSolid, full, []RatioSlot{{UPC: s.UPC, TargetQty: req.PcsPerCarton}}, req.Box, "", false)
+				addGroup(label, PackModeSolid, full, []RatioSlot{{UPC: s.UPC, TargetQty: capVal}}, req.Box, "", blisterVal, false)
 			}
 			if rem > 0 {
-				addGroup(label+" (Residual)", PackModeSolid, 1, []RatioSlot{{UPC: s.UPC, TargetQty: rem}}, req.Box, "", true)
-				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Residual solid carton for %s: %d/%d pcs", label, rem, req.PcsPerCarton))
+				addGroup(label+" (Residual)", PackModeSolid, 1, []RatioSlot{{UPC: s.UPC, TargetQty: rem}}, req.Box, "", blisterVal, true)
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Residual solid carton for %s: %d/%d pcs", label, rem, capVal))
+				plan.Inconsistencies = append(plan.Inconsistencies, fmt.Sprintf("%s: %d pcs does not divide evenly into %d pcs/ctn (remainder %d pcs)", label, s.Qty, capVal, rem))
 			}
 		}
-		return plan, nil
 
 	default:
 		return plan, fmt.Errorf("ERR_PACK_UNKNOWN_MODE: %q", mode)
 	}
+
+	if req.DeclaredCartons > 0 && plan.TotalCartons != req.DeclaredCartons {
+		plan.Inconsistencies = append(plan.Inconsistencies,
+			fmt.Sprintf("PO declared %d cartons, but current packing formula computes %d cartons (delta %+d)", req.DeclaredCartons, plan.TotalCartons, plan.TotalCartons-req.DeclaredCartons))
+	}
+	return plan, nil
 }
 
 func solveAssortedGroup(
 	label string,
 	skus []SKUDemand,
 	pcsPerCarton int,
+	pcsPerBlister int,
 	box BoxSpecSI,
 	mode PackMode,
-	addGroup func(label string, m PackMode, cartons int, slots []RatioSlot, box BoxSpecSI, prefix string, residual bool),
+	addGroup func(label string, m PackMode, cartons int, slots []RatioSlot, box BoxSpecSI, prefix string, pcsPerBlister int, residual bool),
 	warnings *[]string,
+	inconsistencies *[]string,
 ) error {
 	if len(skus) == 0 {
 		return nil
@@ -283,21 +353,23 @@ func solveAssortedGroup(
 				TargetQty: (s.Qty / g) * mult,
 			})
 		}
-		addGroup(label, mode, cartons, slots, box, "", false)
+		addGroup(label, mode, cartons, slots, box, "", pcsPerBlister, false)
 		return nil
 	}
 
-	// Non-exact fallback: pack full solid cartons per SKU + explicit residual warning
-	*warnings = append(*warnings, fmt.Sprintf("%s: demand ratio sum %d does not divide %d pcs/carton evenly; falling back to per-SKU solid cartons", label, baseSum, targetCap))
+	// Non-exact fallback: flag explicit inconsistency and pack solid cartons per SKU
+	msg := fmt.Sprintf("%s: total %d pcs (base ratio sum %d) cannot form exact %d pcs/ctn assorted cartons", label, totalQty, baseSum, targetCap)
+	*warnings = append(*warnings, msg)
+	*inconsistencies = append(*inconsistencies, msg)
 	for _, s := range skus {
 		full := s.Qty / targetCap
 		rem := s.Qty % targetCap
 		subLabel := fmt.Sprintf("%s / %s", s.Color, s.Size)
 		if full > 0 {
-			addGroup(subLabel, PackModeSolid, full, []RatioSlot{{UPC: s.UPC, TargetQty: targetCap}}, box, "", false)
+			addGroup(subLabel, PackModeSolid, full, []RatioSlot{{UPC: s.UPC, TargetQty: targetCap}}, box, "", pcsPerBlister, false)
 		}
 		if rem > 0 {
-			addGroup(subLabel+" (Residual)", PackModeSolid, 1, []RatioSlot{{UPC: s.UPC, TargetQty: rem}}, box, "", true)
+			addGroup(subLabel+" (Residual)", PackModeSolid, 1, []RatioSlot{{UPC: s.UPC, TargetQty: rem}}, box, "", pcsPerBlister, true)
 		}
 	}
 	return nil

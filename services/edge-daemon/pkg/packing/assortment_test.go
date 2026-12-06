@@ -98,3 +98,62 @@ func TestBuildPackingPlanExplicitRecipe_SampleDataSheet2(t *testing.T) {
 		t.Fatalf("Group 2 mismatch: wt=%.2f cbm=%.4f", plan.Groups[1].TotalWeightKg, plan.Groups[1].TotalCBM)
 	}
 }
+
+func TestBuildPackingPlanMultiGroupBlister_WalmartSoftSilver(t *testing.T) {
+	// Walmart SOFT SILVER:
+	// Group 1 (24/2): sizes 30, 32, 40, 42 -> 7200 pcs each = 28,800 pcs -> 1200 ctns @ 24 pcs/ctn (6 pcs = 3 blisters x 2 pcs per size)
+	// Group 2 (48/2): sizes 34, 36, 38 -> 9600 pcs each = 28,800 pcs -> 600 ctns @ 48 pcs/ctn (16 pcs = 8 blisters x 2 pcs per size)
+	// Total = 1800 ctns, 0 inconsistencies.
+	plan, err := BuildPackingPlan(PlanRequest{
+		PONumber:        "WM-SOFT-SILVER",
+		Mode:            PackModeAssortedSize,
+		DeclaredCartons: 1800,
+		Box:             BoxSpecSI{LengthM: 0.60, WidthM: 0.40, HeightM: 0.30, WeightKg: 12.0},
+		SKUs: []SKUDemand{
+			{Color: "SOFT_SILVER", Size: "30", UPC: "SS-30", Qty: 7200, PackGroup: "24/2", PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "SOFT_SILVER", Size: "32", UPC: "SS-32", Qty: 7200, PackGroup: "24/2", PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "SOFT_SILVER", Size: "40", UPC: "SS-40", Qty: 7200, PackGroup: "24/2", PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "SOFT_SILVER", Size: "42", UPC: "SS-42", Qty: 7200, PackGroup: "24/2", PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "SOFT_SILVER", Size: "34", UPC: "SS-34", Qty: 9600, PackGroup: "48/2", PcsPerCarton: 48, PcsPerBlister: 2},
+			{Color: "SOFT_SILVER", Size: "36", UPC: "SS-36", Qty: 9600, PackGroup: "48/2", PcsPerCarton: 48, PcsPerBlister: 2},
+			{Color: "SOFT_SILVER", Size: "38", UPC: "SS-38", Qty: 9600, PackGroup: "48/2", PcsPerCarton: 48, PcsPerBlister: 2},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(plan.Inconsistencies) != 0 {
+		t.Fatalf("expected 0 inconsistencies, got %v", plan.Inconsistencies)
+	}
+	if plan.TotalCartons != 1800 || plan.TotalPcs != 57600 {
+		t.Fatalf("expected 1800 ctns / 57600 pcs, got %d / %d", plan.TotalCartons, plan.TotalPcs)
+	}
+	if len(plan.Groups) != 2 {
+		t.Fatalf("expected 2 carton groups, got %d", len(plan.Groups))
+	}
+	if plan.Groups[0].Cartons != 1200 || plan.Groups[0].BlistersPerCarton != 12 || plan.Groups[0].Slots[0].TargetQty != 6 {
+		t.Fatalf("Group 1 mismatch: %+v", plan.Groups[0])
+	}
+	if plan.Groups[1].Cartons != 600 || plan.Groups[1].BlistersPerCarton != 24 || plan.Groups[1].Slots[0].TargetQty != 16 {
+		t.Fatalf("Group 2 mismatch: %+v", plan.Groups[1])
+	}
+
+	// Negative check: user edits blister size to 5 (does not divide 24 or 6) -> red-flag inconsistencies must fire
+	bad, err := BuildPackingPlan(PlanRequest{
+		PONumber:        "WM-BAD",
+		Mode:            PackModeAssortedSize,
+		DeclaredCartons: 1800,
+		SKUs: []SKUDemand{
+			{Color: "SOFT_SILVER", Size: "30", UPC: "SS-30", Qty: 7200, PackGroup: "24/5", PcsPerCarton: 24, PcsPerBlister: 5},
+			{Color: "SOFT_SILVER", Size: "32", UPC: "SS-32", Qty: 7200, PackGroup: "24/5", PcsPerCarton: 24, PcsPerBlister: 5},
+			{Color: "SOFT_SILVER", Size: "40", UPC: "SS-40", Qty: 7200, PackGroup: "24/5", PcsPerCarton: 24, PcsPerBlister: 5},
+			{Color: "SOFT_SILVER", Size: "42", UPC: "SS-42", Qty: 7200, PackGroup: "24/5", PcsPerCarton: 24, PcsPerBlister: 5},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(bad.Inconsistencies) == 0 {
+		t.Fatalf("expected red-flag inconsistencies for non-divisible blister & carton mismatch")
+	}
+}

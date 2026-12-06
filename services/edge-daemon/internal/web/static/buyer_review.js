@@ -670,6 +670,11 @@ function renderOrderDetailsCard(details){
  const rulesText=[accList.length?`Accessories: ${accList.join(' | ')}`:'',pack.length?`Packing: ${pack.join(' · ')}`:''].filter(Boolean).join(' — ');
  if(rulesText)elt('p','message',rulesText,box);
 }
+function parsePackSpec(raw){
+ const m=/^\s*(\d{1,4})(?:\s*\/\s*(\d{1,3}))?\s*$/.exec(String(raw||''));
+ if(!m)return {pcsPerCtn:0,pcsPerBlister:0};
+ return {pcsPerCtn:Number(m[1])||0,pcsPerBlister:Number(m[2])||0};
+}
 function renderSizePivotMatrix(skus, details){
  const host=$('multiple-po');
  if(!host)return;
@@ -677,8 +682,19 @@ function renderSizePivotMatrix(skus, details){
  if(!skus||!skus.length||!skus.some(s=>s.color&&s.size)){if(box)box.remove();return;}
  host.hidden=false;
  if(!box){box=elt('details','techpack-panel po-pivot-card',undefined,host);box.open=true;}
+ const wasEditOpen=Boolean(box.dataset.editFormula==='1');
  box.replaceChildren();
- elt('summary','','Order size matrix by colorway (matches PO layout — edit quantities directly)',box);
+ elt('summary','','Order size matrix by colorway (matches PO layout — edit quantities & packing formula directly)',box);
+ const bar=elt('div','actions',undefined,box);
+ bar.style.cssText='margin:6px 0 10px;justify-content:space-between;';
+ elt('span','message','Auto-groups sizes by carton pack spec (e.g. 24/2 vs 48/2). Toggle formula edit to change pcs/ctn or pcs/polybag per size.',bar);
+ const toggleEdit=elt('button','secondary',wasEditOpen?'Done editing packing formula':'Edit packing formula',bar);
+ toggleEdit.type='button';
+ toggleEdit.addEventListener('click',()=>{
+  box.dataset.editFormula=box.dataset.editFormula==='1'?'0':'1';
+  renderOrderSummary();
+ });
+
  const sizes=[];
  const byColor=new Map();
  skus.forEach((row,idx)=>{
@@ -707,41 +723,95 @@ function renderSizePivotMatrix(skus, details){
   elt('th','',`Size ${sz}`,hr);
  }
  elt('th','','Total Units',hr);
- elt('th','','Cartons',hr);
+ elt('th','','Cartons & Pack Groups',hr);
  elt('th','','Unit Cost',hr);
  elt('th','','Line Total',hr);
  const tbody=elt('tbody','',undefined,tbl);
- let boxCursor=1;
+ let boxCursor=1, grandCartons=0;
+ const inconsistencies=[];
+
  for(const g of byColor.values()){
   const tr=elt('tr','',undefined,tbody);
   elt('td','',g.material_number||'—',tr);
   elt('td','',g.color.replaceAll('_',' '),tr);
   elt('td','',g.buyer_style_no||$('style-code').value||'—',tr);
-  const posQtys=[];
-  let rowUnits=0, declaredCap=0;
+
+  // Partition sizes within this colorway by their pack_ratio (e.g. "24/2" vs "48/2")
+  const packGroups=new Map();
+  let rowUnits=0;
   for(const sz of sizes){
    const entry=g.cells.get(sz);
    if(!entry)continue;
    const q=Number(entry.row.quantity)||0;
-   if(q>0){rowUnits+=q;posQtys.push(q);}
-   const ratio=entry.row.pack_ratio||'';
-   if(!declaredCap && ratio){
-    const n=Number(String(ratio).split('/')[0]);
-    if(n>0)declaredCap=n;
+   if(q>0)rowUnits+=q;
+   const rawSpec=(entry.row.pack_ratio||'').trim();
+   const gKey=rawSpec||'DEFAULT';
+   if(!packGroups.has(gKey))packGroups.set(gKey,{key:gKey,spec:parsePackSpec(rawSpec),entries:[]});
+   packGroups.get(gKey).entries.push({sz,entry,q});
+  }
+
+  // Solve each pack group independently (exact GCD + blister/polybag validation)
+  const cellMeta=new Map();
+  const groupSummaries=[];
+  let rowCartons=0;
+  for(const pg of packGroups.values()){
+   const pos=pg.entries.filter(x=>x.q>0);
+   if(!pos.length)continue;
+   const groupUnits=pos.reduce((s,x)=>s+x.q,0);
+   const gVal=pos.reduce((acc,x)=>gcd(acc,x.q),0);
+   const baseSum=gVal>0?Math.round(groupUnits/gVal):0;
+   const cap=pg.spec.pcsPerCtn>0?pg.spec.pcsPerCtn:baseSum;
+   const blister=pg.spec.pcsPerBlister>0?pg.spec.pcsPerBlister:0;
+   const colorLabel=g.color.replaceAll('_',' ');
+
+   if(blister>0 && cap>0 && cap%blister!==0){
+    inconsistencies.push(`${colorLabel} [${pg.key}]: ${cap} pcs/ctn is not divisible by ${blister} pcs/polybag.`);
+   }
+   const scalesExact=cap>0 && baseSum>0 && (cap%baseSum===0) && (groupUnits%cap===0) &&
+    pos.every(x=>gVal>0 && x.q%gVal===0 && ((x.q/gVal)*(cap/baseSum))%1===0);
+
+   if(scalesExact){
+    const mult=cap/baseSum;
+    const ctns=groupUnits/cap;
+    rowCartons+=ctns;
+    const startB=boxCursor, endB=boxCursor+ctns-1;
+    boxCursor=endB+1;
+    const blistersPerCtn=blister>0&&cap%blister===0?(cap/blister):0;
+    groupSummaries.push(`${ctns.toLocaleString('en-US')} ctns @ ${cap}p${blister?` (${blistersPerCtn}×${blister}p)`:''} [${startB}–${endB}]`);
+    for(const x of pos){
+     const pcsInCtn=(x.q/gVal)*mult;
+     let sub=`${pcsInCtn}/${cap} pcs`;
+     if(blister>0){
+      if(pcsInCtn%blister!==0){
+       inconsistencies.push(`${colorLabel} Size ${x.sz} [${pg.key}]: ${pcsInCtn} pcs/ctn is not divisible by ${blister} pcs/polybag.`);
+       sub+=` (≠${blister}p bag!)`;
+      }else{
+       sub+=` (${pcsInCtn/blister}×${blister}p)`;
+      }
+     }
+     cellMeta.set(x.sz,{sub,err:blister>0&&pcsInCtn%blister!==0});
+    }
+   }else if(cap>0){
+    inconsistencies.push(`${colorLabel} [${pg.key}]: ${groupUnits.toLocaleString()} pcs across ${pos.length} size(s) (ratio sum ${baseSum}) cannot form exact ${cap} pcs/ctn cartons.`);
+    let solidSum=0;
+    for(const x of pos){
+     const sc=Math.ceil(x.q/cap);
+     solidSum+=sc;
+     if(x.q%cap!==0)inconsistencies.push(`${colorLabel} Size ${x.sz} [${pg.key}]: ${x.q} pcs leaves remainder ${x.q%cap} pcs at ${cap} pcs/ctn.`);
+     cellMeta.set(x.sz,{sub:`${sc.toLocaleString()} ctns (${cap}/ctn)`,err:true});
+    }
+    rowCartons+=solidSum;
+    const startB=boxCursor, endB=boxCursor+solidSum-1;
+    boxCursor=endB+1;
+    groupSummaries.push(`${solidSum.toLocaleString('en-US')} ctns (uneven) [${startB}–${endB}]`);
    }
   }
-  const rowGcd=posQtys.reduce((acc,v)=>gcd(acc,v),0);
-  const baseSum=rowGcd>0?Math.round(rowUnits/rowGcd):0;
-  const packCap=declaredCap>0?declaredCap:baseSum;
-  const allSizesScaleExact=posQtys.every(v=>rowGcd>0 && v%rowGcd===0 && ((v/rowGcd)*((packCap||baseSum)/baseSum))%1===0);
-  const isAssortedExact=packCap>0 && baseSum>0 && (packCap%baseSum===0) && (rowUnits%packCap===0) && allSizesScaleExact;
-  const ratioMult=isAssortedExact?(packCap/baseSum):0;
-  let rowCartons=isAssortedExact?(rowUnits/packCap):0;
+  grandCartons+=rowCartons;
+
   for(const sz of sizes){
    const td=elt('td','',undefined,tr);
    const entry=g.cells.get(sz);
    if(!entry){td.textContent='—';continue;}
-   const q=Number(entry.row.quantity)||0;
    const inp=elt('input','pivot-qty-input',undefined,td);
    inp.type='number';inp.min='1';inp.max='100000000';inp.value=String(entry.row.quantity??'');
    inp.addEventListener('change',()=>{
@@ -749,28 +819,47 @@ function renderSizePivotMatrix(skus, details){
     const qField=targetRow?.querySelector('[data-field="quantity"]');
     if(qField){qField.value=inp.value.trim();renderOrderSummary();}
    });
-   if(q>0 && isAssortedExact){
-    const pcsInCtn=(q/rowGcd)*ratioMult;
-    elt('small','pivot-sub',`${pcsInCtn} / ${packCap} pcs/ctn`,td);
-   }else if(q>0 && packCap>0){
-    const solidCtns=Math.ceil(q/packCap);
-    rowCartons+=solidCtns;
-    elt('small','pivot-sub',`${solidCtns.toLocaleString()} ctns (${packCap}/ctn)`,td);
+   const meta=cellMeta.get(sz);
+   if(meta){
+    const sm=elt('small','pivot-sub',meta.sub,td);
+    if(meta.err){sm.style.color='#b91c1c';sm.style.fontWeight='700';}
+   }
+   if(wasEditOpen){
+    const rInp=elt('input','pivot-qty-input',undefined,td);
+    rInp.type='text';rInp.placeholder='24/2';rInp.title='Carton pcs / Polybag pcs (e.g. 24/2 or 48/2)';
+    rInp.style.cssText='margin-top:4px;font-size:11px;min-height:28px!important;padding:3px 6px!important;text-align:center;';
+    rInp.value=entry.row.pack_ratio||'';
+    rInp.addEventListener('change',()=>{
+     const targetRow=$('sku-rows').querySelectorAll('tr')[entry.idx];
+     if(targetRow){targetRow.dataset.packRatio=rInp.value.trim();renderOrderSummary();}
+    });
    }
   }
   elt('td','pivot-total',rowUnits.toLocaleString('en-US'),tr);
   const ctnTd=elt('td','',undefined,tr);
   if(rowCartons>0){
-   const startBox=boxCursor, endBox=boxCursor+rowCartons-1;
-   boxCursor=endBox+1;
-   elt('div','',`${rowCartons.toLocaleString('en-US')} ctns`,ctnTd);
-   elt('small','pivot-sub',`Boxes ${startBox}–${endBox}`,ctnTd);
+   elt('div','pivot-total',`${rowCartons.toLocaleString('en-US')} ctns`,ctnTd);
+   for(const line of groupSummaries)elt('small','pivot-sub',line,ctnTd);
   }else{
    ctnTd.textContent=details?.total_cases||'—';
   }
   elt('td','',g.unit_cost||'—',tr);
   const numericCost=Number(String(g.unit_cost||'').replace(/[^0-9.]/g,''));
   elt('td','pivot-total',numericCost>0?`$${(rowUnits*numericCost).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:(details?.total_order_value||'—'),tr);
+ }
+
+ const declaredCases=Number(String(details?.total_cases||'').replace(/[^0-9]/g,''))||0;
+ if(declaredCases>0 && grandCartons>0 && grandCartons!==declaredCases){
+  inconsistencies.push(`PO printed Total Cases is ${declaredCases.toLocaleString()}, but current packing formula computes ${grandCartons.toLocaleString()} cartons (delta ${grandCartons>declaredCases?'+':''}${grandCartons-declaredCases}).`);
+ }
+ if(inconsistencies.length){
+  const flag=elt('div','issues',undefined,box);
+  flag.setAttribute('role','alert');
+  flag.style.cssText='margin-top:12px;border:2px solid #dc2626;background:#fef2f2;color:#991b1b;padding:12px 14px;border-radius:9px;';
+  elt('strong','',`🚩 Packing Formula Inconsistency (${inconsistencies.length} issue${inconsistencies.length===1?'':'s'}):`,flag);
+  const ul=elt('ul','',undefined,flag);
+  ul.style.cssText='margin:6px 0 0;padding-left:18px;';
+  for(const msg of inconsistencies)elt('li','',msg,ul);
  }
 }
 function renderTechPackHints(){
