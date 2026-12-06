@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/intake"
 )
 
 type buyerEvidence struct {
@@ -738,8 +740,8 @@ func extractPDFDrawings(ctx context.Context, tx *sql.Tx, tenant string, src buye
 	if src.Format != "PDF" || maxOut <= 0 {
 		return nil
 	}
-	var rawPDF []byte
-	if err := tx.QueryRowContext(ctx, `SELECT original FROM document_sources_v65 WHERE tenant_id=$1 AND id=$2`, tenant, src.ID).Scan(&rawPDF); err != nil || len(rawPDF) == 0 {
+	rawPDF, err := intake.LoadDocumentOriginal(ctx, tx, tenant, src.ID)
+	if err != nil || len(rawPDF) == 0 {
 		return nil
 	}
 	c, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -836,27 +838,19 @@ func extractPDFDrawings(ctx context.Context, tx *sql.Tx, tenant string, src buye
 }
 
 func readExistingBuyerDrafts(ctx context.Context, tx *sql.Tx, tenant, poDocID, bomDocID string) []buyerSavedDraft {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT h.id::text, h.intake_id, o.po_number, o.style_code, o.ordered_qty,
-		       h.source_digest, h.reviewed_by, h.review_note, h.captured_at, h.mapping
-		FROM buyer_order_handoffs_v65c1 h
-		JOIN order_intakes_v5 o ON o.tenant_id = h.tenant_id AND o.id = h.intake_id
-		WHERE h.tenant_id = $1 AND (h.po_document_id = $2 OR h.bom_document_id = $3)
-		ORDER BY h.captured_at DESC, h.id DESC LIMIT 25`, tenant, poDocID, bomDocID)
+	rows, err := intake.ListBuyerDrafts(ctx, tx, tenant, poDocID, bomDocID)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
-	out := []buyerSavedDraft{}
-	for rows.Next() {
-		var d buyerSavedDraft
-		var rawMap []byte
-		if err := rows.Scan(&d.HandoffID, &d.IntakeID, &d.PONumber, &d.StyleCode, &d.OrderedQty,
-			&d.SourceDigest, &d.ReviewedBy, &d.ReviewNote, &d.CapturedAt, &rawMap); err != nil {
-			continue
+	out := make([]buyerSavedDraft, 0, len(rows))
+	for _, r := range rows {
+		d := buyerSavedDraft{
+			HandoffID: r.HandoffID, IntakeID: r.IntakeID, PONumber: r.PONumber,
+			StyleCode: r.StyleCode, OrderedQty: r.OrderedQty, SourceDigest: r.SourceDigest,
+			ReviewedBy: r.ReviewedBy, ReviewNote: r.ReviewNote, CapturedAt: r.CapturedAt,
 		}
 		var savedReq buyerReviewRequest
-		if json.Unmarshal(rawMap, &savedReq) == nil {
+		if json.Unmarshal(r.RawMapping, &savedReq) == nil {
 			d.SKUs = savedReq.SKUs
 			d.Materials = savedReq.Materials
 		}
@@ -866,28 +860,17 @@ func readExistingBuyerDrafts(ctx context.Context, tx *sql.Tx, tenant, poDocID, b
 }
 
 func findConflictingBuyerDraft(ctx context.Context, tx *sql.Tx, tenant, poDocID, poNumber, newDigest string) (*buyerSavedDraft, error) {
-	var d buyerSavedDraft
-	var rawMap []byte
-	err := tx.QueryRowContext(ctx, `
-		SELECT h.id::text, h.intake_id, o.po_number, o.style_code, o.ordered_qty,
-		       h.source_digest, h.reviewed_by, h.review_note, h.captured_at, h.mapping
-		FROM buyer_order_handoffs_v65c1 h
-		JOIN order_intakes_v5 o ON o.tenant_id = h.tenant_id AND o.id = h.intake_id
-		WHERE h.tenant_id = $1 AND (o.po_number = $2 OR h.po_document_id = $3 AND o.po_number = $2)
-		ORDER BY h.captured_at DESC, h.id DESC LIMIT 1`, tenant, poNumber, poDocID).Scan(
-		&d.HandoffID, &d.IntakeID, &d.PONumber, &d.StyleCode, &d.OrderedQty,
-		&d.SourceDigest, &d.ReviewedBy, &d.ReviewNote, &d.CapturedAt, &rawMap)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	r, err := intake.FindConflictingBuyerDraft(ctx, tx, tenant, poDocID, poNumber, newDigest)
+	if err != nil || r == nil {
 		return nil, err
 	}
-	if d.SourceDigest == newDigest {
-		return nil, nil
+	d := buyerSavedDraft{
+		HandoffID: r.HandoffID, IntakeID: r.IntakeID, PONumber: r.PONumber,
+		StyleCode: r.StyleCode, OrderedQty: r.OrderedQty, SourceDigest: r.SourceDigest,
+		ReviewedBy: r.ReviewedBy, ReviewNote: r.ReviewNote, CapturedAt: r.CapturedAt,
 	}
 	var savedReq buyerReviewRequest
-	if json.Unmarshal(rawMap, &savedReq) == nil {
+	if json.Unmarshal(r.RawMapping, &savedReq) == nil {
 		d.SKUs = savedReq.SKUs
 		d.Materials = savedReq.Materials
 	}
@@ -993,37 +976,23 @@ func readBuyerSource(ctx context.Context, tx *sql.Tx, tenant, id string) (buyerS
 	if !validDocSourceID(id) {
 		return out, errors.New("invalid document ID")
 	}
-	err := tx.QueryRowContext(ctx, `SELECT d.id,d.filename,d.sha256,d.format,j.status FROM document_sources_v65 d JOIN document_jobs_v65 j ON j.tenant_id=d.tenant_id AND j.document_id=d.id WHERE d.tenant_id=$1 AND d.id=$2`, tenant, id).Scan(&out.ID, &out.Filename, &out.SHA256, &out.Format, &out.Status)
+	row, err := intake.LoadBuyerSource(ctx, tx, tenant, id)
 	if err != nil {
 		return out, err
 	}
-	if out.Status != "EXTRACTED" && out.Status != "PARTIAL" {
-		return out, errors.New("source has not completed extraction")
+	out = buyerSource{
+		ID: row.ID, Filename: row.Filename, SHA256: row.SHA256,
+		Format: row.Format, Status: row.Status, Truncated: row.Truncated,
+		Segments: make([]buyerEvidence, 0, len(row.Segments)),
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT ordinal,kind,locator,content FROM document_segments_v65 WHERE tenant_id=$1 AND document_id=$2 ORDER BY ordinal LIMIT 1201`, tenant, id)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	out.Segments = []buyerEvidence{}
-	for rows.Next() {
-		var x buyerEvidence
-		var loc []byte
-		if err = rows.Scan(&x.Ordinal, &x.Kind, &loc, &x.Content); err != nil {
-			return out, err
-		}
-		if len(out.Segments) >= 1200 {
-			out.Truncated = true
-			break
-		}
-		x.Locator = loc
-		out.Segments = append(out.Segments, x)
-	}
-	if err = rows.Err(); err != nil {
-		return out, err
+	for _, seg := range row.Segments {
+		out.Segments = append(out.Segments, buyerEvidence{
+			Ordinal: seg.Ordinal, Kind: seg.Kind, Locator: seg.Locator, Content: seg.Content,
+		})
 	}
 	return out, nil
 }
+
 func buyerCSV(header []string, rows [][]string) ([]byte, error) {
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
@@ -1169,38 +1138,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		if po.Status == "PARTIAL" || bom.Status == "PARTIAL" {
 			issues = append(issues, "A source was only partially extracted; manual verification is essential")
 		}
-		suppliers := []string{}
-		supplierBySKU := map[string]string{}
-		if sRows, sErr := tx.QueryContext(ctx, `
-			SELECT DISTINCT s FROM (
-				SELECT NULLIF(TRIM(supplier_name), '') AS s FROM order_intake_bom_v5 WHERE tenant_id=$1
-				UNION
-				SELECT NULLIF(TRIM(supplier_id), '') AS s FROM costing_bom_lines_v52 WHERE tenant_id=$1
-			) q WHERE s IS NOT NULL ORDER BY s LIMIT 200`, tenant); sErr == nil {
-			for sRows.Next() {
-				var name string
-				if sRows.Scan(&name) == nil && name != "" {
-					suppliers = append(suppliers, name)
-				}
-			}
-			sRows.Close()
-		}
-		if mRows, mErr := tx.QueryContext(ctx, `
-			SELECT UPPER(TRIM(sku)), TRIM(supp) FROM (
-				SELECT material_sku AS sku, supplier_name AS supp FROM order_intake_bom_v5 WHERE tenant_id=$1 AND TRIM(supplier_name) <> ''
-				UNION ALL
-				SELECT item_id AS sku, supplier_id AS supp FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND TRIM(supplier_id) <> ''
-			) q LIMIT 500`, tenant); mErr == nil {
-			for mRows.Next() {
-				var sku, supp string
-				if mRows.Scan(&sku, &supp) == nil && sku != "" && supp != "" {
-					if _, exists := supplierBySKU[sku]; !exists {
-						supplierBySKU[sku] = supp
-					}
-				}
-			}
-			mRows.Close()
-		}
+		suppliers, supplierBySKU := intake.ListBuyerSuppliers(ctx, tx, tenant)
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Database unavailable", 503)
 			return
@@ -1264,16 +1202,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		if allowMode != "FIXED" {
 			allowMode = "PCT"
 		}
-		if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_bom_meta`); spErr == nil {
-			if _, uErr := tx.ExecContext(ctx, `
-				UPDATE order_intake_bom_v5
-				SET description = $4, supplier_name = $5, allowance_value = $6, allowance_mode = $7
-				WHERE tenant_id = $1 AND intake_id = $2 AND material_sku = $3`,
-				tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode); uErr != nil {
-				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_bom_meta`)
-			}
-			_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_bom_meta`)
-		}
+		intake.UpdateOrderIntakeBOMMeta(ctx, tx, tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode)
 	}
 	mapping, err := json.Marshal(req)
 	if err != nil {
@@ -1281,14 +1210,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reviewedBy := resolveOperatorID(r, "")
-	var handoffID string
-	err = tx.QueryRowContext(ctx, `INSERT INTO buyer_order_handoffs_v65c1(tenant_id,intake_id,po_document_id,bom_document_id,source_digest,reviewed_by,review_note,mapping)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8)
- ON CONFLICT (tenant_id,source_digest) DO NOTHING
- RETURNING id`, tenant, rep.ID, po.ID, bom.ID, sub.Report.SourceSHA256, reviewedBy, strings.TrimSpace(req.ReviewNote), mapping).Scan(&handoffID)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `SELECT id::text FROM buyer_order_handoffs_v65c1 WHERE tenant_id=$1 AND source_digest=$2`, tenant, sub.Report.SourceSHA256).Scan(&handoffID)
-	}
+	handoffID, err := intake.UpsertBuyerOrderHandoff(ctx, tx, tenant, rep.ID, po.ID, bom.ID, sub.Report.SourceSHA256, reviewedBy, strings.TrimSpace(req.ReviewNote), mapping)
 	if err != nil {
 		writeBuyerSaveFailure(w, err, "document handoff")
 		return
