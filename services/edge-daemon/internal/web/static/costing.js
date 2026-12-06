@@ -11,7 +11,15 @@
   $('tent-date').value = iso(addDays(today, 10));
   $('valid-date').value = iso(addDays(today, 14));
 
-  let state = { sheetId: null, versionId: null, verdict: 'PENDING', stale: true, lastPreview: null, lastPrice: null, scenarios: [] };
+  let state = { sheetId: null, versionId: null, verdict: 'PENDING', stale: true, lastPreview: null, lastPrice: null, scenarios: [], factoryContext: null };
+  async function loadFactoryContext() {
+    try {
+      const res = await fetch('/api/v1/costing/factory-context', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      state.factoryContext = await res.json();
+    } catch {}
+  }
+  void loadFactoryContext();
 
   function setStage(stage) {
     if (typeof applyStageView === 'function') { applyStageView(stage); return; }
@@ -183,9 +191,15 @@
         minutes_per_operator_per_day: 480,
         daily_ramp_pcs: [600, 1200, 2000],
         ob_operations: readOB(),
-        owned_machines_by_type: { SNLS_LOCKSTITCH: 20, WAISTBAND_ATTACH: 6 },
-        pool_operators_by_grade: { A: 30, B: 25, C: 20 },
-        daily_available_minutes: 15000,
+        owned_machines_by_type: (state.factoryContext && Object.keys(state.factoryContext.owned_machines_by_type || {}).length)
+          ? state.factoryContext.owned_machines_by_type
+          : { SNLS_LOCKSTITCH: 20, WAISTBAND_ATTACH: 6 },
+        pool_operators_by_grade: (state.factoryContext && Object.keys(state.factoryContext.pool_operators_by_grade || {}).length)
+          ? state.factoryContext.pool_operators_by_grade
+          : { A: 30, B: 25, C: 20 },
+        daily_available_minutes: (state.factoryContext && state.factoryContext.daily_available_minutes > 0)
+          ? state.factoryContext.daily_available_minutes
+          : 15000,
         daily_committed_minutes: 4000
       })
     });
@@ -313,9 +327,13 @@
     if (!intakeId) return;
     $('status-msg').textContent = 'Loading saved Module 02 order…';
     try {
-      const res = await fetch('/api/v1/order-intake?id=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' });
+      const [res, preRes] = await Promise.all([
+        fetch('/api/v1/order-intake?id=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/material-scenario/prefill?intake=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' })
+      ]);
       if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
       const o = await res.json();
+      const ch03Rates = preRes.ok ? ((await preRes.json()).rates_by_sku || {}) : {};
       if (o.style_code) {
         $('style-id').value = o.style_code;
         $('ob-id').value = 'OB-' + o.style_code + '-V1';
@@ -371,7 +389,8 @@
           if (allowMode === 'FIXED' && rateNum > 0 && wastagePct > 0) {
             wastagePct = Number(((wastagePct / rateNum) * 100).toFixed(2));
           }
-          const defPrice = cat === 'FABRIC' ? '3.10' : '0.25';
+          const ch03 = ch03Rates[String(m.material_sku || '').toUpperCase()];
+          const defPrice = (ch03 && Number(ch03.unit_price) > 0) ? ch03.unit_price : (cat === 'FABRIC' ? '3.10' : '0.25');
           const tr = document.createElement('tr');
           tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" title="${escAttr(desc)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(supp)}" placeholder="Supplier" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(wastagePct)}" title="${escAttr(allowMode==='FIXED' ? 'Converted from +' + allowVal + ' fixed buffer' : 'Wastage %')}" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
           bb.appendChild(tr);

@@ -307,6 +307,7 @@ func main() {
 	// Batch 06: tenant-scoped, immutable, non-authoritative material what-if scenarios.
 	mux.HandleFunc("/api/v1/material-scenario", server.handleMaterialScenario)
 	mux.HandleFunc("/api/v1/material-scenario/prefill", server.handleMaterialScenarioPrefill)
+	mux.HandleFunc("/api/v1/costing/factory-context", server.handleCostingFactoryContext)
 	mux.HandleFunc("/material-planning", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
