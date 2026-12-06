@@ -71,7 +71,7 @@
   $('add-ob-row').addEventListener('click', () => {
     const tr = document.createElement('tr');
     const seq = ($('ob-body').children.length + 1) * 10;
-    tr.innerHTML = `<td><input value="OP-${seq}" /></td><td><input type="number" value="${seq}" /></td><td><input value="SNLS_LOCKSTITCH" /></td><td><select><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select></td><td><input type="number" step="0.01" value="0.50" /></td><td><input type="checkbox" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+    tr.innerHTML = `<td><input value="OP-${seq}" /></td><td><input type="number" value="${seq}" /></td><td><input value="SINGLE_NEEDLE_LOCKSTITCH" /></td><td><select><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select></td><td><input type="number" step="0.01" value="0.50" /></td><td><input type="checkbox" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
     $('ob-body').appendChild(tr); markStale();
   });
 
@@ -175,7 +175,7 @@
     $('out-cpm').textContent = '$' + Number(data.cpm_used).toFixed(4) + '/min (' + data.cpm_period + ')';
     $('out-mat').textContent = '$' + Number(data.price_summary.material_per_pc).toFixed(4);
     $('out-cm').textContent = '$' + Number(data.price_summary.cm_per_pc).toFixed(4);
-    $('out-fob').textContent = '$' + Number(data.price_summary.fob_pc).toFixed(4);
+    $('out-fob').textContent = '$' + Number((data.price_summary.fob_per_pc ?? data.price_summary.fob_pc)).toFixed(4);
     if (typeof renderPriceSummary === 'function') renderPriceSummary(data.price_summary);
     markStale();
     $('status-msg').textContent = 'Draft v' + data.version_no + ' saved. Run Planning Preview next.';
@@ -185,23 +185,29 @@
     if (!state.versionId) { $('status-msg').textContent = 'Save draft first.'; return; }
     const res = await fetch('/api/v1/costing/preview', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        version_id: state.versionId,
-        peak_target_pcs_per_day: 2000,
-        minutes_per_operator_per_day: 480,
-        daily_ramp_pcs: [600, 1200, 2000],
-        ob_operations: readOB(),
-        owned_machines_by_type: (state.factoryContext && Object.keys(state.factoryContext.owned_machines_by_type || {}).length)
-          ? state.factoryContext.owned_machines_by_type
-          : { SNLS_LOCKSTITCH: 20, WAISTBAND_ATTACH: 6 },
-        pool_operators_by_grade: (state.factoryContext && Object.keys(state.factoryContext.pool_operators_by_grade || {}).length)
-          ? state.factoryContext.pool_operators_by_grade
-          : { A: 30, B: 25, C: 20 },
-        daily_available_minutes: (state.factoryContext && state.factoryContext.daily_available_minutes > 0)
+      body: JSON.stringify((() => {
+        const ops = readOB();
+        const totalSAM = ops.reduce((acc, o) => acc + (Number(o.sam) || 0), 0) || 1.45;
+        const availMin = (state.factoryContext && state.factoryContext.daily_available_minutes > 0)
           ? state.factoryContext.daily_available_minutes
-          : 15000,
-        daily_committed_minutes: 4000
-      })
+          : 4800;
+        const peakPcs = Math.max(100, Math.floor((availMin * 0.75) / totalSAM));
+        return {
+          version_id: state.versionId,
+          peak_target_pcs_per_day: peakPcs,
+          minutes_per_operator_per_day: 480,
+          daily_ramp_pcs: [Math.max(50, Math.floor(peakPcs * 0.4)), Math.max(80, Math.floor(peakPcs * 0.75)), peakPcs],
+          ob_operations: ops,
+          owned_machines_by_type: (state.factoryContext && Object.keys(state.factoryContext.owned_machines_by_type || {}).length)
+            ? state.factoryContext.owned_machines_by_type
+            : { SINGLE_NEEDLE_LOCKSTITCH: 5, OVERLOCK_4_THREAD: 3 },
+          pool_operators_by_grade: (state.factoryContext && Object.keys(state.factoryContext.pool_operators_by_grade || {}).length)
+            ? state.factoryContext.pool_operators_by_grade
+            : { A: 6, B: 2 },
+          daily_available_minutes: availMin,
+          daily_committed_minutes: 0
+        };
+      })())
     });
     if (!res.ok) { $('status-msg').textContent = 'Preview error: ' + await res.text(); return; }
     const data = await res.json();
@@ -390,7 +396,11 @@
             wastagePct = Number(((wastagePct / rateNum) * 100).toFixed(2));
           }
           const ch03 = ch03Rates[String(m.material_sku || '').toUpperCase()];
-          const defPrice = (ch03 && Number(ch03.unit_price) > 0) ? ch03.unit_price : (cat === 'FABRIC' ? '3.10' : '0.25');
+          const uomUpper = String(uom || '').toUpperCase();
+          const ch03MatchesUOM = ch03 && Number(ch03.unit_price) > 0 && (!ch03.uom || String(ch03.uom).toUpperCase() === uomUpper);
+          const defPrice = ch03MatchesUOM
+            ? ch03.unit_price
+            : (cat === 'FABRIC' ? (uomUpper === 'CM' ? '0.0310' : '3.1000') : (uomUpper === 'M' ? '0.0100' : '0.2500'));
           const tr = document.createElement('tr');
           tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" title="${escAttr(desc)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(supp)}" placeholder="Supplier" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(wastagePct)}" title="${escAttr(allowMode==='FIXED' ? 'Converted from +' + allowVal + ' fixed buffer' : 'Wastage %')}" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
           bb.appendChild(tr);
@@ -679,7 +689,7 @@
     if ($('ps-other')) $('ps-other').textContent = fmt(ps.other_per_pc);
     if ($('ps-oh')) $('ps-oh').textContent = fmt(ps.overhead_per_pc);
     if ($('ps-margin')) $('ps-margin').textContent = Number(ps.margin_pct || 0).toFixed(2) + '%';
-    if ($('ps-fob')) $('ps-fob').textContent = fmt(ps.fob_pc);
+    if ($('ps-fob')) $('ps-fob').textContent = fmt((ps.fob_per_pc ?? ps.fob_pc));
     if ($('ps-val')) $('ps-val').textContent = fmt2(ps.order_value);
     if ($('ps-base-val')) $('ps-base-val').textContent = fmt2(ps.base_order_value);
   }
@@ -726,7 +736,7 @@
     $('out-cpm').textContent = '$' + Number(d.cpm_used || 0).toFixed(4) + '/min';
     $('out-mat').textContent = '$' + Number(d.price_summary?.material_per_pc || 0).toFixed(4);
     $('out-cm').textContent = '$' + Number(d.price_summary?.cm_per_pc || 0).toFixed(4);
-    $('out-fob').textContent = '$' + Number(d.price_summary?.fob_pc || 0).toFixed(4);
+    $('out-fob').textContent = '$' + Number((d.price_summary?.fob_per_pc ?? d.price_summary?.fob_pc) || 0).toFixed(4);
     renderPriceSummary(d.price_summary);
     $('status-msg').textContent = `Opened saved sheet ${d.po_ref} (v${d.version_no} · ${d.state}).`;
     applyStageView('S2');
