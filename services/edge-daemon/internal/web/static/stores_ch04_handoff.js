@@ -1,4 +1,4 @@
-// Author: Sunil Jain, CyberinQ LLC — Chapter 03 -> Chapter 04 (?intake) handoff and PO fabric-SKU prefill.
+// Author: Sunil Jain, CyberinQ LLC — Ch 03 -> Ch 04 -> Ch 05 (?intake) handoff and PO fabric-SKU prefill.
 (() => {
   'use strict';
   const pickOrder = document.getElementById('pick-order');
@@ -55,7 +55,18 @@
 
       if (fabrics.length) {
         const parts = fabrics.map(f => `${f.material_sku} (${f.required} ${f.uom})`).join(' · ');
-        poBanner.textContent = `Active Order ${order.po_number} (${order.style_code} · ${Number(order.ordered_qty || 0).toLocaleString()} pcs) — Fabric BOM: ${parts}`;
+        poBanner.replaceChildren();
+        const txt = document.createElement('span');
+        txt.textContent = `Active Order ${order.po_number} (${order.style_code} · ${Number(order.ordered_qty || 0).toLocaleString()} pcs) — Fabric BOM: ${parts} `;
+        const cutLink = document.createElement('a');
+        cutLink.href = '/cutting?intake=' + encodeURIComponent(intakeId);
+        cutLink.textContent = 'Plan Cut (Ch 05) →';
+        cutLink.style.cssText = 'font-weight:700;margin-left:8px;white-space:nowrap;';
+        const sopLink = document.createElement('a');
+        sopLink.href = '/cutting/sop2?intake=' + encodeURIComponent(intakeId);
+        sopLink.textContent = 'Control Tower (SOP-2) →';
+        sopLink.style.cssText = 'font-weight:700;margin-left:10px;white-space:nowrap;';
+        poBanner.append(txt, cutLink, sopLink);
         poBanner.style.display = 'block';
       }
     } catch {}
@@ -63,19 +74,25 @@
 
   pickOrder.addEventListener('change', () => void syncSelectedOrder(pickOrder.value));
 
-  const requested = typeof URLSearchParams !== 'undefined'
-    ? new URLSearchParams(window.location.search).get('intake')
+  let targetId = typeof URLSearchParams !== 'undefined'
+    ? (new URLSearchParams(window.location.search).get('intake') || '')
     : '';
-  if (requested) {
+  if (!targetId && typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const last = JSON.parse(window.localStorage.getItem('agiparel:buyer-review:last-selection:v1') || 'null');
+      if (last && last.intake_id) targetId = last.intake_id;
+    } catch {}
+  }
+  if (targetId) {
     const poll = setInterval(() => {
-      const hasOpt = Array.from(pickOrder.options || []).some(o => o.value === requested);
+      const hasOpt = Array.from(pickOrder.options || []).some(o => o.value === targetId);
       if (hasOpt) {
         clearInterval(poll);
-        if (pickOrder.value !== requested) {
-          pickOrder.value = requested;
+        if (pickOrder.value !== targetId) {
+          pickOrder.value = targetId;
           pickOrder.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        void syncSelectedOrder(requested);
+        void syncSelectedOrder(targetId);
       }
     }, 250);
     setTimeout(() => clearInterval(poll), 8000);

@@ -111,13 +111,21 @@ func buildPickReport(order pickOrder, demands []pickDemand, rolls []pickRoll) (p
 		}
 		seen[d.MaterialSKU] = true
 		m := pickMaterial{SKU: d.MaterialSKU, UOM: d.Unit, Picks: []pickSelection{}, Excluded: []pickExclusion{}, Blockers: []string{"SHADE_COLORWAY_MATCH_UNVERIFIED", "MARKER_WIDTH_UNVERIFIED", "OWNERSHIP_AND_PHYSICAL_RELEASE_UNVERIFIED"}}
-		if d.Unit != "M" && d.Unit != "METRE" && d.Unit != "METER" {
+		var demandMM int64
+		switch strings.ToUpper(strings.TrimSpace(d.Unit)) {
+		case "M", "METRE", "METER":
+			demandMM = order.Quantity * d.PerGarmentMilli
+		case "CM", "CENTIMETRE", "CENTIMETER":
+			demandMM = (order.Quantity*d.PerGarmentMilli + 50) / 100
+		case "MM", "MILLIMETRE", "MILLIMETER":
+			demandMM = (order.Quantity*d.PerGarmentMilli + 500) / 1000
+		default:
 			m.Blockers = append(m.Blockers, "UNIT_CONVERSION_REQUIRED")
 			out.Materials = append(out.Materials, m)
 			continue
 		}
 		m.DemandKnown = true
-		m.DemandMM = order.Quantity * d.PerGarmentMilli
+		m.DemandMM = demandMM
 		m.UncoveredMM = m.DemandMM
 		byShade := make(map[string][]pickRoll)
 		totals := make(map[string]int64)
