@@ -5,13 +5,13 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/cutting"
 	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/attestation"
 )
 
@@ -164,66 +164,36 @@ func (p *f32API) writeTxn(ctx context.Context, c f32Command, sup, qual attestati
 	if err = workforceChapterRequire(ctx, tx, qual, "quality.inspect"); err != nil {
 		return "", false, err
 	}
-	// One writer per command; distinct commands for same physical part are serialized
-	// by the UNIQUE part_id key, with any constraint failure returned as conflict.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))`, sup.TenantID, "F32:"+c.CommandID); err != nil {
 		return "", false, err
 	}
-	table := ""
-	switch c.Action {
-	case "RECONCILE":
-		table = "cut_consumption_reconciliations_v19"
-	case "ACCEPT_PART", "REJECT_PART":
-		table = "cut_part_outcomes_v19"
-	case "LINK_RECUT":
-		table = "cut_recut_links_v19"
-	}
 	hash := sewDigest(c)
-	// Identifiers are constants from an exact switch, never user-supplied SQL.
-	var existingID, existingHash, existingSubject, existingQuality string
-	err = tx.QueryRowContext(ctx, `SELECT id::text,command_sha256,supervisor_subject,quality_subject FROM `+table+` WHERE tenant_id=$1 AND command_id=$2`, sup.TenantID, c.CommandID).Scan(&existingID, &existingHash, &existingSubject, &existingQuality)
-	if err == nil {
-		if existingHash != hash || existingSubject != sup.Subject || existingQuality != qual.Subject {
-			return "", false, sewFail(409, "ERR_F32_COMMAND_REUSE")
-		}
-		return existingID, true, tx.Commit()
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	replay, found, err := cutting.FindF32CommandReplay(ctx, tx, sup.TenantID, c.Action, c.CommandID)
+	if err != nil {
 		return "", false, err
 	}
-	var id string
-	switch c.Action {
-	case "RECONCILE":
-		err = tx.QueryRowContext(ctx, `INSERT INTO cut_consumption_reconciliations_v19
-   (tenant_id,plant_id,release_id,spread_report_id,used_part_mm,trim_waste_mm,damaged_mm,command_id,command_sha256,
-    supervisor_subject,quality_subject,supervisor_proof_id,quality_proof_id,supervisor_assertion_sha256,quality_assertion_sha256,note)
-   VALUES($1,$2,$3::uuid,$4::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id::text`,
-			sup.TenantID, c.PlantID, c.ReleaseID, c.SpreadID, c.UsedPartMM, c.TrimWasteMM, c.DamagedMM, c.CommandID, hash, sup.Subject, qual.Subject, sup.JWTID, qual.JWTID, sewProdHashString(supRaw), sewProdHashString(qualRaw), c.Note).Scan(&id)
-	case "ACCEPT_PART", "REJECT_PART":
-		disposition := "ACCEPTED"
-		var defect any
-		if c.Action == "REJECT_PART" {
-			disposition = "REJECTED"
-			defect = c.DefectCode
+	if found {
+		if replay.Hash != hash || replay.SupSubj != sup.Subject || replay.QualSub != qual.Subject {
+			return "", false, sewFail(409, "ERR_F32_COMMAND_REUSE")
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO cut_part_outcomes_v19
-   (tenant_id,plant_id,part_id,release_id,disposition,defect_code,command_id,command_sha256,
-    supervisor_subject,quality_subject,supervisor_proof_id,quality_proof_id,supervisor_assertion_sha256,quality_assertion_sha256,note)
-   VALUES($1,$2,$3::uuid,$4::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id::text`,
-			sup.TenantID, c.PlantID, c.PartID, c.ReleaseID, disposition, defect, c.CommandID, hash, sup.Subject, qual.Subject, sup.JWTID, qual.JWTID, sewProdHashString(supRaw), sewProdHashString(qualRaw), c.Note).Scan(&id)
-	case "LINK_RECUT":
-		err = tx.QueryRowContext(ctx, `INSERT INTO cut_recut_links_v19
-   (tenant_id,plant_id,release_id,original_part_id,replacement_part_id,command_id,command_sha256,
-    supervisor_subject,quality_subject,supervisor_proof_id,quality_proof_id,supervisor_assertion_sha256,quality_assertion_sha256,note)
-   VALUES($1,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id::text`,
-			sup.TenantID, c.PlantID, c.ReleaseID, c.PartID, c.ReplacementPartID, c.CommandID, hash, sup.Subject, qual.Subject, sup.JWTID, qual.JWTID, sewProdHashString(supRaw), sewProdHashString(qualRaw), c.Note).Scan(&id)
+		return replay.ID, true, tx.Commit()
 	}
+	id, err := cutting.InsertF32Event(ctx, tx, sup.TenantID, cutting.F32EventInsert{
+		PlantID: c.PlantID, Action: c.Action, ReleaseID: c.ReleaseID, SpreadID: c.SpreadID,
+		PartID: c.PartID, ReplacementPartID: c.ReplacementPartID,
+		UsedPartMM: c.UsedPartMM, TrimWasteMM: c.TrimWasteMM, DamagedMM: c.DamagedMM,
+		DefectCode: c.DefectCode, CommandID: c.CommandID, CommandHash: hash,
+		SupSubject: sup.Subject, QualSubject: qual.Subject,
+		SupProofID: sup.JWTID, QualProofID: qual.JWTID,
+		SupAssertSHA: sewProdHashString(supRaw), QualAssertSHA: sewProdHashString(qualRaw),
+		Note: c.Note,
+	})
 	if err != nil {
 		return "", false, sewFail(409, "ERR_F32_SOURCE_OR_DUPLICATE_CONFLICT")
 	}
+	entityType := map[string]string{"RECONCILE": "CONSUMPTION", "ACCEPT_PART": "PART", "REJECT_PART": "PART", "LINK_RECUT": "RECUT"}[c.Action]
 	for _, proof := range []struct{ id, actor string }{{sup.JWTID, sup.Subject}, {qual.JWTID, qual.Subject}} {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO cut_proof_consumptions_v19(tenant_id,proof_id,entity_type,entity_id,actor_subject)
-    VALUES($1,$2,$3,$4::uuid,$5)`, sup.TenantID, proof.id, map[string]string{"RECONCILE": "CONSUMPTION", "ACCEPT_PART": "PART", "REJECT_PART": "PART", "LINK_RECUT": "RECUT"}[c.Action], id, proof.actor); err != nil {
+		if err = cutting.InsertF32ProofConsumption(ctx, tx, sup.TenantID, proof.id, entityType, id, proof.actor); err != nil {
 			return "", false, sewFail(409, "ERR_F32_ASSERTION_ALREADY_USED")
 		}
 	}
@@ -232,6 +202,7 @@ func (p *f32API) writeTxn(ctx context.Context, c f32Command, sup, qual attestati
 	}
 	return id, false, nil
 }
+
 func (p *f32API) balance(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET required", 405)
@@ -261,39 +232,11 @@ func (p *f32API) balance(w http.ResponseWriter, r *http.Request) {
 		sewProdReply(w, err)
 		return
 	}
-	var release, spread, lay string
-	var consumption int64
-	err = tx.QueryRowContext(ctx, `SELECT r.id::text,r.spread_report_id::text,r.lay_draft_id::text,s.reported_consumption_mm FROM cut_sewing_releases_v8 r
- JOIN cut_spread_reports_v8 s ON s.tenant_id=r.tenant_id AND s.id=r.spread_report_id
- WHERE r.tenant_id=$1 AND r.plant_id=$2 AND r.id=$3::uuid`, a.TenantID, a.PlantID, q.Get("release_id")).Scan(&release, &spread, &lay, &consumption)
-	if errors.Is(err, sql.ErrNoRows) {
+	b, err := cutting.LoadF32Balance(ctx, tx, a.TenantID, a.PlantID, q.Get("release_id"))
+	if errors.Is(err, cutting.ErrNotFound) {
 		docJSON(w, 404, map[string]string{"error": "ERR_F32_RELEASE_NOT_FOUND"})
 		return
 	}
-	if err != nil {
-		sewProdReply(w, err)
-		return
-	}
-	var used, trim, damaged sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT used_part_mm,trim_waste_mm,damaged_mm FROM cut_consumption_reconciliations_v19 WHERE tenant_id=$1 AND release_id=$2::uuid`, a.TenantID, release).Scan(&used, &trim, &damaged)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		sewProdReply(w, err)
-		return
-	}
-	var expectedPartSlots int64
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(piece_count),0)::bigint FROM cut_bundle_drafts_v8 WHERE tenant_id=$1 AND lay_draft_id=$2::uuid`, a.TenantID, lay).Scan(&expectedPartSlots); err != nil {
-		sewProdReply(w, err)
-		return
-	}
-	var reserved, accepted, rejected, unresolved, recuts, replacementAccepted int64
-	err = tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM gen_cut_parts_v18 p JOIN gen_garments_v18 g ON g.tenant_id=p.tenant_id AND g.id=p.garment_id WHERE g.tenant_id=$1 AND g.release_id=$2::uuid),
- (SELECT count(*) FROM cut_part_outcomes_v19 WHERE tenant_id=$1 AND release_id=$2::uuid AND disposition='ACCEPTED'),
- (SELECT count(*) FROM cut_part_outcomes_v19 WHERE tenant_id=$1 AND release_id=$2::uuid AND disposition='REJECTED'),
- (SELECT count(*) FROM cut_part_outcomes_v19 o WHERE o.tenant_id=$1 AND o.release_id=$2::uuid AND o.disposition='REJECTED' AND NOT EXISTS
-  (SELECT 1 FROM cut_recut_links_v19 x WHERE x.tenant_id=o.tenant_id AND x.original_part_id=o.part_id)),
- (SELECT count(*) FROM cut_recut_links_v19 WHERE tenant_id=$1 AND release_id=$2::uuid),
- (SELECT count(*) FROM cut_recut_links_v19 l JOIN cut_part_outcomes_v19 o ON o.tenant_id=l.tenant_id AND o.part_id=l.replacement_part_id AND o.disposition='ACCEPTED' WHERE l.tenant_id=$1 AND l.release_id=$2::uuid)`, a.TenantID, release).Scan(&reserved, &accepted, &rejected, &unresolved, &recuts, &replacementAccepted)
 	if err != nil {
 		sewProdReply(w, err)
 		return
@@ -303,16 +246,23 @@ func (p *f32API) balance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var classified any
-	if used.Valid {
-		classified = map[string]int64{"used_part_mm": used.Int64, "trim_waste_mm": trim.Int64, "damaged_mm": damaged.Int64}
+	if b.HasClassification {
+		classified = map[string]int64{"used_part_mm": b.UsedPartMM, "trim_waste_mm": b.TrimWasteMM, "damaged_mm": b.DamagedMM}
 	}
-	docJSON(w, 200, map[string]any{"release_id": release, "spread_id": spread, "plant_id": a.PlantID, "signed_issued_consumption_mm": consumption, "human_classification": classified,
-		"expected_part_slots_from_released_lay": expectedPartSlots, "reserved_part_identities": reserved, "unreserved_part_slots": expectedPartSlots - reserved, "attested_accepted_parts": accepted, "attested_rejected_parts": rejected, "undecided_reserved_parts": reserved - accepted - rejected,
-		"rejected_parts_without_recuts": unresolved, "linked_recut_parts": recuts, "linked_recuts_attested_accepted": replacementAccepted,
-		"authority": "INDEPENDENTLY_SIGNED_HUMAN_RECONCILIATION_NOT_MACHINE_VERIFIED", "finished_garments": nil, "sewing_output_credit": false, "inventory_credit": false, "shipment_release": false})
+	docJSON(w, 200, map[string]any{
+		"release_id": b.ReleaseID, "spread_id": b.SpreadID, "plant_id": a.PlantID,
+		"signed_issued_consumption_mm": b.ConsumptionMM, "human_classification": classified,
+		"expected_part_slots_from_released_lay": b.ExpectedPartSlots,
+		"reserved_part_identities":              b.Reserved, "unreserved_part_slots": b.ExpectedPartSlots - b.Reserved,
+		"attested_accepted_parts": b.Accepted, "attested_rejected_parts": b.Rejected,
+		"undecided_reserved_parts":      b.Reserved - b.Accepted - b.Rejected,
+		"rejected_parts_without_recuts": b.Unresolved, "linked_recut_parts": b.Recuts,
+		"linked_recuts_attested_accepted": b.ReplacementAccepted,
+		"authority":                       "INDEPENDENTLY_SIGNED_HUMAN_RECONCILIATION_NOT_MACHINE_VERIFIED",
+		"finished_garments":               nil, "sewing_output_credit": false, "inventory_credit": false, "shipment_release": false,
+	})
 }
 
-// Provisioner-controlled and plant-scoped defect catalog, keyset paginated.
 func (p *f32API) defects(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET required", 405)
@@ -353,27 +303,7 @@ func (p *f32API) defects(w http.ResponseWriter, r *http.Request) {
 		sewProdReply(w, err)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT code,description FROM cut_defect_codes_v19 WHERE tenant_id=$1 AND plant_id=$2 AND enabled=true AND code>$3 ORDER BY code LIMIT $4`, a.TenantID, a.PlantID, q.Get("cursor"), limit+1)
-	if err != nil {
-		sewProdReply(w, err)
-		return
-	}
-	type entry struct {
-		Code        string `json:"code"`
-		Description string `json:"description"`
-	}
-	items := make([]entry, 0)
-	for rows.Next() {
-		var item entry
-		if e := rows.Scan(&item.Code, &item.Description); e != nil {
-			rows.Close()
-			sewProdReply(w, e)
-			return
-		}
-		items = append(items, item)
-	}
-	err = rows.Err()
-	rows.Close()
+	items, err := cutting.ListF32Defects(ctx, tx, a.TenantID, a.PlantID, q.Get("cursor"), limit)
 	if err != nil {
 		sewProdReply(w, err)
 		return
@@ -392,6 +322,7 @@ func (p *f32API) defects(w http.ResponseWriter, r *http.Request) {
 	}
 	docJSON(w, 200, map[string]any{"plant_id": a.PlantID, "defects": items, "has_more": more, "next_cursor": next, "catalog_authority": "PROVISIONER_CONTROLLED"})
 }
+
 func registerF32Routes(mux *http.ServeMux, s *EdgeServer) {
 	p := newF32API(s)
 	mux.HandleFunc("/api/v1/cutting/production/reconciliation/challenge", p.challenge)
