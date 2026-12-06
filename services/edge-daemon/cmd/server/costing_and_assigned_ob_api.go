@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/commercial"
 	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/costing"
 )
 
@@ -34,20 +35,7 @@ func registerCostingAndShopfloorRoutesV52(mux *http.ServeMux, s *EdgeServer) {
 }
 
 func (s *EdgeServer) appendCostingAudit(ctx context.Context, tx *sql.Tx, tenant, entity, entityID, actor, role, action string, beforeObj, afterObj any, reason string) error {
-	bBefore, err := json.Marshal(beforeObj)
-	if err != nil {
-		return err
-	}
-	bAfter, err := json.Marshal(afterObj)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO costing_audit_events_v52 (
-			tenant_id, entity, entity_id, actor_id, role, action, before_state, after_state, reason
-		) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)`,
-		tenant, entity, entityID, actor, role, action, string(bBefore), string(bAfter), reason)
-	return err
+	return commercial.AppendAudit(ctx, tx, tenant, entity, entityID, actor, role, action, beforeObj, afterObj, reason)
 }
 
 func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Request) {
@@ -70,29 +58,8 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 				http.Error(w, "Invalid sheet id", http.StatusBadRequest)
 				return
 			}
-			var unit, buyer, style, po, curr, ordD, shipD, tentD, validD, stateStr, verID, obID string
-			var verNo, obVer, totalQty int
-			var totalSAM, cpmUsed, matPc, cmPc, otherPc, ohPc, marginPct, fobPc, orderVal, baseFob, baseVal, fxRate float64
-			err = tx.QueryRowContext(ctx, `
-				SELECT cs.unit_id, cs.buyer_id, cs.style_id, cs.po_ref, cs.currency,
-				       cs.order_date::text, cs.requested_ship_date::text,
-				       cs.tentative_confirmation_date::text, cs.quote_valid_until::text,
-				       cs.state, cs.current_version_no, cv.id::text,
-				       COALESCE(ob.ob_id,''), COALESCE(ob.ob_version,1), COALESCE(ob.total_sam::double precision,0), COALESCE(ob.cpm_used::double precision,0),
-				       COALESCE(ps.total_qty,0), COALESCE(ps.material_pc::double precision,0), COALESCE(ps.cm_pc::double precision,0),
-				       COALESCE(ps.other_pc::double precision,0), COALESCE(ps.overhead_pc::double precision,0),
-				       COALESCE(ps.margin_pct::double precision,0), COALESCE(ps.fob_pc::double precision,0),
-				       COALESCE(ps.order_value::double precision,0), COALESCE(ps.base_fob_pc::double precision,0),
-				       COALESCE(ps.base_order_value::double precision,0), COALESCE(ps.fx_rate::double precision,1)
-				FROM costing_sheets_v52 cs
-				JOIN costing_versions_v52 cv ON cv.tenant_id=cs.tenant_id AND cv.sheet_id=cs.id AND cv.version_no=cs.current_version_no
-				LEFT JOIN costing_ob_pins_v52 ob ON ob.tenant_id=cv.tenant_id AND ob.version_id=cv.id
-				LEFT JOIN costing_price_summaries_v52 ps ON ps.tenant_id=cv.tenant_id AND ps.version_id=cv.id
-				WHERE cs.tenant_id=$1 AND cs.id=$2::uuid`, tenant, sheetID).Scan(
-				&unit, &buyer, &style, &po, &curr, &ordD, &shipD, &tentD, &validD, &stateStr, &verNo, &verID,
-				&obID, &obVer, &totalSAM, &cpmUsed, &totalQty, &matPc, &cmPc, &otherPc, &ohPc, &marginPct,
-				&fobPc, &orderVal, &baseFob, &baseVal, &fxRate)
-			if errors.Is(err, sql.ErrNoRows) {
+			detail, err := commercial.LoadSheet(ctx, tx, tenant, sheetID)
+			if errors.Is(err, commercial.ErrNotFound) {
 				http.Error(w, "Costing sheet not found", http.StatusNotFound)
 				return
 			}
@@ -100,93 +67,16 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 				http.Error(w, "Failed to load costing sheet", http.StatusServiceUnavailable)
 				return
 			}
-			lines := []map[string]any{}
-			if lRows, lErr := tx.QueryContext(ctx, `SELECT colour, size, upc, qty FROM costing_order_matrix_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid ORDER BY colour, size`, tenant, verID); lErr == nil {
-				for lRows.Next() {
-					var col, sz, upc string
-					var qty int
-					if lRows.Scan(&col, &sz, &upc, &qty) == nil {
-						lines = append(lines, map[string]any{"colour": col, "size": sz, "upc": upc, "qty": qty})
-					}
-				}
-				lRows.Close()
-			}
-			bomLines := []map[string]any{}
-			if bRows, bErr := tx.QueryContext(ctx, `SELECT item_id, category, COALESCE(supplier_id,''), consumption::double precision, uom, wastage_pct::double precision, unit_price::double precision, stock_snapshot_qty::double precision, COALESCE(lead_time_days,21) FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid ORDER BY line_no`, tenant, verID); bErr == nil {
-				for bRows.Next() {
-					var item, cat, supp, uom string
-					var cons, wast, price, stock float64
-					var lead int
-					if bRows.Scan(&item, &cat, &supp, &cons, &uom, &wast, &price, &stock, &lead) == nil {
-						bomLines = append(bomLines, map[string]any{
-							"item_id": item, "category": cat, "supplier_id": supp,
-							"consumption": cons, "uom": uom, "wastage_pct": wast,
-							"unit_price": price, "avail_unreserved_stock": stock, "lead_time_days": lead,
-						})
-					}
-				}
-				bRows.Close()
-			}
 			if err = tx.Commit(); err != nil {
 				http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 				return
 			}
-			docJSON(w, http.StatusOK, map[string]any{
-				"sheet_id": sheetID, "version_id": verID, "version_no": verNo, "state": stateStr,
-				"unit_id": unit, "buyer_id": buyer, "style_id": style, "po_ref": po, "currency": curr,
-				"order_date": ordD, "requested_ship_date": shipD,
-				"tentative_confirmation_date": tentD, "quote_valid_until": validD,
-				"ob_id": obID, "ob_version": obVer, "total_sam": totalSAM, "cpm_used": cpmUsed,
-				"lines": lines, "bom_lines": bomLines,
-				"price_summary": map[string]any{
-					"total_qty": totalQty, "material_per_pc": matPc, "cm_per_pc": cmPc,
-					"other_per_pc": otherPc, "overhead_per_pc": ohPc, "margin_pct": marginPct,
-					"fob_pc": fobPc, "order_value": orderVal, "base_fob_pc": baseFob,
-					"base_order_value": baseVal, "fx_rate": fxRate,
-				},
-			})
+			docJSON(w, http.StatusOK, detail)
 			return
 		}
-		rows, err := tx.QueryContext(ctx, `
-			SELECT cs.id::text, cs.buyer_id, cs.style_id, cs.po_ref, cs.currency,
-			       cs.requested_ship_date::text, cs.tentative_confirmation_date::text,
-			       cs.quote_valid_until::text, cs.state, cs.current_version_no,
-			       COALESCE(ps.fob_pc, 0), COALESCE(ps.margin_pct, 0), COALESCE(pr.verdict, 'PENDING')
-			FROM costing_sheets_v52 cs
-			LEFT JOIN costing_versions_v52 cv
-			       ON cv.tenant_id=cs.tenant_id AND cv.sheet_id=cs.id AND cv.version_no=cs.current_version_no
-			LEFT JOIN costing_price_summaries_v52 ps
-			       ON ps.tenant_id=cv.tenant_id AND ps.version_id=cv.id
-			LEFT JOIN LATERAL (
-				SELECT verdict FROM costing_preview_runs_v52
-				WHERE tenant_id=cv.tenant_id AND version_id=cv.id
-				ORDER BY run_at DESC LIMIT 1
-			) pr ON true
-			WHERE cs.tenant_id=$1
-			ORDER BY cs.updated_at DESC LIMIT 200`, tenant)
+		items, err := commercial.ListRegister(ctx, tx, tenant)
 		if err != nil {
 			http.Error(w, "Failed to query costing register", http.StatusServiceUnavailable)
-			return
-		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var id, buyer, style, po, curr, ship, tent, valid, state, verdict string
-			var ver int
-			var fob, margin float64
-			if err = rows.Scan(&id, &buyer, &style, &po, &curr, &ship, &tent, &valid, &state, &ver, &fob, &margin, &verdict); err != nil {
-				http.Error(w, "Failed to read costing register row", http.StatusServiceUnavailable)
-				return
-			}
-			items = append(items, map[string]any{
-				"id": id, "buyer_id": buyer, "style_id": style, "po_ref": po, "currency": curr,
-				"requested_ship_date": ship, "tentative_confirmation_date": tent,
-				"quote_valid_until": valid, "state": state, "version_no": ver,
-				"fob_pc": fob, "margin_pct": margin, "verdict": verdict,
-			})
-		}
-		if err = rows.Err(); err != nil {
-			http.Error(w, "Costing register scan failed", http.StatusServiceUnavailable)
 			return
 		}
 		if err = tx.Commit(); err != nil {
@@ -1603,34 +1493,10 @@ func (s *EdgeServer) handleCostingRatesV52(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback()
 
 	if r.Method == http.MethodGet {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT unit_id, period_label, total_factory_expense::double precision,
-			       total_paid_work_minutes::double precision, cpm::double precision,
-			       TRIM(base_currency), default_overhead_pct::double precision,
-			       min_margin_floor_pct::double precision, active
-			FROM cost_rates_v52
-			WHERE tenant_id=$1
-			ORDER BY active DESC, period_label DESC, unit_id ASC LIMIT 50`, tenant)
+		items, err := commercial.ListRates(ctx, tx, tenant)
 		if err != nil {
 			http.Error(w, "Failed to query cost rates", http.StatusServiceUnavailable)
 			return
-		}
-		defer rows.Close()
-		items := []map[string]any{}
-		for rows.Next() {
-			var unit, period, curr string
-			var exp, mins, cpm, oh, floor float64
-			var active bool
-			if err = rows.Scan(&unit, &period, &exp, &mins, &cpm, &curr, &oh, &floor, &active); err != nil {
-				http.Error(w, "Failed to read cost rate row", http.StatusServiceUnavailable)
-				return
-			}
-			items = append(items, map[string]any{
-				"unit_id": unit, "period_label": period,
-				"total_factory_expense": exp, "total_paid_work_minutes": mins,
-				"cpm": cpm, "base_currency": curr,
-				"default_overhead_pct": oh, "min_margin_floor_pct": floor, "active": active,
-			})
 		}
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
@@ -1675,22 +1541,15 @@ func (s *EdgeServer) handleCostingRatesV52(w http.ResponseWriter, r *http.Reques
 	if floor <= 0 {
 		floor = 8.0
 	}
-	var cpm float64
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cost_rates_v52 (
-			tenant_id, unit_id, period_label, total_factory_expense, total_paid_work_minutes,
-			base_currency, default_overhead_pct, min_margin_floor_pct, active, created_by
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9)
-		ON CONFLICT (tenant_id, unit_id, period_label) DO UPDATE SET
-			total_factory_expense=EXCLUDED.total_factory_expense,
-			total_paid_work_minutes=EXCLUDED.total_paid_work_minutes,
-			base_currency=EXCLUDED.base_currency,
-			default_overhead_pct=EXCLUDED.default_overhead_pct,
-			min_margin_floor_pct=EXCLUDED.min_margin_floor_pct,
-			active=true
-		RETURNING cpm::double precision`,
-		tenant, unitID, period, req.TotalFactoryExpense, req.TotalPaidWorkMinutes,
-		curr, req.DefaultOverheadPct, floor, actor).Scan(&cpm)
+	cpm, err := commercial.UpsertRate(ctx, tx, tenant, commercial.CostRate{
+		UnitID:               unitID,
+		PeriodLabel:          period,
+		TotalFactoryExpense:  req.TotalFactoryExpense,
+		TotalPaidWorkMinutes: req.TotalPaidWorkMinutes,
+		BaseCurrency:         curr,
+		DefaultOverheadPct:   req.DefaultOverheadPct,
+		MinMarginFloorPct:    floor,
+	}, actor)
 	if err != nil {
 		http.Error(w, "Failed to save cost rate: "+err.Error(), http.StatusUnprocessableEntity)
 		return
