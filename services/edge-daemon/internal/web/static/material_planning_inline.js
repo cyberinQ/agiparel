@@ -311,6 +311,8 @@
   let loadEpoch = 0;
   async function syncOrderForWorkbench() {
     const id = intakeSel.value;
+    const storesLink = document.getElementById('stores-handoff');
+    if (storesLink) storesLink.href = id ? '/stores?intake=' + encodeURIComponent(id) : '/stores';
     const ep = ++loadEpoch;
     if (!id) {
       currentOrder = null;
