@@ -5,17 +5,16 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/cutting"
 	"github.com/cyberinq/agiparel/services/edge-daemon/internal/web"
 	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/cutting/sop2"
 )
@@ -304,9 +303,11 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 		return nil, 503, err
 	}
 	h := sop2Hash(v)
-	var replayID, oldHash string
-	err = tx.QueryRowContext(ctx, `SELECT id::text,request_sha256 FROM cut_sop2_target_versions_v46 WHERE tenant_id=$1 AND request_key=$2`, tenant, v.RequestKey).Scan(&replayID, &oldHash)
-	if err == nil {
+	replayID, oldHash, found, err := cutting.FindTargetReplay(ctx, tx, tenant, v.RequestKey)
+	if err != nil {
+		return nil, 503, err
+	}
+	if found {
 		if oldHash != h {
 			return nil, 409, errors.New("REQUEST_KEY_REUSED_DIFFERENT_PAYLOAD")
 		}
@@ -315,48 +316,29 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 		}
 		return map[string]any{"id": replayID, "version": 1, "replayed": true}, 200, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, 503, err
-	}
-	var versions int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*)::int FROM cut_sop2_target_versions_v46 WHERE tenant_id=$1 AND intake_id=$2`, tenant, v.IntakeID).Scan(&versions); err != nil {
+	versions, err := cutting.CountTargetVersions(ctx, tx, tenant, v.IntakeID)
+	if err != nil {
 		return nil, 503, err
 	}
 	if versions > 0 {
 		return nil, 409, errors.New("FROZEN_TARGET_CHANGE_REQUIRES_STAKEHOLDER_APPROVALS")
 	}
-	var sourceHash, status string
-	if err = tx.QueryRowContext(ctx, `SELECT source_sha256,status FROM order_intakes_v5 WHERE tenant_id=$1 AND id=$2`, tenant, v.IntakeID).Scan(&sourceHash, &status); err != nil {
+	sourceHash, status, ordered, err := cutting.LoadOrderForTargets(ctx, tx, tenant, v.IntakeID)
+	if errors.Is(err, cutting.ErrNotFound) {
 		return nil, 404, errors.New("BUYER_ORDER_NOT_FOUND")
+	}
+	if err != nil {
+		return nil, 503, err
 	}
 	if status != "PROPOSED" {
 		return nil, 409, errors.New("BUYER_ORDER_STATUS_NOT_SUPPORTED")
-	}
-	orderRows, err := tx.QueryContext(ctx, `SELECT color_code,size_code,ordered_qty FROM order_intake_skus_v5 WHERE tenant_id=$1 AND intake_id=$2`, tenant, v.IntakeID)
-	if err != nil {
-		return nil, 503, err
-	}
-	ordered := map[string]int64{}
-	for orderRows.Next() {
-		var color, size string
-		var qty int64
-		if err = orderRows.Scan(&color, &size, &qty); err != nil {
-			break
-		}
-		ordered[color+"\x00"+size] += qty
-	}
-	if x := orderRows.Err(); err == nil {
-		err = x
-	}
-	orderRows.Close()
-	if err != nil {
-		return nil, 503, err
 	}
 	if len(ordered) != len(v.Lines) {
 		return nil, 422, errors.New("TARGET_SKU_MATRIX_DOES_NOT_MATCH_BUYER_ORDER")
 	}
 	skuBands := make([]sop2.SKUPieceBand, 0, len(v.Lines))
 	targets := map[string]int64{}
+	lineInputs := make([]cutting.TargetLineInput, 0, len(v.Lines))
 	for _, line := range v.Lines {
 		key := line.Color + "\x00" + line.Size
 		o, ok := ordered[key]
@@ -373,69 +355,34 @@ func (s *EdgeServer) saveSOP2Targets(ctx context.Context, tenant string, v sop2F
 			MinExtraPcs: line.MinExtraPcs,
 			MaxExtraPcs: line.MaxExtraPcs,
 		})
+		lineInputs = append(lineInputs, cutting.TargetLineInput{
+			Color: line.Color, Size: line.Size, OrderedQty: o,
+			MinExtraBP: line.MinExtraBP, MaxExtraBP: line.MaxExtraBP,
+			MinExtraPcs: line.MinExtraPcs, MaxExtraPcs: line.MaxExtraPcs,
+			Target: line.Target,
+		})
 	}
 	if err = sop2.ValidateFrozenTargetsPcs(skuBands, targets, v.POMinExtraPcs, v.POMaxExtraPcs); err != nil {
 		return nil, 422, err
 	}
-	rows, err := tx.QueryContext(ctx, `
-		WITH pos_counts AS (
-			SELECT tenant_id, lay_draft_id, color_code, size_code, COUNT(*)::bigint AS pos_mult
-			FROM cut_lay_positions_v8
-			GROUP BY tenant_id, lay_draft_id, color_code, size_code
-		)
-		SELECT pc.color_code, pc.size_code, COALESCE(SUM(d.reported_plies * pc.pos_mult), 0)::bigint
-		FROM cut_lay_drafts_v8 d
-		JOIN pos_counts pc ON pc.tenant_id=d.tenant_id AND pc.lay_draft_id=d.id
-		WHERE d.tenant_id=$1 AND d.intake_id=$2
-		  AND d.revision=(SELECT max(x.revision) FROM cut_lay_drafts_v8 x WHERE x.tenant_id=d.tenant_id AND x.intake_id=d.intake_id AND x.cut_no=d.cut_no)
-		GROUP BY pc.color_code, pc.size_code`, tenant, v.IntakeID)
+	plannedBySKU, err := cutting.LoadDraftPlannedBySKU(ctx, tx, tenant, v.IntakeID)
 	if err != nil {
 		return nil, 503, err
 	}
-	for rows.Next() {
-		var c, z string
-		var n int64
-		if err = rows.Scan(&c, &z, &n); err != nil {
-			break
-		}
-		if n > targets[c+"\x00"+z] {
-			err = errors.New("EXISTING_DRAFTS_EXCEED_FROZEN_TARGET")
-			break
+	for k, n := range plannedBySKU {
+		if n > targets[k] {
+			return nil, 409, errors.New("EXISTING_DRAFTS_EXCEED_FROZEN_TARGET")
 		}
 	}
-	if x := rows.Err(); err == nil {
-		err = x
-	}
-	rows.Close()
-	if err != nil {
-		return nil, 409, err
-	}
-	colourOrderJSON, _ := json.Marshal(v.ColourOrder)
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO cut_sop2_target_versions_v46(
-			tenant_id, intake_id, version, po_min_extra_bp, po_max_extra_bp,
-			po_min_extra_pcs, po_max_extra_pcs, group_by_shade, colour_order,
-			source_order_sha256, request_key, request_sha256, actor_note, reason
-		) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
-		RETURNING id::text`,
-		tenant, v.IntakeID, v.POMinExtraBP, v.POMaxExtraBP,
-		v.POMinExtraPcs, v.POMaxExtraPcs, v.GroupByShade, string(colourOrderJSON),
-		sourceHash, v.RequestKey, h, v.ActorNote, v.Reason).Scan(&id)
+	id, err := cutting.InsertTargetVersion(ctx, tx, tenant, cutting.InsertTargetVersionInput{
+		IntakeID: v.IntakeID, POMinExtraBP: v.POMinExtraBP, POMaxExtraBP: v.POMaxExtraBP,
+		POMinExtraPcs: v.POMinExtraPcs, POMaxExtraPcs: v.POMaxExtraPcs,
+		GroupByShade: v.GroupByShade, ColourOrder: v.ColourOrder,
+		SourceHash: sourceHash, RequestKey: v.RequestKey, RequestHash: h,
+		ActorNote: v.ActorNote, Reason: v.Reason, Lines: lineInputs,
+	})
 	if err != nil {
 		return nil, 503, err
-	}
-	for _, line := range v.Lines {
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO cut_sop2_target_skus_v46(
-				tenant_id, target_id, color_code, size_code, ordered_qty,
-				min_extra_bp, max_extra_bp, min_extra_pcs, max_extra_pcs, frozen_target
-			) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			tenant, id, line.Color, line.Size, ordered[line.Color+"\x00"+line.Size],
-			line.MinExtraBP, line.MaxExtraBP, line.MinExtraPcs, line.MaxExtraPcs, line.Target)
-		if err != nil {
-			return nil, 503, err
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, 503, err
@@ -449,212 +396,20 @@ func (s *EdgeServer) loadSOP2Board(ctx context.Context, tenant, id string) (map[
 		return nil, err
 	}
 	defer tx.Rollback()
-	var po, style string
-	err = tx.QueryRowContext(ctx, `SELECT po_number,style_code FROM order_intakes_v5 WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&po, &style)
+	board, err := cutting.LoadControlTowerBoard(ctx, tx, tenant, id)
 	if err != nil {
 		return nil, err
 	}
-	var version int
-	var targetID string
-	err = tx.QueryRowContext(ctx, `SELECT id::text,version FROM cut_sop2_target_versions_v46 WHERE tenant_id=$1 AND intake_id=$2 ORDER BY version DESC LIMIT 1`, tenant, id).Scan(&targetID, &version)
-	if errors.Is(err, sql.ErrNoRows) {
-		targetID = ""
-		version = 0
-	} else if err != nil {
-		return nil, err
-	}
-	targetMap := map[string]int64{}
-	if targetID != "" {
-		rows, e := tx.QueryContext(ctx, `SELECT color_code,size_code,frozen_target FROM cut_sop2_target_skus_v46 WHERE tenant_id=$1 AND target_id=$2::uuid`, tenant, targetID)
-		if e != nil {
-			return nil, e
-		}
-		for rows.Next() {
-			var c, z string
-			var n int64
-			if e = rows.Scan(&c, &z, &n); e != nil {
-				break
-			}
-			targetMap[c+"\x00"+z] = n
-		}
-		if x := rows.Err(); e == nil {
-			e = x
-		}
-		rows.Close()
-		if e != nil {
-			return nil, e
-		}
-	}
-	type quantities struct{ Planned, Reported, Signed int64 }
-	qmap := map[string]*quantities{}
-	rows, err := tx.QueryContext(ctx, `
-		WITH pos_counts AS (
-			SELECT tenant_id, lay_draft_id, color_code, size_code, COUNT(*)::bigint AS pos_mult
-			FROM cut_lay_positions_v8
-			GROUP BY tenant_id, lay_draft_id, color_code, size_code
-		),
-		latest_drafts AS (
-			SELECT d.*
-			FROM cut_lay_drafts_v8 d
-			WHERE d.tenant_id=$1 AND d.intake_id=$2
-			  AND d.revision=(SELECT MAX(x.revision) FROM cut_lay_drafts_v8 x WHERE x.tenant_id=d.tenant_id AND x.intake_id=d.intake_id AND x.cut_no=d.cut_no)
-		)
-		SELECT
-			pc.color_code,
-			pc.size_code,
-			COALESCE(SUM(d.reported_plies * pc.pos_mult), 0)::bigint,
-			COALESCE(SUM(CASE WHEN s.id IS NOT NULL THEN s.reported_actual_plies * pc.pos_mult ELSE 0 END), 0)::bigint,
-			COALESCE(SUM(CASE WHEN rel.id IS NOT NULL THEN s.reported_actual_plies * pc.pos_mult ELSE 0 END), 0)::bigint
-		FROM latest_drafts d
-		JOIN pos_counts pc ON pc.tenant_id=d.tenant_id AND pc.lay_draft_id=d.id
-		LEFT JOIN cut_spread_reports_v8 s ON s.tenant_id=d.tenant_id AND s.lay_draft_id=d.id
-		LEFT JOIN cut_sewing_releases_v8 rel ON rel.tenant_id=s.tenant_id AND rel.spread_report_id=s.id
-		GROUP BY pc.color_code, pc.size_code`, tenant, id)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var c, z string
-		var n quantities
-		if err = rows.Scan(&c, &z, &n.Planned, &n.Reported, &n.Signed); err != nil {
-			break
-		}
-		qmap[c+"\x00"+z] = &n
-	}
-	if x := rows.Err(); err == nil {
-		err = x
-	}
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	baseRows, err := tx.QueryContext(ctx, `SELECT color_code,size_code,sum(ordered_qty)::bigint FROM order_intake_skus_v5 WHERE tenant_id=$1 AND intake_id=$2 GROUP BY color_code,size_code ORDER BY color_code,size_code`, tenant, id)
-	if err != nil {
-		return nil, err
-	}
-	lines := []map[string]any{}
-	alerts := []string{}
-	for baseRows.Next() {
-		var c, z string
-		var n int64
-		if err = baseRows.Scan(&c, &z, &n); err != nil {
-			break
-		}
-		k := c + "\x00" + z
-		q := qmap[k]
-		if q == nil {
-			q = &quantities{}
-		}
-		entry := map[string]any{"color_code": c, "size_code": z, "buyer_ordered": n, "draft_planned": q.Planned, "operator_reported": q.Reported, "signed_released_equivalent": q.Signed}
-		if q.Planned > q.Reported {
-			alerts = append(alerts, "CUT_DRAFT_AWAITING_SPREAD:"+c+":"+z)
-		}
-		if q.Reported > q.Signed {
-			alerts = append(alerts, "SPREAD_AWAITING_SIGNED_RELEASE:"+c+":"+z)
-		}
-		if targetID != "" {
-			target := targetMap[k]
-			balance := target - q.Signed
-			entry["frozen_target"] = target
-			entry["balance_after_signed_release"] = balance
-			entry["draft_remaining"] = target - q.Planned
-			if q.Planned > target {
-				alerts = append(alerts, "DRAFT_OVER_TARGET:"+c+":"+z)
-			}
-			if q.Signed > target {
-				alerts = append(alerts, "SIGNED_RELEASE_OVER_TARGET:"+c+":"+z)
-			}
-		}
-		lines = append(lines, entry)
-	}
-	if x := baseRows.Err(); err == nil {
-		err = x
-	}
-	baseRows.Close()
-	if err != nil {
-		return nil, err
-	}
-
-	// SOP-2 §10.3 System Alerts (all 8 mandatory conditions)
-	// 1. A cut misses its cut-ready date
-	var overdueSchedules int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_schedule_versions_v46
-		WHERE tenant_id=$1 AND COALESCE(plan_date, factory_date) < CURRENT_DATE
-		  AND status = 'PROPOSED'`, tenant).Scan(&overdueSchedules)
-	if overdueSchedules > 0 {
-		alerts = append(alerts, fmt.Sprintf("CUT_MISSED_CUT_READY_DATE:%d", overdueSchedules))
-	}
-
-	// 2. A line's cut stock falls below its minimum
-	var lowLineStock int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_line_stock_v55
-		WHERE tenant_id=$1 AND intake_id=$2 AND available_pcs < min_stock_pcs`, tenant, id).Scan(&lowLineStock)
-	if lowLineStock > 0 {
-		alerts = append(alerts, fmt.Sprintf("LINE_CUT_STOCK_BELOW_MINIMUM:%d", lowLineStock))
-	}
-
-	// 3. Plies laid differ from plies planned
-	var plyVariances int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_spread_reports_v8 s
-		JOIN cut_lay_drafts_v8 d ON d.tenant_id=s.tenant_id AND d.id=s.lay_draft_id
-		WHERE d.tenant_id=$1 AND d.intake_id=$2 AND s.reported_actual_plies <> d.reported_plies`, tenant, id).Scan(&plyVariances)
-	if plyVariances > 0 {
-		alerts = append(alerts, fmt.Sprintf("ACTUAL_PLIES_DIFFER_FROM_PLANNED:%d", plyVariances))
-	}
-
-	// 4. Issue of an incomplete bundle is attempted
-	var blockedIssues int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_bundle_issues_v54
-		WHERE tenant_id=$1 AND intake_id=$2 AND event_kind='BLOCKED'`, tenant, id).Scan(&blockedIssues)
-	if blockedIssues > 0 {
-		alerts = append(alerts, fmt.Sprintf("INCOMPLETE_BUNDLE_ISSUE_BLOCKED:%d", blockedIssues))
-	}
-
-	// 5. Fabric reconciliation shows a difference
-	var reconDiffs int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_material_reconciliations_v46
-		WHERE tenant_id=$1 AND intake_id=$2 AND NOT balanced`, tenant, id).Scan(&reconDiffs)
-	if reconDiffs > 0 {
-		alerts = append(alerts, fmt.Sprintf("FABRIC_RECONCILIATION_VARIANCE:%d", reconDiffs))
-	}
-
-	// 6. The frozen sewing plan changes and affects a cut plan
-	var sewingChanges int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_change_requests_v46
-		WHERE tenant_id=$1 AND intake_id=$2 AND plan_kind='SEWING_PLAN' AND status='PENDING'`, tenant, id).Scan(&sewingChanges)
-	if sewingChanges > 0 {
-		alerts = append(alerts, fmt.Sprintf("SEWING_PLAN_CHANGE_AFFECTS_CUT:%d", sewingChanges))
-	}
-
-	// 7. A roll is rejected at inspection (above 40 points) without override
-	var rejectedRolls int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_roll_inspections_v46 i
-		WHERE i.tenant_id=$1 AND i.decision='REJECTED'
-		  AND NOT EXISTS (SELECT 1 FROM cut_sop2_roll_overrides_v54 o WHERE o.tenant_id=i.tenant_id AND o.inspection_id=i.id)`, tenant).Scan(&rejectedRolls)
-	if rejectedRolls > 0 {
-		alerts = append(alerts, fmt.Sprintf("ROLL_REJECTED_OVER_40_PTS:%d", rejectedRolls))
-	}
-
-	// 8. The count of NFC cards or UHF tags returned from a line differs from the count issued
-	var tagMismatches int
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)::int FROM cut_sop2_nfc_handovers_v55
-		WHERE tenant_id=$1 AND (delta_cards <> 0 OR delta_uhf <> 0)`, tenant).Scan(&tagMismatches)
-	if tagMismatches > 0 {
-		alerts = append(alerts, fmt.Sprintf("NFC_UHF_RETURN_COUNT_MISMATCH:%d", tagMismatches))
-	}
-
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return map[string]any{"intake_id": id, "po_number": po, "style": style, "target_version": version, "target_id": targetID, "lines": lines, "alerts": alerts, "authority": "SIGNED_RELEASE_DISTINGUISHED_FROM_DRAFT_AND_REPORTED", "warning": "Signed release is not final QC acceptance; frozen target is a development policy snapshot"}, nil
+	return map[string]any{
+		"intake_id": board.IntakeID, "po_number": board.PONumber, "style": board.Style,
+		"target_version": board.TargetVersion, "target_id": board.TargetID,
+		"lines": board.Lines, "alerts": board.Alerts,
+		"authority": "SIGNED_RELEASE_DISTINGUISHED_FROM_DRAFT_AND_REPORTED",
+		"warning":   "Signed release is not final QC acceptance; frozen target is a development policy snapshot",
+	}, nil
 }
 
 func (s *EdgeServer) handleSOP2ControlTower(w http.ResponseWriter, r *http.Request) {
@@ -700,31 +455,9 @@ func (s *EdgeServer) handleSOP2Inspections(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		defer tx.Rollback()
-		rows, err := tx.QueryContext(ctx, `SELECT id::text,decision,policy_sku,policy_revision,usable_width_mm,points,reasons,measured_at FROM cut_sop2_roll_inspections_v46 WHERE tenant_id=$1 AND roll_id=$2 ORDER BY measured_at DESC LIMIT 30`, tenant, roll)
+		entries, err := cutting.ListRollInspections(ctx, tx, tenant, roll)
 		if err != nil {
 			http.Error(w, "SOP2 inspection register unavailable", 503)
-			return
-		}
-		entries := []map[string]any{}
-		for rows.Next() {
-			var id, state, sku string
-			var version int
-			var width, points int64
-			var raw []byte
-			var at time.Time
-			if err = rows.Scan(&id, &state, &sku, &version, &width, &points, &raw, &at); err != nil {
-				break
-			}
-			var reasons []string
-			_ = json.Unmarshal(raw, &reasons)
-			entries = append(entries, map[string]any{"id": id, "decision": state, "fabric_sku": sku, "policy_revision": version, "usable_width_mm": width, "points": points, "reasons": reasons, "measured_at": at})
-		}
-		if x := rows.Err(); err == nil {
-			err = x
-		}
-		rows.Close()
-		if err != nil {
-			http.Error(w, "Inspection register corrupt", 503)
 			return
 		}
 		if err = tx.Commit(); err != nil {
@@ -754,22 +487,26 @@ func (s *EdgeServer) handleSOP2Inspections(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer tx.Rollback()
-	var sku, shade string
-	var ticket int64
-	err = tx.QueryRowContext(ctx, `SELECT factory_sku,shade_band,(original_length_m*1000)::bigint FROM store_rolls WHERE tenant_id=$1 AND id=$2`, tenant, input.Inspection.RollID).Scan(&sku, &shade, &ticket)
-	if err != nil {
+	roll, err := cutting.LoadRollPassport(ctx, tx, tenant, input.Inspection.RollID)
+	if errors.Is(err, cutting.ErrNotFound) {
 		docJSON(w, 404, map[string]string{"error": "SOURCE_ROLL_NOT_FOUND"})
 		return
 	}
-	if input.Inspection.Shade != shade || input.Inspection.TicketLengthMM != ticket {
+	if err != nil {
+		http.Error(w, "DB unavailable", 503)
+		return
+	}
+	if input.Inspection.Shade != roll.ShadeBand || input.Inspection.TicketLengthMM != roll.TicketLengthMM {
 		docJSON(w, 422, map[string]string{"error": "INSPECTION_DOES_NOT_MATCH_ROLL_PASSPORT"})
 		return
 	}
-	var policy sop2.InspectionPolicy
-	var revision int
-	err = tx.QueryRowContext(ctx, `SELECT revision,min_width_mm,max_defect_points,max_length_loss_bp,width_samples,relax_hours FROM cut_sop2_inspection_policies_v46 WHERE tenant_id=$1 AND fabric_sku=$2 ORDER BY revision DESC LIMIT 1`, tenant, sku).Scan(&revision, &policy.MinUsableWidthMM, &policy.MaxDefectPoints, &policy.MaxLengthLossBP, &policy.RequiredSamples, &policy.RequiredRelaxHours)
-	if err != nil {
+	revision, policy, err := cutting.LoadInspectionPolicy(ctx, tx, tenant, roll.FabricSKU)
+	if errors.Is(err, cutting.ErrNotFound) {
 		docJSON(w, 409, map[string]string{"error": "ACCEPTANCE_POLICY_REQUIRED_NO_UNVERIFIED_DEFAULT"})
+		return
+	}
+	if err != nil {
+		http.Error(w, "DB unavailable", 503)
 		return
 	}
 	decision, err := sop2.InspectRoll4Point(input.Inspection, policy)
@@ -777,11 +514,14 @@ func (s *EdgeServer) handleSOP2Inspections(w http.ResponseWriter, r *http.Reques
 		docJSON(w, 422, map[string]string{"error": err.Error()})
 		return
 	}
-	widths, _ := json.Marshal(input.Inspection.WidthSamplesMM)
-	defects, _ := json.Marshal(input.Inspection.Defects)
-	reasons, _ := json.Marshal(decision.Reasons)
-	var id string
-	err = tx.QueryRowContext(ctx, `INSERT INTO cut_sop2_roll_inspections_v46(tenant_id,roll_id,policy_sku,policy_revision,ticket_length_mm,measured_length_mm,usable_width_mm,shade,measurements,defects,points,decision,reasons,inspected_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13::jsonb,$14) RETURNING id::text`, tenant, input.Inspection.RollID, sku, revision, ticket, input.Inspection.ActualLengthMM, decision.UsableWidthMM, shade, string(widths), string(defects), decision.DefectPoints, decision.Status, string(reasons), input.ActorNote).Scan(&id)
+	id, err := cutting.InsertRollInspection(ctx, tx, tenant, cutting.InsertInspectionInput{
+		RollID: input.Inspection.RollID, PolicySKU: roll.FabricSKU, PolicyRevision: revision,
+		TicketLengthMM: roll.TicketLengthMM, ActualLengthMM: input.Inspection.ActualLengthMM,
+		UsableWidthMM: decision.UsableWidthMM, Shade: roll.ShadeBand,
+		WidthSamplesMM: input.Inspection.WidthSamplesMM, Defects: input.Inspection.Defects,
+		DefectPoints: decision.DefectPoints, Decision: decision.Status,
+		Reasons: decision.Reasons, InspectedBy: input.ActorNote,
+	})
 	if err != nil {
 		http.Error(w, "SOP2 inspection save failed", 503)
 		return
