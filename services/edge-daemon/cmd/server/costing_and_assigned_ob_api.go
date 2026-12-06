@@ -133,31 +133,11 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	openUPCs := map[string]string{}
-	upcRows, err := tx.QueryContext(ctx, `
-		SELECT m.upc, cs.po_ref
-		FROM costing_order_matrix_lines_v52 m
-		JOIN costing_sheets_v52 cs ON cs.tenant_id=m.tenant_id AND cs.id=m.sheet_id
-		WHERE m.tenant_id=$1 AND m.buyer_id=$2 AND m.sheet_active=true`, tenant, req.BuyerID)
+	openUPCs, err := commercial.LoadOpenUPCs(ctx, tx, tenant, req.BuyerID)
 	if err != nil {
 		http.Error(w, "Failed to query open UPCs", http.StatusServiceUnavailable)
 		return
 	}
-	for upcRows.Next() {
-		var u, p string
-		if err = upcRows.Scan(&u, &p); err != nil {
-			upcRows.Close()
-			http.Error(w, "Failed to read open UPC row", http.StatusServiceUnavailable)
-			return
-		}
-		openUPCs[u] = p
-	}
-	if err = upcRows.Err(); err != nil {
-		upcRows.Close()
-		http.Error(w, "Open UPC scan failed", http.StatusServiceUnavailable)
-		return
-	}
-	upcRows.Close()
 
 	matrixSummary, err := costing.ValidateOrderMatrix(costing.OrderMatrixInput{
 		BuyerID: req.BuyerID, StyleID: req.StyleID, PORef: req.PORef, Currency: req.Currency,
@@ -171,13 +151,7 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var cpm float64
-	var cpmPeriod string
-	err = tx.QueryRowContext(ctx, `
-		SELECT cpm::double precision, period_label
-		FROM cost_rates_v52
-		WHERE tenant_id=$1 AND unit_id=$2 AND active=true
-		ORDER BY period_label DESC LIMIT 1`, tenant, req.UnitID).Scan(&cpm, &cpmPeriod)
+	cpm, cpmPeriod, err := commercial.LoadActiveCPM(ctx, tx, tenant, req.UnitID)
 	if err != nil {
 		http.Error(w, "ERR_D3_ACTIVE_PAID_MINUTES_CPM_NOT_FOUND", http.StatusUnprocessableEntity)
 		return
@@ -206,138 +180,37 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var sheetID string
-	var verNo int
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO costing_sheets_v52 (
-			tenant_id, unit_id, buyer_id, style_id, po_ref, currency,
-			order_date, requested_ship_date, tentative_confirmation_date, quote_valid_until,
-			state, current_version_no, created_by
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'DRAFT',1,$11)
-		ON CONFLICT (tenant_id, buyer_id, po_ref, style_id) DO UPDATE SET
-			updated_at = clock_timestamp()
-		RETURNING id::text, current_version_no`,
-		tenant, req.UnitID, req.BuyerID, req.StyleID, req.PORef, nonEmptyOr(req.Currency, "USD"),
-		ordDate, shipDate, tentDate, validDate, actor).Scan(&sheetID, &verNo)
+	saved, err := commercial.PersistDraft(ctx, tx, tenant, commercial.DraftPersistInput{
+		UnitID:                    req.UnitID,
+		BuyerID:                   req.BuyerID,
+		StyleID:                   req.StyleID,
+		PORef:                     req.PORef,
+		Currency:                  req.Currency,
+		OrderDate:                 ordDate,
+		RequestedShipDate:         shipDate,
+		TentativeConfirmationDate: tentDate,
+		QuoteValidUntil:           validDate,
+		Actor:                     actor,
+		Lines:                     req.Lines,
+		ComputedBOM:               computedBOM,
+		OBID:                      req.OBID,
+		OBVersion:                 req.OBVersion,
+		TotalSAM:                  totalSAM,
+		CPM:                       cpm,
+		CPMPeriod:                 cpmPeriod,
+		PriceSummary:              priceSummary,
+		FXRateRef:                 req.FXRateRef,
+	})
 	if err != nil {
-		http.Error(w, "Failed to upsert costing sheet: "+err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-
-	var verID string
-	var isFrozen bool
-	err = tx.QueryRowContext(ctx, `
-		SELECT id::text, frozen FROM costing_versions_v52
-		WHERE tenant_id=$1 AND sheet_id=$2::uuid AND version_no=$3`,
-		tenant, sheetID, verNo).Scan(&verID, &isFrozen)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `
-			INSERT INTO costing_versions_v52 (tenant_id, sheet_id, version_no, created_by)
-			VALUES ($1,$2::uuid,$3,$4) RETURNING id::text`,
-			tenant, sheetID, verNo, actor).Scan(&verID)
-	} else if err == nil && isFrozen {
-		nextVer := verNo + 1
-		err = tx.QueryRowContext(ctx, `
-			INSERT INTO costing_versions_v52 (tenant_id, sheet_id, version_no, parent_version_no, change_reason, created_by)
-			VALUES ($1,$2::uuid,$3,$4,'Revision after submission',$5) RETURNING id::text`,
-			tenant, sheetID, nextVer, verNo, actor).Scan(&verID)
-		if err == nil {
-			_, err = tx.ExecContext(ctx, `
-				UPDATE costing_sheets_v52 SET current_version_no=$3, state='DRAFT', updated_at=clock_timestamp()
-				WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID, nextVer)
-			verNo = nextVer
-		}
-		if err == nil {
-			_, err = tx.ExecContext(ctx, `
-				UPDATE costing_order_matrix_lines_v52
-				SET sheet_active = false
-				WHERE tenant_id = $1 AND sheet_id = $2::uuid AND version_id <> $3::uuid AND sheet_active = true`,
-				tenant, sheetID, verID)
-		}
-	}
-	if err != nil {
-		http.Error(w, "Failed to prepare costing version: "+err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-
-	if _, err = tx.ExecContext(ctx, `DELETE FROM costing_order_matrix_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, verID); err != nil {
-		http.Error(w, "Failed to clear prior matrix lines", http.StatusServiceUnavailable)
-		return
-	}
-	for _, l := range req.Lines {
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO costing_order_matrix_lines_v52 (
-				tenant_id, buyer_id, sheet_id, version_id, colour, size, upc, qty, created_by
-			) VALUES ($1,$2,$3::uuid,$4::uuid,$5,$6,$7,$8,$9)`,
-			tenant, req.BuyerID, sheetID, verID, strings.ToUpper(strings.TrimSpace(l.Colour)),
-			strings.ToUpper(strings.TrimSpace(l.Size)), strings.TrimSpace(l.UPC), l.Qty, actor)
-		if err != nil {
-			http.Error(w, "ERR_V3_MATRIX_LINE_CONFLICT: "+err.Error(), http.StatusUnprocessableEntity)
+		if errors.Is(err, commercial.ErrMatrixLineConflict) || strings.Contains(err.Error(), "save BOM line") || strings.Contains(err.Error(), "pin OB version") {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
 		}
-	}
-
-	if _, err = tx.ExecContext(ctx, `DELETE FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, verID); err != nil {
-		http.Error(w, "Failed to clear prior BOM lines", http.StatusServiceUnavailable)
-		return
-	}
-	for _, b := range computedBOM {
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO costing_bom_lines_v52 (
-				tenant_id, version_id, line_no, item_id, category, colour, supplier_id,
-				consumption, uom, purchase_unit_multiple, wastage_pct, unit_price, price_currency,
-				gross_qty, stock_snapshot_qty, stock_snapshot_at, net_qty, line_cost_per_pc, lead_time_days, created_by
-			) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-			tenant, verID, b.LineNo, b.ItemID, strings.ToUpper(b.Category), b.Colour, b.SupplierID,
-			b.Consumption, b.UOM, nonZeroFloat(b.PurchaseUnitMultiple, 1), b.WastagePct, b.UnitPrice,
-			nonEmptyOr(b.PriceCurrency, "USD"), b.GrossQty, b.AvailUnreservedStock, b.StockSnapshotAt,
-			b.NetQty, b.LineCostPerPc, nonZeroInt(b.LeadTimeDays, 21), actor)
-		if err != nil {
-			http.Error(w, "Failed to save BOM line: "+err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-	}
-
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO costing_ob_pins_v52 (
-			tenant_id, version_id, ob_id, ob_version, ob_state, total_sam, cpm_used, cpm_period, created_by
-		) VALUES ($1,$2::uuid,$3,$4,'RELEASED',$5,$6,$7,$8)
-		ON CONFLICT (tenant_id, version_id) DO UPDATE SET
-			ob_id=EXCLUDED.ob_id, ob_version=EXCLUDED.ob_version, total_sam=EXCLUDED.total_sam,
-			cpm_used=EXCLUDED.cpm_used, cpm_period=EXCLUDED.cpm_period`,
-		tenant, verID, req.OBID, req.OBVersion, totalSAM, cpm, cpmPeriod, actor)
-	if err != nil {
-		http.Error(w, "Failed to pin OB version: "+err.Error(), http.StatusUnprocessableEntity)
+		http.Error(w, "Failed to save costing draft: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO costing_price_summaries_v52 (
-			version_id, tenant_id, total_qty, material_pc, cm_pc, other_pc, overhead_pc,
-			margin_pct, fob_pc, order_value, base_fob_pc, base_order_value, fx_rate_ref, fx_rate
-		) VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-		ON CONFLICT (version_id) DO UPDATE SET
-			total_qty=EXCLUDED.total_qty, material_pc=EXCLUDED.material_pc, cm_pc=EXCLUDED.cm_pc,
-			other_pc=EXCLUDED.other_pc, overhead_pc=EXCLUDED.overhead_pc, margin_pct=EXCLUDED.margin_pct,
-			fob_pc=EXCLUDED.fob_pc, order_value=EXCLUDED.order_value, base_fob_pc=EXCLUDED.base_fob_pc,
-			base_order_value=EXCLUDED.base_order_value, computed_at=clock_timestamp()`,
-		verID, tenant, priceSummary.TotalQty, priceSummary.MaterialPerPc, priceSummary.CMPerPc,
-		priceSummary.OtherPerPc, priceSummary.OverheadPerPc, priceSummary.MarginPct,
-		priceSummary.FOBPerPc, priceSummary.OrderValue, priceSummary.BaseFOBPerPc,
-		priceSummary.BaseOrderValue, nonEmptyOr(req.FXRateRef, "SPOT"), priceSummary.FXRate)
-	if err != nil {
-		http.Error(w, "Failed to save price summary: "+err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-
-	if _, err = tx.ExecContext(ctx, `
-		UPDATE costing_preview_runs_v52 SET is_stale=true, stale_reason='Inputs modified after preview'
-		WHERE tenant_id=$1 AND version_id=$2::uuid AND is_stale=false`, tenant, verID); err != nil {
-		http.Error(w, "Failed to invalidate stale preview runs", http.StatusServiceUnavailable)
-		return
-	}
-
-	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", verID, actor, "MERCHANDISER", "SAVE_DRAFT", nil, priceSummary, "Saved costing draft"); err != nil {
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", saved.VersionID, actor, "MERCHANDISER", "SAVE_DRAFT", nil, priceSummary, "Saved costing draft"); err != nil {
 		http.Error(w, "Failed to write audit log", http.StatusServiceUnavailable)
 		return
 	}
@@ -346,9 +219,9 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	docJSON(w, http.StatusCreated, map[string]any{
-		"sheet_id":      sheetID,
-		"version_id":    verID,
-		"version_no":    verNo,
+		"sheet_id":      saved.SheetID,
+		"version_id":    saved.VersionID,
+		"version_no":    saved.VersionNo,
 		"matrix":        matrixSummary,
 		"price_summary": priceSummary,
 		"cpm_used":      cpm,
@@ -395,127 +268,19 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	var sheetID, unitID string
-	var ordDate, shipDate time.Time
-	var totalQty int
-	err = tx.QueryRowContext(ctx, `
-		SELECT cs.id::text, cs.unit_id, cs.order_date, cs.requested_ship_date, ps.total_qty
-		FROM costing_versions_v52 cv
-		JOIN costing_sheets_v52 cs ON cs.tenant_id=cv.tenant_id AND cs.id=cv.sheet_id
-		JOIN costing_price_summaries_v52 ps ON ps.tenant_id=cv.tenant_id AND ps.version_id=cv.id
-		WHERE cv.tenant_id=$1 AND cv.id=$2::uuid`, tenant, req.VersionID).Scan(&sheetID, &unitID, &ordDate, &shipDate, &totalQty)
-	if err != nil {
+	pCtx, err := commercial.LoadPreviewContext(ctx, tx, tenant, req.VersionID, req.OBOperations, req.OwnedMachinesByType)
+	if errors.Is(err, commercial.ErrNotFound) {
 		http.Error(w, "Costing version or price summary not found", http.StatusNotFound)
 		return
 	}
-
-	var heldMinutes int
-	err = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(held_minutes), 0)
-		FROM costing_capacity_holds_v52
-		WHERE tenant_id=$1 AND unit_id=$2 AND sheet_id <> $3::uuid
-		  AND status='HELD' AND hold_until >= CURRENT_DATE`, tenant, unitID, sheetID).Scan(&heldMinutes)
 	if err != nil {
-		http.Error(w, "Failed to read active capacity holds", http.StatusServiceUnavailable)
+		http.Error(w, "Failed to load preview context", http.StatusServiceUnavailable)
 		return
-	}
-
-	blockedMach := map[string]int{}
-	blockedOps := map[string]int{}
-	obRows, err := tx.QueryContext(ctx, `
-		SELECT operation_id, COUNT(DISTINCT machine_no)::int AS blocked_m, COUNT(DISTINCT operator_id)::int AS blocked_o
-		FROM ob_assignments_v52
-		WHERE tenant_id=$1 AND unit_id=$2 AND status='ASSIGNED'
-		GROUP BY operation_id`, tenant, unitID)
-	if err != nil {
-		http.Error(w, "Failed to query active OB assignments", http.StatusServiceUnavailable)
-		return
-	}
-	opMachType := make(map[string]string, len(req.OBOperations))
-	opSkill := make(map[string]string, len(req.OBOperations))
-	for _, op := range req.OBOperations {
-		opMachType[op.OperationID] = op.MachineTypeID
-		opSkill[op.OperationID] = op.SkillGrade
-	}
-	for obRows.Next() {
-		var opID string
-		var bM, bO int
-		if err = obRows.Scan(&opID, &bM, &bO); err != nil {
-			obRows.Close()
-			http.Error(w, "Failed to read OB assignment row", http.StatusServiceUnavailable)
-			return
-		}
-		if mt := opMachType[opID]; mt != "" {
-			blockedMach[mt] += bM
-		}
-		if sk := opSkill[opID]; sk != "" {
-			blockedOps[sk] += bO
-		}
-	}
-	if err = obRows.Err(); err != nil {
-		obRows.Close()
-		http.Error(w, "OB assignment scan failed", http.StatusServiceUnavailable)
-		return
-	}
-	obRows.Close()
-
-	bomRows, err := tx.QueryContext(ctx, `
-		SELECT line_no, item_id, category, supplier_id, consumption::double precision, uom,
-		       wastage_pct::double precision, unit_price::double precision, gross_qty::double precision,
-		       stock_snapshot_qty::double precision, stock_snapshot_at, net_qty::double precision,
-		       line_cost_per_pc::double precision, COALESCE(lead_time_days, 21)
-		FROM costing_bom_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid ORDER BY line_no`, tenant, req.VersionID)
-	if err != nil {
-		http.Error(w, "Failed to load BOM lines", http.StatusServiceUnavailable)
-		return
-	}
-	bomList := []costing.BOMLineComputed{}
-	for bomRows.Next() {
-		var b costing.BOMLineComputed
-		if err = bomRows.Scan(&b.LineNo, &b.ItemID, &b.Category, &b.SupplierID, &b.Consumption, &b.UOM,
-			&b.WastagePct, &b.UnitPrice, &b.GrossQty, &b.AvailUnreservedStock, &b.StockSnapshotAt,
-			&b.NetQty, &b.LineCostPerPc, &b.LeadTimeDays); err != nil {
-			bomRows.Close()
-			http.Error(w, "Failed to read BOM line row", http.StatusServiceUnavailable)
-			return
-		}
-		bomList = append(bomList, b)
-	}
-	if err = bomRows.Err(); err != nil {
-		bomRows.Close()
-		http.Error(w, "BOM lines scan failed", http.StatusServiceUnavailable)
-		return
-	}
-	bomRows.Close()
-
-	ownedMach := req.OwnedMachinesByType
-	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_mach_roster`); spErr == nil {
-		dbMach := map[string]int{}
-		if mRows, mErr := tx.QueryContext(ctx, `
-			SELECT UPPER(TRIM(machine_type)), COUNT(*)::int
-			FROM machine_roster
-			WHERE tenant_id=$1 AND UPPER(COALESCE(status,'RUNNING')) NOT IN ('BREAKDOWN','DOWN','RETIRED')
-			GROUP BY UPPER(TRIM(machine_type))`, tenant); mErr == nil {
-			for mRows.Next() {
-				var mt string
-				var cnt int
-				if mRows.Scan(&mt, &cnt) == nil && mt != "" {
-					dbMach[mt] = cnt
-				}
-			}
-			mRows.Close()
-		} else {
-			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_mach_roster`)
-		}
-		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_mach_roster`)
-		if len(dbMach) > 0 {
-			ownedMach = dbMach
-		}
 	}
 
 	prevIn := costing.PreviewInput{
-		OrderDate:                ordDate,
-		RequestedShipDate:        shipDate,
+		OrderDate:                pCtx.OrderDate,
+		RequestedShipDate:        pCtx.ShipDate,
 		TransitHandoverDays:      2,
 		AuditLoadBufferDays:      2,
 		FinishingLagDays:         1,
@@ -524,17 +289,17 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		MinutesPerOperatorPerDay: nonZeroInt(req.MinutesPerOperatorPerDay, 480),
 		PeakTargetPcsPerDay:      nonZeroInt(req.PeakTargetPcsPerDay, 1000),
 		MachineSparePct:          0.05,
-		OrderQty:                 totalQty,
-		BOMLines:                 bomList,
+		OrderQty:                 pCtx.TotalQty,
+		BOMLines:                 pCtx.BOMLines,
 		OBOperations:             req.OBOperations,
-		OwnedMachinesByType:      ownedMach,
-		BlockedMachinesByType:    blockedMach,
+		OwnedMachinesByType:      pCtx.OwnedMachines,
+		BlockedMachinesByType:    pCtx.BlockedMachines,
 		PoolOperatorsByGrade:     req.PoolOperatorsByGrade,
-		BlockedOperatorsByGrade:  blockedOps,
+		BlockedOperatorsByGrade:  pCtx.BlockedOps,
 		DailyRampPcs:             req.DailyRampPcs,
 		DailyAvailableMinutes:    req.DailyAvailableMinutes,
 		DailyCommittedMinutes:    req.DailyCommittedMinutes,
-		DailyHeldMinutes:         heldMinutes,
+		DailyHeldMinutes:         pCtx.HeldMinutes,
 	}
 	prevRes, err := costing.RunPlanningPreview(prevIn)
 	if err != nil {
@@ -542,36 +307,9 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	snapJSON, err := json.Marshal(prevIn)
-	if err != nil {
-		http.Error(w, "Failed to encode preview snapshot", http.StatusInternalServerError)
-		return
-	}
-	reasonsJSON, err := json.Marshal(prevRes.Reasons)
-	if err != nil {
-		http.Error(w, "Failed to encode preview reasons", http.StatusInternalServerError)
-		return
-	}
-	var runID string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO costing_preview_runs_v52 (
-			tenant_id, version_id, input_snapshot_hash, input_snapshot, verdict, reasons,
-			latest_plan_cut_date, sewing_start_date, sewing_end_date, finishing_end_date,
-			earliest_feasible_ex_factory, slack_days, is_stale
-		) VALUES ($1,$2::uuid,$3,$4::jsonb,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,false)
-		RETURNING id::text`,
-		tenant, req.VersionID, prevRes.InputSnapshotHash, string(snapJSON), string(prevRes.Verdict),
-		string(reasonsJSON), prevRes.LatestPlanCutDate, prevRes.SewingStartDate, prevRes.SewingEndDate,
-		prevRes.FinishingEndDate, prevRes.EarliestFeasibleExFactory, prevRes.SlackDays).Scan(&runID)
+	runID, err := commercial.SavePreviewRun(ctx, tx, tenant, pCtx.SheetID, req.VersionID, prevIn, prevRes)
 	if err != nil {
 		http.Error(w, "Failed to persist preview run: "+err.Error(), http.StatusServiceUnavailable)
-		return
-	}
-
-	if _, err = tx.ExecContext(ctx, `
-		UPDATE costing_sheets_v52 SET state='PREVIEWED', updated_at=clock_timestamp()
-		WHERE tenant_id=$1 AND id=$2::uuid AND state='DRAFT'`, tenant, sheetID); err != nil {
-		http.Error(w, "Failed to advance sheet state to PREVIEWED", http.StatusServiceUnavailable)
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -622,21 +360,7 @@ func (s *EdgeServer) handleCostingReplanV52(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	bPart, err := json.Marshal(req.Participants)
-	if err != nil {
-		http.Error(w, "Invalid participants payload", http.StatusBadRequest)
-		return
-	}
-	bChg, err := json.Marshal(req.Changes)
-	if err != nil {
-		http.Error(w, "Invalid changes payload", http.StatusBadRequest)
-		return
-	}
-	var id string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO costing_replan_records_v52 (tenant_id, sheet_id, trigger_kind, participants, changes, reason)
-		VALUES ($1,$2::uuid,$3,$4::jsonb,$5::jsonb,$6) RETURNING id::text`,
-		tenant, req.SheetID, nonEmptyOr(req.TriggerKind, "AMBER"), string(bPart), string(bChg), strings.TrimSpace(req.Reason)).Scan(&id)
+	id, err := commercial.InsertReplan(ctx, tx, tenant, req.SheetID, req.TriggerKind, req.Participants, req.Changes, req.Reason)
 	if err != nil {
 		http.Error(w, "Failed to record joint replan: "+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -684,48 +408,26 @@ func (s *EdgeServer) handleCostingSubmitV52(w http.ResponseWriter, r *http.Reque
 	}
 	req.ActorID = actor
 
-	var sheetID, obState, verdict string
-	var isStale bool
-	err = tx.QueryRowContext(ctx, `
-		SELECT cv.sheet_id::text, ob.ob_state, pr.verdict, pr.is_stale
-		FROM costing_versions_v52 cv
-		JOIN costing_ob_pins_v52 ob ON ob.tenant_id=cv.tenant_id AND ob.version_id=cv.id
-		JOIN LATERAL (
-			SELECT verdict, is_stale FROM costing_preview_runs_v52
-			WHERE tenant_id=cv.tenant_id AND version_id=cv.id
-			ORDER BY run_at DESC LIMIT 1
-		) pr ON true
-		WHERE cv.tenant_id=$1 AND cv.id=$2::uuid`, tenant, req.VersionID).Scan(&sheetID, &obState, &verdict, &isStale)
-	if err != nil {
+	subCtx, err := commercial.LoadSubmitContext(ctx, tx, tenant, req.VersionID)
+	if errors.Is(err, commercial.ErrNotFound) {
 		http.Error(w, "ERR_V7_PREVIEW_OR_OB_PIN_MISSING", http.StatusUnprocessableEntity)
 		return
 	}
-
-	var replanReason string
-	err = tx.QueryRowContext(ctx, `
-		SELECT reason FROM costing_replan_records_v52
-		WHERE tenant_id=$1 AND sheet_id=$2::uuid
-		ORDER BY recorded_at DESC LIMIT 1`, tenant, sheetID).Scan(&replanReason)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		http.Error(w, "Failed to query replan records", http.StatusServiceUnavailable)
+	if err != nil {
+		http.Error(w, "Failed to load submission context", http.StatusServiceUnavailable)
 		return
 	}
 
-	if err := costing.ValidateSubmitAndConfirmGate(isStale, obState, costing.Verdict(verdict), replanReason != "", replanReason); err != nil {
+	if err := costing.ValidateSubmitAndConfirmGate(subCtx.IsStale, subCtx.OBState, costing.Verdict(subCtx.Verdict), subCtx.ReplanReason != "", subCtx.ReplanReason); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 
-	_, err = tx.ExecContext(ctx, `UPDATE costing_versions_v52 SET frozen=true WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.VersionID)
-	if err != nil {
-		http.Error(w, "Failed to freeze version", http.StatusServiceUnavailable)
+	if err = commercial.FreezeAndSubmit(ctx, tx, tenant, subCtx.SheetID, req.VersionID); err != nil {
+		http.Error(w, "Failed to freeze and submit version", http.StatusServiceUnavailable)
 		return
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state='SUBMITTED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID); err != nil {
-		http.Error(w, "Failed to update sheet state to SUBMITTED", http.StatusServiceUnavailable)
-		return
-	}
-	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, req.ActorID, "MERCHANDISER", "SUBMIT_FOR_APPROVAL", nil, map[string]any{"verdict": verdict}, "Submitted with fresh preview"); err != nil {
+	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, req.ActorID, "MERCHANDISER", "SUBMIT_FOR_APPROVAL", nil, map[string]any{"verdict": subCtx.Verdict}, "Submitted with fresh preview"); err != nil {
 		http.Error(w, "Failed to write submission audit event", http.StatusServiceUnavailable)
 		return
 	}
@@ -781,57 +483,13 @@ func (s *EdgeServer) handleCostingDecideV52(w http.ResponseWriter, r *http.Reque
 	}
 	req.ApproverID = approver
 
-	var sheetID, unitID string
-	var verNo, totalQty int
-	var tentDate, sewStart, sewEnd time.Time
-	var totalSAM float64
-	err = tx.QueryRowContext(ctx, `
-		SELECT cs.id::text, cs.unit_id, cv.version_no, cs.tentative_confirmation_date,
-		       ps.total_qty, ob.total_sam, pr.sewing_start_date, pr.sewing_end_date
-		FROM costing_versions_v52 cv
-		JOIN costing_sheets_v52 cs ON cs.tenant_id=cv.tenant_id AND cs.id=cv.sheet_id
-		JOIN costing_price_summaries_v52 ps ON ps.tenant_id=cv.tenant_id AND ps.version_id=cv.id
-		JOIN costing_ob_pins_v52 ob ON ob.tenant_id=cv.tenant_id AND ob.version_id=cv.id
-		JOIN LATERAL (
-			SELECT sewing_start_date, sewing_end_date FROM costing_preview_runs_v52
-			WHERE tenant_id=cv.tenant_id AND version_id=cv.id ORDER BY run_at DESC LIMIT 1
-		) pr ON true
-		WHERE cv.tenant_id=$1 AND cv.id=$2::uuid`, tenant, req.VersionID).Scan(&sheetID, &unitID, &verNo, &tentDate, &totalQty, &totalSAM, &sewStart, &sewEnd)
-	if err != nil {
+	newState, err := commercial.RecordDecision(ctx, tx, tenant, req.VersionID, req.ApproverID, decision, req.Reason, req.Device)
+	if errors.Is(err, commercial.ErrNotFound) {
 		http.Error(w, "Submitted costing version not found", http.StatusNotFound)
 		return
 	}
-
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO costing_approvals_v52 (tenant_id, version_id, approval_level, approver_id, decision, reason, device)
-		VALUES ($1,$2::uuid,1,$3,$4,$5,$6)`,
-		tenant, req.VersionID, req.ApproverID, decision, strings.TrimSpace(req.Reason), nonEmptyOr(req.Device, "DESKTOP"))
 	if err != nil {
 		http.Error(w, "Failed to record approval decision", http.StatusServiceUnavailable)
-		return
-	}
-
-	newState := "REJECTED"
-	if decision == "APPROVED" {
-		newState = "QUOTED"
-		days := int(sewEnd.Sub(sewStart).Hours()/24) + 1
-		if days < 1 {
-			days = 1
-		}
-		dailyMin := int((float64(totalQty) * totalSAM) / float64(days))
-		for d := 0; d < days; d++ {
-			if _, err = tx.ExecContext(ctx, `
-				INSERT INTO costing_capacity_holds_v52 (
-					tenant_id, sheet_id, version_no, unit_id, hold_date, held_minutes, hold_until, status
-				) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,'HELD')`,
-				tenant, sheetID, verNo, unitID, sewStart.AddDate(0, 0, d), dailyMin, tentDate); err != nil {
-				http.Error(w, "Failed to place capacity hold", http.StatusServiceUnavailable)
-				return
-			}
-		}
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state=$3, updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID, newState); err != nil {
-		http.Error(w, "Failed to update sheet decision state", http.StatusServiceUnavailable)
 		return
 	}
 	if err = s.appendCostingAudit(ctx, tx, tenant, "COSTING_VERSION", req.VersionID, req.ApproverID, "APPROVER", decision, nil, map[string]any{"state": newState}, req.Reason); err != nil {
@@ -877,64 +535,20 @@ func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Requ
 	}
 	req.ActorID = actor
 
-	var sheetID, poRef, styleID, buyerID, runID, verdict string
-	var isStale bool
-	var fobPc, orderVal, matPc, cmPc float64
-	var totalQty int
-	err = tx.QueryRowContext(ctx, `
-		SELECT cs.id::text, cs.po_ref, cs.style_id, cs.buyer_id, pr.id::text, pr.verdict, pr.is_stale,
-		       ps.fob_pc::double precision, ps.order_value::double precision,
-		       ps.material_pc::double precision, ps.cm_pc::double precision, ps.total_qty
-		FROM costing_versions_v52 cv
-		JOIN costing_sheets_v52 cs ON cs.tenant_id=cv.tenant_id AND cs.id=cv.sheet_id
-		JOIN costing_price_summaries_v52 ps ON ps.tenant_id=cv.tenant_id AND ps.version_id=cv.id
-		JOIN LATERAL (
-			SELECT id, verdict, is_stale FROM costing_preview_runs_v52
-			WHERE tenant_id=cv.tenant_id AND version_id=cv.id ORDER BY run_at DESC LIMIT 1
-		) pr ON true
-		WHERE cv.tenant_id=$1 AND cv.id=$2::uuid AND cs.state='QUOTED'`, tenant, req.VersionID).Scan(
-		&sheetID, &poRef, &styleID, &buyerID, &runID, &verdict, &isStale, &fobPc, &orderVal, &matPc, &cmPc, &totalQty)
-	if err != nil {
+	confirmed, err := commercial.ConfirmVersion(ctx, tx, tenant, req.VersionID)
+	if errors.Is(err, commercial.ErrNotFound) {
 		http.Error(w, "Quoted costing version not found", http.StatusNotFound)
 		return
 	}
-	if isStale {
-		http.Error(w, "ERR_FR13_PREVIEW_STALE_RERUN_BEFORE_CONFIRM", http.StatusConflict)
+	if errors.Is(err, commercial.ErrPreviewStale) {
+		http.Error(w, commercial.ErrPreviewStale.Error(), http.StatusConflict)
 		return
 	}
-
-	payload, err := json.Marshal(map[string]any{
-		"po_ref": poRef, "style_id": styleID, "buyer_id": buyerID, "total_qty": totalQty,
-		"costed_fob_pc": fobPc, "costed_order_value": orderVal, "costed_material_pc": matPc,
-		"costed_cm_pc": cmPc, "verdict": verdict,
-	})
 	if err != nil {
-		http.Error(w, "Failed to encode baseline payload", http.StatusInternalServerError)
+		http.Error(w, "Failed to confirm costing sheet: "+err.Error(), http.StatusConflict)
 		return
 	}
-	var baselineID string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO planning_baselines_v52 (tenant_id, po_id, sheet_id, version_id, run_id, payload)
-		VALUES ($1,$2,$3::uuid,$4::uuid,$5::uuid,$6::jsonb)
-		RETURNING id::text`, tenant, poRef, sheetID, req.VersionID, runID, string(payload)).Scan(&baselineID)
-	if err != nil {
-		http.Error(w, "Failed to freeze PlanningBaseline: "+err.Error(), http.StatusConflict)
-		return
-	}
-
-	if _, err = tx.ExecContext(ctx, `UPDATE costing_capacity_holds_v52 SET status='CONVERTED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND sheet_id=$2::uuid AND status='HELD'`, tenant, sheetID); err != nil {
-		http.Error(w, "Failed to convert capacity holds", http.StatusServiceUnavailable)
-		return
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE costing_order_matrix_lines_v52 SET sheet_active=false WHERE tenant_id=$1 AND sheet_id=$2::uuid`, tenant, sheetID); err != nil {
-		http.Error(w, "Failed to deactivate open UPC lines", http.StatusServiceUnavailable)
-		return
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE costing_sheets_v52 SET state='CONFIRMED', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sheetID); err != nil {
-		http.Error(w, "Failed to confirm costing sheet", http.StatusServiceUnavailable)
-		return
-	}
-	if err = s.appendCostingAudit(ctx, tx, tenant, "PLANNING_BASELINE", baselineID, req.ActorID, "MERCHANDISER", "CONFIRM_ORDER_HANDOFF", nil, json.RawMessage(payload), "Confirmed order and froze baseline"); err != nil {
+	if err = s.appendCostingAudit(ctx, tx, tenant, "PLANNING_BASELINE", confirmed.BaselineID, req.ActorID, "MERCHANDISER", "CONFIRM_ORDER_HANDOFF", nil, json.RawMessage(confirmed.Payload), "Confirmed order and froze baseline"); err != nil {
 		http.Error(w, "Failed to write confirmation audit event", http.StatusServiceUnavailable)
 		return
 	}
@@ -942,7 +556,7 @@ func (s *EdgeServer) handleCostingConfirmV52(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 		return
 	}
-	docJSON(w, http.StatusOK, map[string]any{"baseline_id": baselineID, "po_id": poRef, "state": "CONFIRMED"})
+	docJSON(w, http.StatusOK, map[string]any{"baseline_id": confirmed.BaselineID, "po_id": confirmed.PORef, "state": "CONFIRMED"})
 }
 
 func (s *EdgeServer) handleAssignedOBV52(w http.ResponseWriter, r *http.Request) {
