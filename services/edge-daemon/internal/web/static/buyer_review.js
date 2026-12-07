@@ -16,7 +16,7 @@ const api=async(url,opts={})=>{
  }
  return r.json();
 };
-let sources=[],preview=null,poOptions=[],materials=[],techHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
+let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
 let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='';
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
@@ -240,6 +240,7 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   r.dataset.materialNumber=item.material_number||'';
   r.dataset.buyerStyleNo=item.buyer_style_no||'';
   r.dataset.packRatio=item.pack_ratio||'';
+  r.dataset.blisterRatio=item.blister_ratio||'';
   r.dataset.unitCost=item.unit_cost||'';
   field('color',item.color,'Color');
   field('size',item.size,'Size');
@@ -442,7 +443,7 @@ function applyOption(i, forceFresh=false){
  renderOrderSummary();
 }
 function invalidateReview(){
- analysisEpoch++;preview=null;analyzedSources=null;poOptions=[];materials=[];techHints=[];drawings=[];existingDrafts=[];
+ analysisEpoch++;preview=null;analyzedSources=null;poOptions=[];materials=[];techHints=[];reconciliationFlags=[];preOBHints=[];drawings=[];existingDrafts=[];
  selectedOption=-1;confirmedSupersedeDigest='';optionEdits.clear();$('review').hidden=true;$('result').hidden=true;
  $('analyze').disabled=false;
  clearConflictBanner();
@@ -621,6 +622,8 @@ function renderOrderSummary(){
   if(details.total_order_value)metaParts.push(`Total ${details.total_order_value}`);
  }
  summary.textContent=`${skus.length} size line(s) · ${valid?total.toLocaleString('en-US'):'Check piece quantities'} pieces · ${bom.length} material line(s) · ${manual} manual-source line(s)`+(metaParts.length?` · ${metaParts.join(' · ')}`:'');
+ renderReconciliationCard();
+ renderPreOBCard();
  renderDrawingsCard();
  renderOrderDetailsCard(details);
  renderSizePivotMatrix(skus, details);
@@ -632,6 +635,46 @@ function renderOrderSummary(){
  if(!bom.some(m=>m.category==='FABRIC'))flags.push('No fabric requirement entered');
  $('order-checks').textContent=flags.length?`Before saving: ${flags.join(' · ')}.`:'Draft quantities still require buyer confirmation, revision and delivery checks before any commitment.';
  saveWorkDraft();
+}
+function renderReconciliationCard(){
+ const host=$('multiple-po');
+ if(!host)return;
+ let box=host.querySelector('.po-reconcile-card');
+ if(!reconciliationFlags||!reconciliationFlags.length){if(box)box.remove();return;}
+ host.hidden=false;
+ if(!box){box=elt('details','techpack-panel po-reconcile-card',undefined,host);box.open=true;}
+ box.replaceChildren();
+ const blockers=reconciliationFlags.filter(f=>f.severity==='BLOCKER').length;
+ const warns=reconciliationFlags.filter(f=>f.severity==='WARN').length;
+ elt('summary','',`PO vs. Tech Pack Reconciliation & Compliance Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`,box);
+ const ul=elt('ul','',undefined,box);
+ ul.style.cssText='margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.6;';
+ for(const f of reconciliationFlags){
+  const li=elt('li','',undefined,ul);
+  const badge=f.severity==='BLOCKER'?'STOP BLOCKER':f.severity==='WARN'?'WARN':'RULE';
+  elt('strong','',`[${badge} · ${f.category}] ${f.title}: `,li);
+  elt('span','',f.detail,li);
+ }
+}
+function renderPreOBCard(){
+ const host=$('multiple-po');
+ if(!host)return;
+ let box=host.querySelector('.po-preob-card');
+ if(!preOBHints||!preOBHints.length){if(box)box.remove();return;}
+ host.hidden=false;
+ if(!box){box=elt('details','techpack-panel po-preob-card',undefined,host);box.open=false;}
+ box.replaceChildren();
+ const estSAM=preOBHints.reduce((s,o)=>s+(Number(o.default_sam)||0),0);
+ elt('summary','',`Pre-Bulletin (Pre-OB) Construction Hints (${preOBHints.length} ops · est. ${estSAM.toFixed(2)} SAM — IE to verify in Costing)`,box);
+ const wrap=elt('div','scroll',undefined,box);
+ const tbl=elt('table','po-pivot-table',undefined,wrap);
+ const th=elt('thead','',undefined,tbl), hr=elt('tr','',undefined,th);
+ for(const h of ['Op Code','Operation','Machine Class','Skill','Est. SAM (min)','Source'])elt('th','',h,hr);
+ const tb=elt('tbody','',undefined,tbl);
+ for(const o of preOBHints){
+  const tr=elt('tr','',undefined,tb);
+  for(const v of [o.operation_code,o.operation_name,o.machine_class,o.skill_grade,o.default_sam||'—',o.source_note])elt('td','',v,tr);
+ }
 }
 function renderDrawingsCard(){
  const host=$('multiple-po');
@@ -722,11 +765,28 @@ function renderSizePivotMatrix(skus, details){
  host.hidden=false;
  if(!box){box=elt('details','techpack-panel po-pivot-card',undefined,host);box.open=true;}
  const wasEditOpen=Boolean(box.dataset.editFormula==='1');
+ const currPO=$('po-number').value.trim();
+ if(box.dataset.packModePo!==currPO){delete box.dataset.packMode;box.dataset.packModePo=currPO;}
+ const activePackMode=box.dataset.packMode||(details?.packing_mode||'ASSORTED_SIZE').toUpperCase();
  box.replaceChildren();
  elt('summary','','Order size matrix by colorway (matches PO layout — edit quantities & packing formula directly)',box);
  const bar=elt('div','actions',undefined,box);
- bar.style.cssText='margin:6px 0 10px;justify-content:space-between;';
- elt('span','message','Sizes sharing the same Pcs/Carton & Pcs/Polybag/Blister are grouped into shared cartons automatically.',bar);
+ bar.style.cssText='margin:6px 0 10px;justify-content:space-between;align-items:center;';
+ const modeWrap=elt('label','',undefined,bar);
+ modeWrap.style.cssText='display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;';
+ elt('span','','Packing Mode:',modeWrap);
+ const modeSel=elt('select','',undefined,modeWrap);
+ modeSel.style.cssText='min-height:32px;padding:4px 8px;font-size:12px;';
+ for(const [v,lbl] of [['SOLID','Solid Color / Solid Size Cartons (e.g. 220988)'],['ASSORTED_SIZE','Solid Color / Assorted Size Cartons · Solid Polybags (e.g. WM-GM09Y094)'],['ASSORTED_PREPACK','Assorted Prepack Blisters · Solid Color (e.g. SWBS9064)']])opt(modeSel,v,lbl);
+ modeSel.value=['SOLID','ASSORTED_SIZE','ASSORTED_PREPACK'].includes(activePackMode)?activePackMode:'ASSORTED_SIZE';
+ modeSel.addEventListener('change',()=>{
+  box.dataset.packMode=modeSel.value;
+  if(details){
+   details.packing_mode=modeSel.value;
+   details.blister_mode=modeSel.value==='ASSORTED_PREPACK'?'ASSORTED_PREPACK':'SOLID_SIZE';
+  }
+  renderOrderSummary();
+ });
  const toggleEdit=elt('button','secondary',wasEditOpen?'Hide packing formula editor':'Edit packing formula',bar);
  toggleEdit.type='button';
  toggleEdit.addEventListener('click',()=>{
@@ -801,12 +861,43 @@ function renderSizePivotMatrix(skus, details){
    const groupUnits=pos.reduce((s,x)=>s+x.q,0);
    const gVal=pos.reduce((acc,x)=>gcd(acc,x.q),0);
    const baseSum=gVal>0?Math.round(groupUnits/gVal):0;
-   const cap=pg.spec.pcsPerCtn>0?pg.spec.pcsPerCtn:baseSum;
-   const blister=pg.spec.pcsPerBlister>0?pg.spec.pcsPerBlister:0;
+   const cap=pg.spec.pcsPerCtn>0?pg.spec.pcsPerCtn:(details?.pcs_per_carton||baseSum);
+   const blister=pg.spec.pcsPerBlister>0?pg.spec.pcsPerBlister:(details?.pcs_per_blister||0);
 
    if(blister>0 && cap>0 && cap%blister!==0){
     inconsistencies.push(`${colorLabel} (${cap} pcs/ctn, ${blister} pcs/polybag/blister): ${cap} pcs/ctn is not divisible by ${blister} pcs per polybag/blister.`);
    }
+
+   if(modeSel.value==='SOLID' && cap>0){
+    const blistersPerCtn=blister>0&&cap%blister===0?(cap/blister):0;
+    for(const x of pos){
+     const full=Math.floor(x.q/cap), rem=x.q%cap;
+     const ctns=full+(rem>0?1:0);
+     const startB=boxCursor, endB=boxCursor+ctns-1;
+     boxCursor=endB+1;
+     rowCartons+=ctns;
+     const bagsTotal=blister>0?(x.q/blister):0;
+     if(rem>0){
+      inconsistencies.push(`${colorLabel} Size ${x.sz} (Solid Carton): ${x.q.toLocaleString()} pcs = ${full} full ctns of ${cap} + ${rem} leftover pcs (partial carton or buyer qty adjustment required).`);
+     }
+     if(blister>0 && x.q%blister!==0){
+      inconsistencies.push(`${colorLabel} Size ${x.sz}: ${x.q} pcs is not divisible by ${blister} pcs/polybag.`);
+     }
+     const sub=rem>0?`${full} full + ${rem}/${cap} rem!`:`${full} solid ctns (${blistersPerCtn?`${blistersPerCtn}×${blister}p`:`${cap}p`})`;
+     cellMeta.set(x.sz,{sub,err:rem>0||(blister>0&&x.q%blister!==0)});
+     groupSummaries.push(`Size ${x.sz}: ${ctns.toLocaleString()} ctns @ ${cap}/ctn (${startB}–${endB})`);
+     recipeLines.push(`${colorLabel} Size ${x.sz} · Boxes ${startB.toLocaleString('en-US')}–${endB.toLocaleString('en-US')} (${ctns.toLocaleString('en-US')} solid ctns @ ${cap} pcs/ctn${rem>0?`, incl. 1 partial ctn of ${rem} pcs`:''}${blister>0?` · ${Math.ceil(bagsTotal).toLocaleString('en-US')} polybags of ${blister} pcs`:''})`);
+     editorRows.push({
+      colorLabel, sz:x.sz, qty:x.q, idx:x.entry.idx,
+      pcsPerCtn:cap, pcsPerBlister:blister,
+      bagsDisplay:blister>0?`${blistersPerCtn} polybags × ${blister} pcs/ctn`:'—',
+      pcsDisplay:rem>0?`${full}×${cap} + ${rem} rem`:`${cap} / ${cap} pcs (solid)`,
+      err:rem>0
+     });
+    }
+    continue;
+   }
+
    const scalesExact=cap>0 && baseSum>0 && (cap%baseSum===0) && (groupUnits%cap===0) &&
     pos.every(x=>gVal>0 && x.q%gVal===0 && ((x.q/gVal)*(cap/baseSum))%1===0);
 
@@ -817,29 +908,46 @@ function renderSizePivotMatrix(skus, details){
     const startB=boxCursor, endB=boxCursor+ctns-1;
     boxCursor=endB+1;
     const blistersPerCtn=blister>0&&cap%blister===0?(cap/blister):0;
+    const isAssortedBlister=modeSel.value==='ASSORTED_PREPACK';
     groupSummaries.push(`${ctns.toLocaleString('en-US')} ctns @ ${cap} pcs/ctn (${startB.toLocaleString('en-US')}–${endB.toLocaleString('en-US')})`);
     const terms=[];
     for(const x of pos){
      const pcsInCtn=(x.q/gVal)*mult;
-     const bagErr=blister>0 && pcsInCtn%blister!==0;
-     const bagsCount=(blister>0 && !bagErr)?(pcsInCtn/blister):0;
-     if(bagErr){
-      inconsistencies.push(`${colorLabel} Size ${x.sz}: ${pcsInCtn} pcs/ctn is not divisible by ${blister} pcs per polybag/blister.`);
+     let bagErr=false, sub='', bagsDisplay='—';
+     if(isAssortedBlister && blister>0 && blistersPerCtn>0){
+      bagErr=pcsInCtn%blistersPerCtn!==0;
+      const perBlister=pcsInCtn/blistersPerCtn;
+      if(bagErr){
+       inconsistencies.push(`${colorLabel} Size ${x.sz}: ${pcsInCtn} pcs/ctn cannot split evenly across ${blistersPerCtn} assorted prepack blisters.`);
+      }
+      sub=bagErr?`${pcsInCtn}/${cap} pcs (uneven blister!)`:`${perBlister}/blister (${pcsInCtn}/${cap} ctn)`;
+      bagsDisplay=bagErr?'Uneven prepack':`${perBlister} pc × ${blistersPerCtn} prepacks`;
+      terms.push(`${perBlister}/blister (Size ${x.sz})`);
+     }else{
+      bagErr=blister>0 && pcsInCtn%blister!==0;
+      const bagsCount=(blister>0 && !bagErr)?(pcsInCtn/blister):0;
+      if(bagErr){
+       inconsistencies.push(`${colorLabel} Size ${x.sz}: ${pcsInCtn} pcs/ctn is not divisible by ${blister} pcs per polybag/blister.`);
+      }
+      sub=blister>0
+       ?(bagErr?`${pcsInCtn}/${cap} pcs (≠${blister}p bag!)`:`${bagsCount}×${blister} pcs (${pcsInCtn}/${cap})`)
+       :`${pcsInCtn}/${cap} pcs/ctn`;
+      bagsDisplay=blister>0?(bagErr?'Invalid':`${bagsCount} polybags × ${blister} pcs`):'—';
+      terms.push(blister>0&&!bagErr?`${bagsCount}×${blister} pcs (Size ${x.sz})`:`${pcsInCtn} pcs (Size ${x.sz})`);
      }
-     const sub=blister>0
-      ?(bagErr?`${pcsInCtn}/${cap} pcs (≠${blister}p bag!)`:`${bagsCount}×${blister} pcs (${pcsInCtn}/${cap})`)
-      :`${pcsInCtn}/${cap} pcs/ctn`;
      cellMeta.set(x.sz,{sub,err:bagErr});
-     terms.push(blister>0&&!bagErr?`${bagsCount}×${blister} pcs (Size ${x.sz})`:`${pcsInCtn} pcs (Size ${x.sz})`);
      editorRows.push({
       colorLabel, sz:x.sz, qty:x.q, idx:x.entry.idx,
       pcsPerCtn:cap, pcsPerBlister:blister,
-      bagsDisplay:blister>0?(bagErr?'Invalid':`${bagsCount} polybag/blister × ${blister} pcs`):'—',
+      bagsDisplay,
       pcsDisplay:`${pcsInCtn} / ${cap} pcs`,
       err:bagErr
      });
     }
-    const bagNote=blistersPerCtn>0?` · ${blistersPerCtn} polybag/blisters × ${blister} pcs`:'';
+    const totalBags=blister>0&&blistersPerCtn>0?(ctns*blistersPerCtn):0;
+    const bagNote=blistersPerCtn>0
+     ?(isAssortedBlister?` · ${blistersPerCtn} assorted prepack blisters × ${blister} pcs (${totalBags.toLocaleString('en-US')} total blisters)`:` · ${blistersPerCtn} polybags × ${blister} pcs (${totalBags.toLocaleString('en-US')} total polybags/RFID stickers)`)
+     :'';
     recipeLines.push(`${colorLabel} · Boxes ${startB.toLocaleString('en-US')}–${endB.toLocaleString('en-US')} (${ctns.toLocaleString('en-US')} ctns): ${terms.join(' + ')} = ${cap} pcs/ctn${bagNote}`);
    }else if(cap>0){
     inconsistencies.push(`${colorLabel} (${cap} pcs/ctn): ${groupUnits.toLocaleString()} pcs across ${pos.length} size(s) (ratio sum ${baseSum}) cannot form exact ${cap} pcs/ctn cartons.`);
@@ -1010,7 +1118,7 @@ async function analyze(){
   const out=await api(`/api/v1/buyer-review?po_document_id=${encodeURIComponent(po)}&bom_document_id=${encodeURIComponent(bom)}`);
   if(epoch!==analysisEpoch||$('po-source').value!==po||$('bom-source').value!==bom)return;
   preview=out;analyzedSources={po,bom};poOptions=out.po_options||[];
-  materials=out.materials||[];techHints=out.techpack_material_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
+  materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
   if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
    let dl=document.querySelector?.('#ag-supplier-list');
    if(!dl&&$('review')){dl=elt('datalist','',undefined,$('review'));dl.id='ag-supplier-list';}
@@ -1031,7 +1139,7 @@ async function analyze(){
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
  finally{if(epoch===analysisEpoch)$('analyze').disabled=false}
 }
-function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'&&tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;return d})}
+function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'&&tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;return d})}
 const validMaterialSKU=value=>typeof value==='string' && value.length>=1 && value.length<=128 && /^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(value);
 function suggestMaterialCode(raw){
  const simplified=String(raw||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,' AND ').replace(/\+/g,' PLUS ');

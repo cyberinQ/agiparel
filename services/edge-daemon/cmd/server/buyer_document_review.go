@@ -64,6 +64,7 @@ type buyerSKU struct {
 	Size           string `json:"size"`
 	UPC            string `json:"upc"`
 	PackRatio      string `json:"pack_ratio,omitempty"`
+	BlisterRatio   int    `json:"blister_ratio,omitempty"`
 	Quantity       int64  `json:"quantity"`
 	Cases          string `json:"cases,omitempty"`
 	UnitCost       string `json:"unit_cost,omitempty"`
@@ -130,6 +131,27 @@ type buyerOrderDetails struct {
 	HTSCode          string            `json:"hts_code,omitempty"`
 	Accessories      map[string]string `json:"accessories,omitempty"`
 	PackingRules     []string          `json:"packing_rules,omitempty"`
+	PackingMode      string            `json:"packing_mode,omitempty"`
+	BlisterMode      string            `json:"blister_mode,omitempty"`
+	PcsPerCarton     int               `json:"pcs_per_carton,omitempty"`
+	PcsPerBlister    int               `json:"pcs_per_blister,omitempty"`
+}
+
+type buyerReconciliationFlag struct {
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	Category string `json:"category"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+}
+
+type buyerPreOBHint struct {
+	OperationCode string `json:"operation_code"`
+	OperationName string `json:"operation_name"`
+	MachineClass  string `json:"machine_class"`
+	SkillGrade    string `json:"skill_grade"`
+	DefaultSAM    string `json:"default_sam,omitempty"`
+	SourceNote    string `json:"source_note"`
 }
 type buyerOrderOption struct {
 	PONumber    string             `json:"po_number"`
@@ -676,6 +698,25 @@ func extractGenericPageDetails(content, custPO, salesOrderNo, projectNo string) 
 			d.Accessories[kv.key] = val
 		}
 	}
+	uContent := strings.ToUpper(content)
+	switch {
+	case strings.Contains(uContent, "SOLID COLOR/SOLID SIZE"), strings.Contains(uContent, "SOLID COLOR / SOLID SIZE"):
+		d.PackingMode = "SOLID"
+		d.BlisterMode = "SOLID_SIZE"
+	case strings.Contains(uContent, "SOLID COLOR/ASSORTED SIZE"), strings.Contains(uContent, "SOLID COLOR / ASSORTED SIZE"):
+		d.PackingMode = "ASSORTED_SIZE"
+		d.BlisterMode = "SOLID_SIZE"
+	}
+	if bStr := extractFirstMatch(content, `(?im)PACK\s+([0-9]{1,2})\s+PCS\s+PER\s+POLYBAG`); bStr != "" {
+		if bVal, err := strconv.Atoi(bStr); err == nil && bVal > 0 {
+			d.PcsPerBlister = bVal
+		}
+	}
+	if cStr := extractFirstMatch(content, `(?im)PACK\s+IN\s+([0-9]{1,3})\s*PC\s+CARTONS`); cStr != "" {
+		if cVal, err := strconv.Atoi(cStr); err == nil && cVal > 0 {
+			d.PcsPerCarton = cVal
+		}
+	}
 	for _, line := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		u := strings.ToUpper(trimmed)
@@ -1139,6 +1180,8 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			issues = append(issues, "A source was only partially extracted; manual verification is essential")
 		}
 		suppliers, supplierBySKU := intake.ListBuyerSuppliers(ctx, tx, tenant)
+		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
+		preOBHints := buildBuyerPreOBHints(ctx, tx, tenant, bom)
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Database unavailable", 503)
 			return
@@ -1152,6 +1195,8 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			"supplier_by_sku":         supplierBySKU,
 			"techpack_material_hints": techHints,
 			"techpack_bom_coverage":   techCoverage,
+			"reconciliation_flags":    reconcileFlags,
+			"pre_ob_hints":            preOBHints,
 			"drawings":                drawings,
 			"existing_drafts":         existingDrafts,
 			"issues":                  issues,
@@ -1355,10 +1400,20 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 				continue
 			}
 			seenSKU[dedup] = true
-			packRatio := extractFirstMatch(text,
-				`(?im)(?:PACK\s*RATIO|PREPACK|CARTON\s*PACK)\s*[:#]?\s*([0-9]{1,3}(?:\s*/\s*[0-9]{1,3})?)`,
-				`(?im)\b([0-9]{1,3})\s*(?:PCS|UNITS)\s*/\s*(?:CTN|CARTON|CASE)\b`,
-			)
+			blisterRatio, _ := strconv.Atoi(strings.TrimSpace(m[5]))
+			packRatio := ""
+			pcsPerCtnStr := extractFirstMatch(text, `(?im)\b([0-9]{1,3})\s+PCS\s+PER\s+(?:MASTER\s+)?CARTON\b`)
+			pcsPerBlisterStr := extractFirstMatch(text, `(?im)\b[0-9]{1,2}\s*/\s*([0-9]{1,3})\s+PCS\s+PER\s+BLISTER\s+PACK\b`)
+			if pcsPerCtnStr != "" && pcsPerBlisterStr != "" {
+				packRatio = pcsPerCtnStr + "/" + pcsPerBlisterStr
+			} else if pcsPerCtnStr != "" {
+				packRatio = pcsPerCtnStr
+			} else {
+				packRatio = extractFirstMatch(text,
+					`(?im)(?:PACK\s*RATIO|PREPACK|CARTON\s*PACK)\s*[:#]?\s*([0-9]{1,3}(?:\s*/\s*[0-9]{1,3})?)`,
+					`(?im)\b([0-9]{1,3})\s*(?:PCS|UNITS)\s*/\s*(?:CTN|CARTON|CASE)\b`,
+				)
+			}
 			skus = append(skus, buyerSKU{
 				Color:          colorLabel,
 				Size:           sizeLabel,
@@ -1367,6 +1422,7 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 				MaterialNumber: st + "-" + colCode,
 				BuyerStyleNo:   st,
 				PackRatio:      strings.ReplaceAll(packRatio, " ", ""),
+				BlisterRatio:   blisterRatio,
 				UnitCost:       unitCost,
 				SourceOrdinal:  seg.Ordinal,
 			})
@@ -1420,6 +1476,16 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 			"WASH":    extractFirstMatch(text, `(?im)WASH:\s*([^/\n]+)`),
 		},
 		PackingRules: []string{},
+	}
+	if pcsPerCtn, err := strconv.Atoi(extractFirstMatch(text, `(?im)\b([0-9]{1,3})\s+PCS\s+PER\s+(?:MASTER\s+)?CARTON\b`)); err == nil && pcsPerCtn > 0 {
+		d.PcsPerCarton = pcsPerCtn
+	}
+	if pcsPerBlister, err := strconv.Atoi(extractFirstMatch(text, `(?im)\b[0-9]{1,2}\s*/\s*([0-9]{1,3})\s+PCS\s+PER\s+BLISTER\s+PACK\b`)); err == nil && pcsPerBlister > 0 {
+		d.PcsPerBlister = pcsPerBlister
+	}
+	if strings.Contains(upper, "PREPACK") || d.PcsPerBlister >= 6 {
+		d.PackingMode = "ASSORTED_PREPACK"
+		d.BlisterMode = "ASSORTED_PREPACK"
 	}
 	for _, seg := range segments {
 		if seg.Ordinal != firstOrd {
@@ -1516,4 +1582,197 @@ func (s *EdgeServer) handleBuyerWorkDraft(w http.ResponseWriter, r *http.Request
 		return
 	}
 	docJSON(w, http.StatusOK, map[string]any{"saved": true, "updated_by": actor})
+}
+
+func joinSegmentText(segments []buyerEvidence) string {
+	var b strings.Builder
+	for _, seg := range segments {
+		b.WriteString(seg.Content)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOMHint, po, bom buyerSource) []buyerReconciliationFlag {
+	flags := []buyerReconciliationFlag{}
+	poText := strings.ToUpper(joinSegmentText(po.Segments))
+	bomText := strings.ToUpper(joinSegmentText(bom.Segments))
+	seen := map[string]bool{}
+	add := func(code, sev, cat, title, detail string) {
+		if seen[code] {
+			return
+		}
+		seen[code] = true
+		flags = append(flags, buyerReconciliationFlag{Code: code, Severity: sev, Category: cat, Title: title, Detail: detail})
+	}
+
+	if strings.Contains(poText, "NO HANGER") || strings.Contains(poText, "FOLDED TABLE PROGRAM") {
+		hangerCount := 0
+		for _, h := range techHints {
+			u := strings.ToUpper(h.Component + " " + h.MaterialLabel)
+			if strings.Contains(u, "HANGER") || strings.Contains(u, "SIZER CLIP") || strings.Contains(u, "WMLS17") || strings.Contains(u, "WHB-12HR") {
+				hangerCount++
+			}
+		}
+		if hangerCount > 0 || strings.Contains(bomText, "PINCH GRIP HANGER") || strings.Contains(bomText, "WMLS17") {
+			add("PO_OVERRIDE_NO_HANGER", "WARN", "PACKAGING",
+				"PO overrides Tech Pack: Folded Table Program (No Hanger)",
+				fmt.Sprintf("PO specifies NO HANGER / Folded packing; exclude %d Tech Pack hanger/sizer clip item(s) from BOM & costing.", hangerCount))
+		}
+	}
+
+	if strings.Contains(bomText, "_DNU") || strings.Contains(bomText, "DNU [") {
+		add("SPEC_DNU_PRESENT", "WARN", "SPEC",
+			"Tech Pack contains superseded (DNU) measurement table",
+			"Ignore any *_DNU graded spec page and verify measurements against the latest active spec table before cutting or sampling.")
+	}
+	if strings.Contains(bomText, "DEVELOPMENT SPEC") || strings.Contains(bomText, "MEASUREMENT SET HAS NO FIT SAMPLES") {
+		add("SPEC_DEVELOPMENT_ONLY", "BLOCKER", "SPEC",
+			"Tech Pack is Development Spec (In Work / No Fit Samples)",
+			"Lock approved Production Spec & Fit Sample sign-off with buyer before bulk fabric release or quote confirmation.")
+	}
+	if cutNote := extractFirstMatch(joinSegmentText(bom.Segments), `(?im)([^\n]*USE\s+AFTER\s+PO#[^\n]+)`); cutNote != "" {
+		add("PO_CUTOFF_TRIM_SWITCH", "WARN", "BOM",
+			"PO-number cutoff rule in Production Notes",
+			strings.Join(strings.Fields(cutNote), " "))
+	}
+
+	if strings.Contains(poText, "NO BROKEN PREPACKS") || strings.Contains(poText, "NO SHORTAGES ALLOW") {
+		add("ZERO_BROKEN_PREPACK_POLICY", "INFO", "PACKAGING",
+			"Zero broken prepacks / strict assortment compliance",
+			"Buyer prohibits irregular cartons or broken prepacks; carton math must reconcile to zero remainder before quote lock.")
+	}
+	if strings.Contains(poText, "SHADE BAND") && strings.Contains(poText, "BEFORE MILL RELEASES") {
+		add("MILL_SHADE_BAND_GATE", "BLOCKER", "COMPLIANCE",
+			"Mill shade-band approval required before fabric release",
+			"Submit production lot shade bands to buyer Design/Merchandising before mill dispatches bulk fabric to factory.")
+	}
+	if strings.Contains(bomText, "RN 52469") {
+		add("MANDATORY_PRIVATE_BRAND_RN", "INFO", "COMPLIANCE",
+			"Mandatory Walmart RN 52469 labeling",
+			"All private-brand care/content artwork must carry RN 52469 (supplier RN prohibited).")
+	}
+	if strings.Contains(bomText, "ASTM F-963") {
+		add("ZIPPER_TORQUE_TEST", "INFO", "COMPLIANCE",
+			"ASTM F-963 zipper torque test required (4 lbs / 10s)",
+			"Include lab testing cost & turnaround buffer in FR-4 Other Costs and Sampling TNA.")
+	}
+	if strings.Contains(bomText, "CONTINUE WITH THAT SAME LAB FOR THE 12 MONTH PERIOD") {
+		add("SINGLE_LAB_12M_LOCK", "INFO", "COMPLIANCE",
+			"12-month single 3rd-party test lab lock (BV / CTL)",
+			"Once a nominated lab is selected for MAP/PP testing, all production and retest samples must stay at the same lab.")
+	}
+	if strings.Contains(bomText, "9 LOOPS") || strings.Contains(bomText, "9-LOOPS") {
+		add("SIZE_DEPENDENT_BELT_LOOPS", "INFO", "SPEC",
+			"Size-dependent belt loop count (7 loops regular vs 9 loops extended)",
+			"Verify max PO waist size; extended sizes require 9 belt loops and larger pocket bags in Pre-Bulletin SAM.")
+	}
+
+	if len(opts) > 0 && len(techHints) > 0 {
+		missing := []string{}
+		for _, sk := range opts[0].SKUs {
+			cNorm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(sk.Color), "_", " "))
+			if cNorm == "" || cNorm == "ASSORTED" {
+				continue
+			}
+			parts := strings.Fields(cNorm)
+			probe := cNorm
+			if len(parts) >= 2 && len(parts[0]) <= 4 {
+				probe = strings.Join(parts[1:], " ")
+			}
+			if probe != "" && !strings.Contains(bomText, probe) {
+				found := false
+				for _, m := range missing {
+					if m == probe {
+						found = true
+						break
+					}
+				}
+				if !found {
+					missing = append(missing, probe)
+				}
+			}
+		}
+		if len(missing) > 0 {
+			add("COLORWAY_NOT_IN_TECHPACK", "WARN", "BOM",
+				"PO colorway(s) not listed in Tech Pack BOM",
+				fmt.Sprintf("PO orders %s; confirm lab-dip, DTM button/zipper/thread shade codes with buyer before costing.", strings.Join(missing, ", ")))
+		}
+	}
+	return flags
+}
+
+func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom buyerSource) []buyerPreOBHint {
+	hints := []buyerPreOBHint{}
+	if tx != nil {
+		if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_pre_ob_refs`); spErr == nil {
+			rows, err := tx.QueryContext(ctx, `
+				SELECT DISTINCT ON (entity_key) entity_key, attributes
+				FROM factory_reference_versions_v65b4
+				WHERE tenant_id=$1 AND entity_type='RATE' AND action='PUBLISH'
+				ORDER BY entity_key, revision DESC LIMIT 40`, tenant)
+			if err == nil {
+				for rows.Next() {
+					var key string
+					var raw []byte
+					if rows.Scan(&key, &raw) == nil {
+						var attrs map[string]string
+						if json.Unmarshal(raw, &attrs) == nil {
+							sam := extractFirstMatch(attrs["unit_note"], `(?i)SAM\s+([0-9]+(?:\.[0-9]+)?)`)
+							if sam != "" {
+								hints = append(hints, buyerPreOBHint{
+									OperationCode: strings.SplitN(key, " ", 2)[0],
+									OperationName: attrs["cost_type"],
+									MachineClass:  "SINGLE_NEEDLE_LOCKSTITCH",
+									SkillGrade:    "B",
+									DefaultSAM:    sam,
+									SourceNote:    "Published Ch 01 OB Rate Master",
+								})
+							}
+						}
+					}
+				}
+				rows.Close()
+			} else {
+				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_pre_ob_refs`)
+			}
+			_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_pre_ob_refs`)
+		}
+	}
+
+	// Machine classes aligned to machine_roster.canonical_class values
+	bomText := strings.ToUpper(joinSegmentText(bom.Segments))
+	rules := []struct {
+		needle, code, name, machine, grade, sam string
+	}{
+		{"FUSIBLE", "OP-FUSE", "Waistband, Fly & Loop Fusing", "FUSING_PRESS", "B", "0.45"},
+		{"WELT", "OP-WELT", "Back Welt Pocket Set & Stitch", "SINGLE_NEEDLE_LOCKSTITCH", "A", "1.45"},
+		{"ZIPPER", "OP-FLY", "J-Stitch Fly & Zipper Attachment", "SINGLE_NEEDLE_LOCKSTITCH", "A", "1.20"},
+		{"CHAINSTITCH", "OP-WB", "Stretch Waistband Attach", "SINGLE_NEEDLE_LOCKSTITCH", "A", "1.35"},
+		{"OVERLOCK", "OP-OLK", "Side Seam, Inseam & Rise Overlock", "OVERLOCK_4_THREAD", "B", "1.10"},
+		{"SERGE", "OP-SRG", "Seam Serge & Open Press Prep", "OVERLOCK_4_THREAD", "B", "0.95"},
+		{"BLINDSTITCH", "OP-HEM", "Bottom Hem Blindstitch", "FLATLOCK_INTERLOCK", "B", "0.75"},
+		{"BARTACK", "OP-BTK", "Pocket, Fly & Belt Loop Bartacks", "BARTACK", "B", "0.85"},
+		{"BUTTONHOLE", "OP-BH", "Keyhole Buttonhole", "BUTTONHOLE_INDEXER", "B", "0.35"},
+		{"BUTTON", "OP-BTN", "X-Lock Button Sew", "BUTTON_SEWER", "B", "0.35"},
+		{"PRESS", "OP-PRS", "Final Crease & Steam Press", "GRAVITY_STEAM_PRESS", "B", "0.90"},
+	}
+	seenOp := map[string]bool{}
+	for _, h := range hints {
+		seenOp[h.OperationCode] = true
+	}
+	for _, r := range rules {
+		if strings.Contains(bomText, r.needle) && !seenOp[r.code] {
+			seenOp[r.code] = true
+			hints = append(hints, buyerPreOBHint{
+				OperationCode: r.code,
+				OperationName: r.name,
+				MachineClass:  r.machine,
+				SkillGrade:    r.grade,
+				DefaultSAM:    r.sam,
+				SourceNote:    "Detected in Tech Pack construction spec (verify with IE)",
+			})
+		}
+	}
+	return hints
 }
