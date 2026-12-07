@@ -394,7 +394,7 @@ function applyOption(i, forceFresh=false){
   const tpHints=(techHints||[]).map(h=>({...h,_role:'TECH_PACK'}));
   const hints=[...poHints,...tpHints];
   const byMaterial=new Map();
-  const poCodeTokens=new Set(poHints.map(h=>(h.suggested_code||'').toUpperCase().replace(/[^A-Z0-9]/g,'')).filter(t=>t.length>=5));
+  const poCodeTokens=new Set(poHints.map(h=>(h.suggested_code||'').toUpperCase().replace(/[^A-Z0-9]/g,'')).filter(t=>t.length>=5 && /\d/.test(t)));
   bomList=[];
   for(const h of hints){
    const code=(h.suggested_code||suggestMaterialCode(h.component)||'').trim();
@@ -476,6 +476,7 @@ function applyOption(i, forceFresh=false){
   report('stage-message',`Loaded saved draft ${dbDraft.intake_id} from database. No need to re-enter unless making changes.`);
  }else if(!localDraft){
   $('result').hidden=true;
+  report('stage-message','No stock, purchasing, or production records will change.');
  }
  clearConflictBanner();
  renderOrderSummary();

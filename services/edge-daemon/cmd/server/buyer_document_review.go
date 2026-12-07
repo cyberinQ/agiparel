@@ -1635,10 +1635,14 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 			"Tech Pack contains superseded (DNU) measurement table",
 			"Ignore any *_DNU graded spec page and verify measurements against the latest active spec table before cutting or sampling.")
 	}
-	if strings.Contains(bomText, "DEVELOPMENT SPEC") || strings.Contains(bomText, "MEASUREMENT SET HAS NO FIT SAMPLES") {
+	if strings.Contains(bomText, "DEVELOPMENT SPEC") {
 		add("SPEC_DEVELOPMENT_ONLY", "BLOCKER", "SPEC",
-			"Tech Pack is Development Spec (In Work / No Fit Samples)",
+			"Tech Pack is Development Spec (In Work)",
 			"Lock approved Production Spec & Fit Sample sign-off with buyer before bulk fabric release or quote confirmation.")
+	} else if strings.Contains(bomText, "MEASUREMENT SET HAS NO FIT SAMPLES") {
+		add("SPEC_NO_FIT_SAMPLES", "WARN", "SPEC",
+			"Tech Pack measurement set has no fit samples attached",
+			"Confirm latest approved Fit / PP sample sign-off with buyer before releasing bulk cutting.")
 	}
 	if cutNote := extractFirstMatch(joinSegmentText(bom.Segments), `(?im)([^\n]*USE\s+AFTER\s+PO#[^\n]+)`); cutNote != "" {
 		add("PO_CUTOFF_TRIM_SWITCH", "WARN", "BOM",
@@ -1678,6 +1682,7 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 	}
 
 	if len(opts) > 0 && len(techHints) > 0 {
+		bomFlat := strings.Join(strings.Fields(bomText), " ")
 		missing := []string{}
 		for _, sk := range opts[0].SKUs {
 			cNorm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(sk.Color), "_", " "))
@@ -1698,7 +1703,7 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 					probe = strings.Join(parts[1:], " ")
 				}
 			}
-			if probe != "" && !strings.Contains(bomText, probe) {
+			if probe != "" && !strings.Contains(bomFlat, probe) {
 				found := false
 				for _, m := range missing {
 					if m == probe {
