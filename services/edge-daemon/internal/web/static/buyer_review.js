@@ -29,7 +29,7 @@ function saveLastSelection(data){
  try{window.localStorage.setItem(LAST_SEL_KEY,JSON.stringify({...data,saved_at:Date.now()}));}catch{}
 }
 function workDraftKey(poDoc,bomDoc,poNum){
- return `agiparel:buyer-review:workdraft:v1:${poDoc||''}:${bomDoc||''}:${String(poNum||'').trim()}`;
+ return `agiparel:buyer-review:workdraft:v2:${poDoc||''}:${bomDoc||''}:${String(poNum||'').trim()}`;
 }
 function readWorkDraft(poDoc,bomDoc,poNum){
  if(typeof window==='undefined'||!window.localStorage)return null;
@@ -204,12 +204,13 @@ async function loadSources(){
 const input=(value,cls,placeholder='')=>{const n=elt('input',cls);n.value=value??'';n.placeholder=placeholder;return n};
 function cell(row,node,label){const td=elt('td','',undefined,row);if(label)td.dataset.label=label;td.append(node);return td}
 
-function describeOrigin(type, ordinal){
+function describeOrigin(type, ordinal, sourceRole=''){
  const n=Number(ordinal)||0;
- const role=type==='sku'?'PO File':'Tech Pack';
- const srcObj=type==='sku'?preview?.po_source:preview?.bom_source;
+ const isPO=(type==='sku'||sourceRole==='PO');
+ const role=isPO?'PO File':'Tech Pack';
+ const srcObj=isPO?preview?.po_source:preview?.bom_source;
  const fname=srcObj?.filename||role;
- if(!n)return {label:'Manual Entry',title:'Entered or modified manually by reviewer',href:`/documents?document=${encodeURIComponent(type==='sku'?$('po-source').value:$('bom-source').value)}`};
+ if(!n)return {label:'Manual Entry',title:'Entered or modified manually by reviewer',href:`/documents?document=${encodeURIComponent(isPO?$('po-source').value:$('bom-source').value)}`};
  const seg=(srcObj?.segments||[]).find(s=>Number(s.ordinal)===n);
  let locText=`Section #${n}`;
  if(seg?.locator){
@@ -219,7 +220,7 @@ function describeOrigin(type, ordinal){
   else if(loc.row)locText=`Row ${loc.row}`;
   else if(loc.line)locText=`Line ${loc.line}`;
  }
- const docId=type==='sku'?$('po-source').value:$('bom-source').value;
+ const docId=isPO?$('po-source').value:$('bom-source').value;
  return {
   label:`${role} · ${locText} ↗`,
   title:`Extracted from ${fname} (${locText}, segment #${n})`,
@@ -254,12 +255,13 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   assignBtn.title='Assign deterministic Style-Color-Size barcode identifier when UPC is not printed in PO';
   const syncUpcBtn=()=>{assignBtn.hidden=Boolean(upcInput.value.trim())};
   upcInput.addEventListener('input',syncUpcBtn);
-  assignBtn.addEventListener('click',()=>{upcInput.value=buildAutoUPC(r);syncUpcBtn();renderOrderSummary()});
+  assignBtn.addEventListener('click',()=>{upcInput.value=buildAutoUPC(r);syncUpcBtn();renderOrderSummary(true)});
   syncUpcBtn();
   cell(r,upcWrap,'UPC / Item Barcode');
  }
  else{
   r.dataset.styleCode=item.style_code||'';
+  r.dataset.sourceRole=item.source_role||'';
   field('material_sku',item.material_sku,'Code');
   const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');
   field('description',item.description||'','Brief material description (e.g. 189 GSM twill, 4-hole button)');
@@ -283,7 +285,7 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
  const initialOrd=Number(item.source_ordinal)||0;
  function setEvidenceLink(){
   const n=Number(ord.value)||0;
-  const info=describeOrigin(type,n);
+  const info=describeOrigin(type,n,r.dataset.sourceRole||'');
   src.href=info.href;
   src.textContent=info.label;
   src.title=info.title;
@@ -297,10 +299,10 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   }
  }
  ord.addEventListener('input',()=>setEvidenceLink());
- toggleManual.addEventListener('click',()=>{ord.value=Number(ord.value)>0?'0':String(initialOrd);setEvidenceLink();renderOrderSummary()});
+ toggleManual.addEventListener('click',()=>{ord.value=Number(ord.value)>0?'0':String(initialOrd);setEvidenceLink();renderOrderSummary(true)});
  setEvidenceLink();
  cell(r,provenance,'Document Origin');
- const remove=elt('button','remove','×');remove.type='button';remove.title='Remove this line';remove.setAttribute('aria-label',`Remove ${type==='sku'?'size':'material'} row`);remove.addEventListener('click',()=>{r.remove();renderOrderSummary()});cell(r,remove,'Remove');if(type==='material'){const code=r.querySelector('[data-field="material_sku"]');if(code.value.trim()&&!validMaterialSKU(code.value.trim()))offerMaterialCode(r,code)}return r;
+ const remove=elt('button','remove','×');remove.type='button';remove.title='Remove this line';remove.setAttribute('aria-label',`Remove ${type==='sku'?'size':'material'} row`);remove.addEventListener('click',()=>{r.remove();renderOrderSummary(true)});cell(r,remove,'Remove');if(type==='material'){const code=r.querySelector('[data-field="material_sku"]');if(code.value.trim()&&!validMaterialSKU(code.value.trim()))offerMaterialCode(r,code)}return r;
 }
 function assignMissingUPCs(){
  let assigned=0;
@@ -364,7 +366,12 @@ function mergeSavedSKUs(dbSKUs, pdfSKUs){
  const meta=new Map((pdfSKUs||[]).map(x=>[`${x.color}\u0000${x.size}`,x]));
  return (dbSKUs||[]).map(s=>{
   const m=meta.get(`${s.color}\u0000${s.size}`)||{};
-  return {...m,...s};
+  const merged={...m,...s};
+  if(m.pack_ratio && (!s.pack_ratio || (m.blister_ratio && !s.blister_ratio))){
+   merged.pack_ratio=m.pack_ratio;
+   merged.blister_ratio=m.blister_ratio;
+  }
+  return merged;
  });
 }
 function applyOption(i, forceFresh=false){
@@ -382,12 +389,28 @@ function applyOption(i, forceFresh=false){
  $('bom-rows').replaceChildren();
  let bomList=saved?.materials??localDraft?.materials??(dbDraft?.materials?.length?dbDraft.materials:materials.filter(m=>!m.style_code||m.style_code===item.style_code));
  if(!bomList.length){
-  const hints=[...(item.po_materials||[]),...techHints];
+  const noHangerOverride=reconciliationFlags.some(f=>f.code==='PO_OVERRIDE_NO_HANGER');
+  const poHints=(item.po_materials||[]).map(h=>({...h,_role:'PO'}));
+  const tpHints=(techHints||[]).map(h=>({...h,_role:'TECH_PACK'}));
+  const hints=[...poHints,...tpHints];
   const byMaterial=new Map();
+  const poCodeTokens=new Set(poHints.map(h=>(h.suggested_code||'').toUpperCase().replace(/[^A-Z0-9]/g,'')).filter(t=>t.length>=5));
   bomList=[];
   for(const h of hints){
    const code=(h.suggested_code||suggestMaterialCode(h.component)||'').trim();
    if(!code)continue;
+   const upperMeta=`${h.component||''} ${h.material_label||''} ${code}`.toUpperCase();
+   if(h._role==='TECH_PACK' && noHangerOverride && /(HANGER|SIZER\s*CLIP|SIZER_|PINCH\s+GRIP)/.test(upperMeta)){
+    continue;
+   }
+   if(h._role==='TECH_PACK'){
+    const compactText=upperMeta.replace(/[^A-Z0-9]/g,'');
+    let dupOfPO=false;
+    for(const tok of poCodeTokens){
+     if(compactText.includes(tok)){dupOfPO=true;break;}
+    }
+    if(dupOfPO)continue;
+   }
    const normComp=String(h.component||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
    const key=`${h.category}|${code}`.toUpperCase();
    const altKey=normComp?`${h.category}|COMP:${normComp}`:'';
@@ -406,7 +429,8 @@ function applyOption(i, forceFresh=false){
     supplier_name:suppHint,
     per_garment:'',
     uom:'',
-    source_ordinal:h.source_ordinal||0
+    source_ordinal:h.source_ordinal||0,
+    source_role:h._role
    };
    byMaterial.set(key,rowObj);
    if(altKey)byMaterial.set(altKey,rowObj);
@@ -417,8 +441,22 @@ function applyOption(i, forceFresh=false){
  if(!bomList.length)makeRow('material');
  $('review-note').value=saved?.review_note??localDraft?.review_note??dbDraft?.review_note??'';
  $('acknowledged').checked=saved?.acknowledged??localDraft?.acknowledged??false;
- if(localDraft)report('stage-message',`Restored unsaved local edits for PO ${item.po_number} from this browser. Click "Save draft order →" when ready to commit to PostgreSQL.`);
  $('result').querySelector?.('.reset-fresh-pdf-btn')?.remove();
+ if(localDraft){
+  $('result').hidden=false;
+  $('result-title').textContent=`${item.po_number} · Unsaved Browser Draft Restored`;
+  $('result-message').textContent=`Restored unsaved browser edits for PO ${item.po_number}. Click "Save draft order →" to commit, or reload fresh from the PDF below.`;
+  const resetLocalBtn=elt('button','secondary reset-fresh-pdf-btn',`Discard browser edits & reload fresh from PDF (${item.skus.length} lines)`,$('result'));
+  resetLocalBtn.type='button';
+  resetLocalBtn.style.marginTop='10px';
+  resetLocalBtn.addEventListener('click',()=>{
+   if(analyzedSources)clearWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number);
+   optionEdits.delete(i);
+   applyOption(i,true);
+   report('stage-message',`Reloaded ${item.skus.length} fresh SKU line(s) from PDF.`);
+  });
+  report('stage-message',`Restored unsaved local edits for PO ${item.po_number} from this browser. Click "Save draft order →" when ready to commit to PostgreSQL.`);
+ }
  if(dbDraft){
   const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
   const when=dbDraft.captured_at?new Date(dbDraft.captured_at).toLocaleString():'previously';
@@ -436,7 +474,7 @@ function applyOption(i, forceFresh=false){
    report('stage-message',`Reloaded ${item.skus.length} fresh SKU line(s) from PDF. Add/verify materials and save to supersede ${dbDraft.intake_id}.`);
   });
   report('stage-message',`Loaded saved draft ${dbDraft.intake_id} from database. No need to re-enter unless making changes.`);
- }else{
+ }else if(!localDraft){
   $('result').hidden=true;
  }
  clearConflictBanner();
@@ -597,7 +635,7 @@ function checkLiveColleagueConflict(){
  }
 }
 
-function renderOrderSummary(){
+function renderOrderSummary(dirty=false){
  const skus=readRows('sku-rows'),bom=readRows('bom-rows');
  let total=0n, valid=true;
  for(const row of skus){
@@ -634,7 +672,7 @@ function renderOrderSummary(){
  if(styleMismatches)flags.push(`${styleMismatches} material line(s) belong to another style`);
  if(!bom.some(m=>m.category==='FABRIC'))flags.push('No fabric requirement entered');
  $('order-checks').textContent=flags.length?`Before saving: ${flags.join(' · ')}.`:'Draft quantities still require buyer confirmation, revision and delivery checks before any commitment.';
- saveWorkDraft();
+ if(dirty)saveWorkDraft();
 }
 function renderReconciliationCard(){
  const host=$('multiple-po');
@@ -978,14 +1016,20 @@ function renderSizePivotMatrix(skus, details){
     rowCartons+=ctns;
     const startB=boxCursor, endB=boxCursor+ctns-1;
     boxCursor=endB+1;
-    const blistersPerCtn=blister>0&&cap%blister===0?(cap/blister):0;
     const isAssortedBlister=modeSel.value==='ASSORTED_PREPACK';
+    let effBlister=blister;
+    if(isAssortedBlister && baseSum>0 && cap>0 && cap%baseSum===0){
+     if(effBlister<=0 || (effBlister<baseSum && effBlister*baseSum===cap)){
+      effBlister=baseSum;
+     }
+    }
+    const blistersPerCtn=effBlister>0&&cap%effBlister===0?(cap/effBlister):0;
     groupSummaries.push(`${ctns.toLocaleString('en-US')} ctns @ ${cap} pcs/ctn (${startB.toLocaleString('en-US')}–${endB.toLocaleString('en-US')})`);
     const terms=[];
     for(const x of pos){
      const pcsInCtn=(x.q/gVal)*mult;
      let bagErr=false, sub='', bagsDisplay='—';
-     if(isAssortedBlister && blister>0 && blistersPerCtn>0){
+     if(isAssortedBlister && effBlister>0 && blistersPerCtn>0){
       bagErr=pcsInCtn%blistersPerCtn!==0;
       const perBlister=pcsInCtn/blistersPerCtn;
       if(bagErr){
@@ -995,29 +1039,29 @@ function renderSizePivotMatrix(skus, details){
       bagsDisplay=bagErr?'Uneven prepack':`${perBlister} pc × ${blistersPerCtn} prepacks`;
       terms.push(`${perBlister}/blister (Size ${x.sz})`);
      }else{
-      bagErr=blister>0 && pcsInCtn%blister!==0;
-      const bagsCount=(blister>0 && !bagErr)?(pcsInCtn/blister):0;
+      bagErr=effBlister>0 && pcsInCtn%effBlister!==0;
+      const bagsCount=(effBlister>0 && !bagErr)?(pcsInCtn/effBlister):0;
       if(bagErr){
-       inconsistencies.push(`${colorLabel} Size ${x.sz}: ${pcsInCtn} pcs/ctn is not divisible by ${blister} pcs per polybag/blister.`);
+       inconsistencies.push(`${colorLabel} Size ${x.sz}: ${pcsInCtn} pcs/ctn is not divisible by ${effBlister} pcs per polybag/blister.`);
       }
-      sub=blister>0
-       ?(bagErr?`${pcsInCtn}/${cap} pcs (≠${blister}p bag!)`:`${bagsCount}×${blister} pcs (${pcsInCtn}/${cap})`)
+      sub=effBlister>0
+       ?(bagErr?`${pcsInCtn}/${cap} pcs (≠${effBlister}p bag!)`:`${bagsCount}×${effBlister} pcs (${pcsInCtn}/${cap})`)
        :`${pcsInCtn}/${cap} pcs/ctn`;
-      bagsDisplay=blister>0?(bagErr?'Invalid':`${bagsCount} polybags × ${blister} pcs`):'—';
-      terms.push(blister>0&&!bagErr?`${bagsCount}×${blister} pcs (Size ${x.sz})`:`${pcsInCtn} pcs (Size ${x.sz})`);
+      bagsDisplay=effBlister>0?(bagErr?'Invalid':`${bagsCount} polybags × ${effBlister} pcs`):'—';
+      terms.push(effBlister>0&&!bagErr?`${bagsCount}×${effBlister} pcs (Size ${x.sz})`:`${pcsInCtn} pcs (Size ${x.sz})`);
      }
      cellMeta.set(x.sz,{sub,err:bagErr});
      editorRows.push({
       colorLabel, sz:x.sz, qty:x.q, idx:x.entry.idx,
-      pcsPerCtn:cap, pcsPerBlister:blister,
+      pcsPerCtn:cap, pcsPerBlister:effBlister,
       bagsDisplay,
       pcsDisplay:`${pcsInCtn} / ${cap} pcs`,
       err:bagErr
      });
     }
-    const totalBags=blister>0&&blistersPerCtn>0?(ctns*blistersPerCtn):0;
+    const totalBags=effBlister>0&&blistersPerCtn>0?(ctns*blistersPerCtn):0;
     const bagNote=blistersPerCtn>0
-     ?(isAssortedBlister?` · ${blistersPerCtn} assorted prepack blisters × ${blister} pcs (${totalBags.toLocaleString('en-US')} total blisters)`:` · ${blistersPerCtn} polybags × ${blister} pcs (${totalBags.toLocaleString('en-US')} total polybags/RFID stickers)`)
+     ?(isAssortedBlister?` · ${blistersPerCtn} assorted prepack blisters × ${effBlister} pcs (${totalBags.toLocaleString('en-US')} total blisters)`:` · ${blistersPerCtn} polybags × ${effBlister} pcs (${totalBags.toLocaleString('en-US')} total polybags/RFID stickers)`)
      :'';
     recipeLines.push(`${colorLabel} · Boxes ${startB.toLocaleString('en-US')}–${endB.toLocaleString('en-US')} (${ctns.toLocaleString('en-US')} ctns): ${terms.join(' + ')} = ${cap} pcs/ctn${bagNote}`);
    }else if(cap>0){
@@ -1051,7 +1095,7 @@ function renderSizePivotMatrix(skus, details){
    inp.addEventListener('change',()=>{
     const targetRow=$('sku-rows').querySelectorAll('tr')[entry.idx];
     const qField=targetRow?.querySelector('[data-field="quantity"]');
-    if(qField){qField.value=inp.value.trim();renderOrderSummary();}
+    if(qField){qField.value=inp.value.trim();renderOrderSummary(true);}
    });
    const meta=cellMeta.get(sz);
    if(meta){
@@ -1114,7 +1158,7 @@ function renderSizePivotMatrix(skus, details){
     const targetRow=$('sku-rows').querySelectorAll('tr')[er.idx];
     if(targetRow){
      targetRow.dataset.packRatio=formatPackSpec(cInp.value, bInp.value);
-     renderOrderSummary();
+     renderOrderSummary(true);
     }
    };
    cInp.addEventListener('change',onFormulaChange);
@@ -1373,12 +1417,12 @@ $('style-code').addEventListener('change',()=>{renderOrderSummary();renderTechPa
 $('acknowledged').addEventListener('change',()=>{if($('acknowledged').checked)checkLiveColleagueConflict();saveWorkDraft();});
 $('review-note').addEventListener('input',saveWorkDraft);
 $('po-number').addEventListener('input',saveWorkDraft);
-$('add-sku').addEventListener('click',()=>{makeRow('sku');renderOrderSummary()});
+$('add-sku').addEventListener('click',()=>{makeRow('sku');renderOrderSummary(true)});
 $('review').addEventListener('click',e=>{if(e.target?.id==='assign-upcs')assignMissingUPCs()});
-$('add-material').addEventListener('click',()=>{makeRow('material');renderOrderSummary()});
+$('add-material').addEventListener('click',()=>{makeRow('material');renderOrderSummary(true)});
 $('confirm-all-codes')?.addEventListener('click',confirmAllSuggestedCodes);
-$('review').addEventListener('input',e=>{if(e.target?.dataset?.field)renderOrderSummary()});
-$('review').addEventListener('change',e=>{if(e.target?.dataset?.field)renderOrderSummary()});
+$('review').addEventListener('input',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
+$('review').addEventListener('change',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
 if(typeof document.addEventListener==='function'){
  document.addEventListener('agiparel:po-context-changed',e=>{
   const d=e.detail;

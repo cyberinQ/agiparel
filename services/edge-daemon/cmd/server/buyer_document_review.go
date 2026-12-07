@@ -1448,32 +1448,32 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		CustomerPONo:    poNum,
 		ProjectNo:       styleCode,
 		BuyerStyleNo:    styleCode,
-		MaterialNo:      extractFirstMatch(text, `(?im)FABRIC\s+REFERENCE\s+NO\s*:\s*([A-Za-z0-9_-]+)`),
-		SupplierNo:      extractFirstMatch(text, `(?im)Supplier:\s*([A-Za-z0-9_-]+)`),
-		Customer:        extractFirstMatch(text, `(?im)(?:CUSTOMER|BUYER|BILL\s+TO|SOLD\s+TO)\s*:\s*([A-Z0-9][A-Z0-9 .,'&-]{2,60})`, `(?im)^\s*([A-Z][A-Z0-9 .,'&-]{2,40}(?:LLC|INC\.?|LTD\.?|CORP\.?))\s*$`),
-		Buyer:           extractFirstMatch(text, `(?im)ATTN:\s*([A-Z][A-Z .'-]{2,40})`),
-		VendorCode:      extractFirstMatch(text, `(?im)Supplier\s+Name:\s*([A-Z][A-Z0-9 .,'&-]{2,60})`),
-		GoodsSupplier:   extractFirstMatch(text, `(?im)(?:GOODS\s+SUPPLIER|MANUFACTURER|FACTORY\s+NAME)\s*[:#]\s*([^\n]+)`, `(?im)Supplier\s+Name:\s*([A-Z][A-Z0-9 .,'&-]{2,60})`),
-		CountryOfOrigin: extractFirstMatch(text, `(?im)(?:COUNTRY\s+OF\s+ORIGIN|ORIGIN\s+COUNTRY|MADE\s+IN|COO)\s*[:#]?\s*([A-Za-z][A-Za-z .'-]{1,40})`),
-		FactoryID:       extractFirstMatch(text, `(?im)Factory:\s*([A-Za-z0-9_-]+)`),
+		MaterialNo:      extractFirstMatch(text, `(?im)FABRIC\s+REFERENCE\s+NO\s*:[ \t]*([A-Za-z0-9_-]+)`),
+		SupplierNo:      extractFirstMatch(text, `(?im)Supplier\s*:[ \t]*([A-Za-z0-9_-]+)`),
+		Customer:        extractFirstMatch(text, `(?im)(?:CUSTOMER|BUYER|BILL\s+TO|SOLD\s+TO)\s*:[ \t]*([A-Z0-9][A-Z0-9 .,'&-]{2,60})`, `(?im)^\s*([A-Z][A-Z0-9 .,'&-]{2,45}(?:LLC|INC\.?|LTD\.?|CORP\.?))(?:\s{2,}|$)`),
+		Buyer:           extractFirstMatch(text, `(?im)ATTN\s*:[ \t]*([A-Z][A-Z .'-]{2,40})`),
+		VendorCode:      extractFirstMatch(text, `(?im)Supplier\s+Name\s*:[ \t]*([A-Z][A-Z0-9 .,'&-]{2,60})`),
+		GoodsSupplier:   extractFirstMatch(text, `(?im)(?:GOODS\s+SUPPLIER|MANUFACTURER|FACTORY\s+NAME)\s*[:#][ \t]*([^\n]+)`, `(?im)Factory\s*:[ \t]*[A-Za-z0-9_-]+\s*\n\s*([A-Z][A-Z0-9 .,'&-]{3,60})`, `(?im)Supplier\s+Name\s*:[ \t]*([A-Z][A-Z0-9 .,'&-]{2,60})`),
+		CountryOfOrigin: extractFirstMatch(text, `(?im)(?:COUNTRY\s+OF\s+ORIGIN|ORIGIN\s+COUNTRY|MADE\s+IN|COO)\s*[:#]?[ \t]*([A-Za-z][A-Za-z .'-]{1,40})`),
+		FactoryID:       extractFirstMatch(text, `(?im)Factory\s*:[ \t]*([A-Za-z0-9_-]+)`),
 		Season:          extractFirstMatch(text, `(?im)\b(SP20[0-9]{2}|FA20[0-9]{2}|SU20[0-9]{2}|HO20[0-9]{2})\b`),
 		UnitCost:        unitCost,
 		RetailPrice:     msrp,
 		TotalOrderValue: totalAmt,
 		TotalCases:      totalCases,
-		Warehouse:       extractFirstMatch(text, `(?im)Warehouse\s*\([^)]*\):\s*([^\n]+)`),
-		ExFactoryDate:   extractFirstMatch(text, `(?im)DELIVERY\s+DATE:\s*([0-9/-]+)`, `(?im)\b([0-9]{2}-[A-Za-z]{3}-20[0-9]{2})\b`),
-		Incoterms:       extractFirstMatch(text, `(?im)Inco\s*Terms:\s*([^\n]+)`),
+		Warehouse:       extractFirstMatch(text, `(?im)Warehouse\s*\([^)]*\)\s*:[ \t]*([^\n]+)`),
+		ExFactoryDate:   extractFirstMatch(text, `(?im)DELIVERY\s+DATE\s*:[ \t]*([0-9/-]+)`, `(?im)\b([0-9]{2}-[A-Za-z]{3}-20[0-9]{2})\b`),
+		Incoterms:       extractFirstMatch(text, `(?im)Inco\s*Terms\s*:[ \t]*([^\n]+)`),
 		ShipMode:        extractFirstMatch(text, `(?im)Ship\s+Via[^\n]*[\r\n]+[^\n]*\b(SEA|AIR|OCEAN)\b`),
-		PortOfExit:      extractFirstMatch(text, `(?im)FOB\s+Point\s+([A-Z0-9_-]+)`),
-		FabricSpec:      extractFirstMatch(text, `(?im)FABRIC\s+DETAILS:\s*([^\n/]+)`),
-		FabricContent:   extractFirstMatch(text, `(?im)FABRIC\s+CONTENT:\s*([^/\n]+)`),
-		FabricWeightGSM: extractFirstMatch(text, `(?im)FABRIC\s+WEIGHT:\s*([0-9]+\s*GSM)`),
+		PortOfExit:      extractFirstMatch(text, `(?im)FOB\s+Point[ \t]+([A-Z0-9_-]+)`),
+		FabricSpec:      extractFirstMatch(text, `(?im)FABRIC\s+DETAILS\s*:[ \t]*([^\n/]+)`),
+		FabricContent:   extractFirstMatch(text, `(?im)FABRIC\s+CONTENT\s*:[ \t]*([^/\n]+)`),
+		FabricWeightGSM: extractFirstMatch(text, `(?im)FABRIC\s+WEIGHT\s*:[ \t]*([0-9]+\s*GSM)`),
 		HTSCode:         htsCode,
 		Accessories: map[string]string{
-			"LABEL":   extractFirstMatch(text, `(?im)Label\s+Name:\s*([A-Za-z0-9 _-]+)`),
-			"BODY_NO": extractFirstMatch(text, `(?im)BODY\s+NUMBER:\s*([A-Za-z0-9_-]+)`),
-			"WASH":    extractFirstMatch(text, `(?im)WASH:\s*([^/\n]+)`),
+			"LABEL":   extractFirstMatch(text, `(?im)Label\s+Name\s*:[ \t]*([A-Za-z0-9 _-]+)`),
+			"BODY_NO": extractFirstMatch(text, `(?im)BODY\s+NUMBER\s*:[ \t]*([A-Za-z0-9_-]+)`),
+			"WASH":    extractFirstMatch(text, `(?im)WASH\s*:[ \t]*([^/\n]+)`),
 		},
 		PackingRules: []string{},
 	}
@@ -1686,8 +1686,17 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 			}
 			parts := strings.Fields(cNorm)
 			probe := cNorm
-			if len(parts) >= 2 && len(parts[0]) <= 4 {
-				probe = strings.Join(parts[1:], " ")
+			if len(parts) >= 2 && len(parts[0]) >= 2 && len(parts[0]) <= 4 {
+				allDigits := true
+				for _, ch := range parts[0] {
+					if ch < '0' || ch > '9' {
+						allDigits = false
+						break
+					}
+				}
+				if allDigits {
+					probe = strings.Join(parts[1:], " ")
+				}
 			}
 			if probe != "" && !strings.Contains(bomText, probe) {
 				found := false
