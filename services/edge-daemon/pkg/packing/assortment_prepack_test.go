@@ -91,3 +91,33 @@ func TestBuildPackingPlan_WalmartDualTierAndSolidRemainder(t *testing.T) {
 		t.Fatal("expected Size 42 remainder inconsistency on 3952 pcs @ 24/ctn")
 	}
 }
+
+func TestBuildPackingPlan_SolidDualTierNumbersSmallToBig(t *testing.T) {
+	// Deliberately pass out-of-order sizes across 24-pc and 48-pc tiers;
+	// SOLID numbering must order strictly small -> big: 30 (1-45), 32 (46-150), 34 (151-293), ..., 42 (932-1096)
+	plan, err := BuildPackingPlan(PlanRequest{
+		PONumber:    "4500458015",
+		Mode:        PackModeSolid,
+		BlisterMode: BlisterModeSolidSize,
+		SKUs: []SKUDemand{
+			{Color: "BLACK_SOOT", Size: "40", UPC: "U40", Qty: 5040, PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "BLACK_SOOT", Size: "30", UPC: "U30", Qty: 1080, PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "BLACK_SOOT", Size: "34", UPC: "U34", Qty: 6864, PcsPerCarton: 48, PcsPerBlister: 2},
+			{Color: "BLACK_SOOT", Size: "32", UPC: "U32", Qty: 2520, PcsPerCarton: 24, PcsPerBlister: 2},
+			{Color: "BLACK_SOOT", Size: "38", UPC: "U38", Qty: 9024, PcsPerCarton: 48, PcsPerBlister: 2},
+			{Color: "BLACK_SOOT", Size: "36", UPC: "U36", Qty: 11520, PcsPerCarton: 48, PcsPerBlister: 2},
+			{Color: "BLACK_SOOT", Size: "42", UPC: "U42", Qty: 3952, PcsPerCarton: 24, PcsPerBlister: 2},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if plan.TotalCartons != 1096 || plan.TotalPcs != 40000 {
+		t.Fatalf("expected 1096 cartons / 40000 pcs, got %d / %d", plan.TotalCartons, plan.TotalPcs)
+	}
+	if plan.Groups[0].StartBox != 1 || plan.Groups[0].EndBox != 45 ||
+		plan.Groups[1].StartBox != 46 || plan.Groups[1].EndBox != 150 ||
+		plan.Groups[2].StartBox != 151 || plan.Groups[2].EndBox != 293 {
+		t.Fatalf("expected small-to-big carton ranges (1-45, 46-150, 151-293), got %+v", plan.Groups[:3])
+	}
+}

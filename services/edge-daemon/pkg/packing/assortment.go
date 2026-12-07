@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -347,7 +349,22 @@ func BuildPackingPlan(req PlanRequest) (PackingPlan, error) {
 		if len(req.SKUs) == 0 {
 			return plan, errors.New("ERR_PACK_EMPTY_SKUS")
 		}
+		colorRank := map[string]int{}
 		for _, s := range req.SKUs {
+			c := strings.TrimSpace(s.Color)
+			if _, ok := colorRank[c]; !ok {
+				colorRank[c] = len(colorRank)
+			}
+		}
+		sortedSKUs := append([]SKUDemand(nil), req.SKUs...)
+		sort.SliceStable(sortedSKUs, func(i, j int) bool {
+			ci, cj := strings.TrimSpace(sortedSKUs[i].Color), strings.TrimSpace(sortedSKUs[j].Color)
+			if colorRank[ci] != colorRank[cj] {
+				return colorRank[ci] < colorRank[cj]
+			}
+			return compareSizeAsc(sortedSKUs[i].Size, sortedSKUs[j].Size)
+		})
+		for _, s := range sortedSKUs {
 			if s.Qty <= 0 {
 				continue
 			}
@@ -527,6 +544,47 @@ func solveAssortedPrepackGroup(
 	}
 	addGroup(label, PackModeAssortedPrepack, BlisterModeAssortedPrepack, cartons, slots, box, "", pcsPerBlister, false)
 	return nil
+}
+
+var apparelSizeOrder = map[string]int{
+	"XXXS": 1, "XXS": 2, "XS": 3, "S": 4, "M": 5, "L": 6, "XL": 7,
+	"XXL": 8, "2XL": 8, "XXXL": 9, "3XL": 9, "4XL": 10, "5XL": 11, "6XL": 12, "OS": 99,
+}
+
+func sizeSortTuple(raw string) (int, int, int, string) {
+	u := strings.ToUpper(strings.TrimSpace(raw))
+	if r, ok := apparelSizeOrder[u]; ok {
+		return 0, r, 0, u
+	}
+	parts := strings.FieldsFunc(u, func(r rune) bool { return r == '/' || r == 'X' || r == '-' || r == ' ' })
+	if len(parts) >= 1 {
+		p0 := strings.TrimRight(parts[0], "WLRT")
+		if n0, err := strconv.Atoi(p0); err == nil {
+			n1 := 0
+			if len(parts) >= 2 {
+				if v, err2 := strconv.Atoi(strings.TrimRight(parts[1], "WLRT")); err2 == nil {
+					n1 = v
+				}
+			}
+			return 1, n0, n1, u
+		}
+	}
+	return 2, 0, 0, u
+}
+
+func compareSizeAsc(a, b string) bool {
+	ak, a1, a2, as := sizeSortTuple(a)
+	bk, b1, b2, bs := sizeSortTuple(b)
+	if ak != bk {
+		return ak < bk
+	}
+	if a1 != b1 {
+		return a1 < b1
+	}
+	if a2 != b2 {
+		return a2 < b2
+	}
+	return as < bs
 }
 
 // RoundCBM rounds a cubic meter value to 4 decimal places for display.

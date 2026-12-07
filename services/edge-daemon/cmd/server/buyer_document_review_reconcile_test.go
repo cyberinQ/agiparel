@@ -35,7 +35,7 @@ SWBS9064 010 BC 30 30 2 760925528767 1,600`},
 
 func TestBuildBuyerReconciliationFlagsAndPreOBHints(t *testing.T) {
 	po := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Kind: "PAGE", Content: "FOLDED TABLE PROGRAM - NO HANGER\nALL SHADE BAND FROM PRODUCTION LOTS MUST BE SENT BEFORE MILL RELEASES"}}}
-	bom := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Kind: "PAGE", Content: "Development Spec\nGSpecs_27059_SL892_ST_NYG3_DNU\nRN 52469\nWHB-12HR PINCH GRIP HANGER\nBACK WELT POCKET\nBARTACK\nBUTTONHOLE\nFUSIBLE"}}}
+	bom := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Kind: "PAGE", Content: "Development Spec\nGSpecs_27059_SL892_ST_NYG3_DNU\nMUST USE RN 52469 ON ALL LABELING\nPINCH GRIP HANGER\nBACK WELT POCKET\nBARTACK\nBUTTONHOLE\nFUSIBLE"}}}
 	hints := []buyerBOMHint{{Component: "HANGER", MaterialLabel: "WHB-12HR 12 PINCH GRIP HANGER"}}
 
 	flags := buildBuyerReconciliationFlags(nil, hints, po, bom)

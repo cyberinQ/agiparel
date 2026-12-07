@@ -593,9 +593,27 @@
     if (!state.versionId) { $('carton-summary').textContent = 'Save costing draft first.'; return; }
     const defaultCap = Math.max(1, Number($('carton-pcs')?.value) || 24);
     const activeRows = readMatrix().filter(x => x.qty > 0);
+    const sizeRank = { XXXS: 1, XXS: 2, XS: 3, S: 4, M: 5, L: 6, XL: 7, XXL: 8, '2XL': 8, XXXL: 9, '3XL': 9, '4XL': 10, '5XL': 11, '6XL': 12, OS: 99 };
+    const sizeTuple = s => {
+      const u = String(s || '').trim().toUpperCase();
+      if (sizeRank[u]) return [0, sizeRank[u], 0, u];
+      const p = u.split(/[\/X\-\s]+/).filter(Boolean);
+      const n0 = p[0] ? Number(p[0].replace(/[WLRT]+$/, '')) : NaN;
+      if (Number.isFinite(n0)) {
+        const n1 = p[1] ? Number(p[1].replace(/[WLRT]+$/, '')) : 0;
+        return [1, n0, Number.isFinite(n1) ? n1 : 0, u];
+      }
+      return [2, 0, 0, u];
+    };
+    const cmpSize = (a, b) => {
+      const ta = sizeTuple(a), tb = sizeTuple(b);
+      for (let i = 0; i < 3; i++) if (ta[i] !== tb[i]) return ta[i] - tb[i];
+      return ta[3].localeCompare(tb[3]);
+    };
     const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) { const t = b; b = a % b; a = t; } return a; };
     const packMode = String(state.loadedOrderDetails?.packing_mode || '').toUpperCase();
     const groups = new Map();
+    if (packMode === 'SOLID') activeRows.sort((a, b) => a.colour === b.colour ? cmpSize(a.size, b.size) : 0);
     for (const x of activeRows) {
       const meta = state.loadedSKUMeta.get(`${x.colour.toUpperCase()}:${x.size.toUpperCase()}`) || {};
       const m = /^(\d{1,4})/.exec(String(meta.pack_ratio || ''));

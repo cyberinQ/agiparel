@@ -1483,7 +1483,16 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 	if pcsPerBlister, err := strconv.Atoi(extractFirstMatch(text, `(?im)\b[0-9]{1,2}\s*/\s*([0-9]{1,3})\s+PCS\s+PER\s+BLISTER\s+PACK\b`)); err == nil && pcsPerBlister > 0 {
 		d.PcsPerBlister = pcsPerBlister
 	}
-	if strings.Contains(upper, "PREPACK") || d.PcsPerBlister >= 6 {
+	hasMultiSKURatio := false
+	if len(skus) > 1 {
+		for _, sk := range skus {
+			if sk.BlisterRatio > 0 {
+				hasMultiSKURatio = true
+				break
+			}
+		}
+	}
+	if hasMultiSKURatio || strings.Contains(upper, "PREPACK") || strings.Contains(upper, "BLISTER PACK") {
 		d.PackingMode = "ASSORTED_PREPACK"
 		d.BlisterMode = "ASSORTED_PREPACK"
 	}
@@ -1610,11 +1619,11 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 		hangerCount := 0
 		for _, h := range techHints {
 			u := strings.ToUpper(h.Component + " " + h.MaterialLabel)
-			if strings.Contains(u, "HANGER") || strings.Contains(u, "SIZER CLIP") || strings.Contains(u, "WMLS17") || strings.Contains(u, "WHB-12HR") {
+			if strings.Contains(u, "HANGER") || strings.Contains(u, "SIZER CLIP") || strings.Contains(u, "SIZER_") {
 				hangerCount++
 			}
 		}
-		if hangerCount > 0 || strings.Contains(bomText, "PINCH GRIP HANGER") || strings.Contains(bomText, "WMLS17") {
+		if hangerCount > 0 || strings.Contains(bomText, "PINCH GRIP HANGER") || strings.Contains(bomText, "HANGER SIZER") {
 			add("PO_OVERRIDE_NO_HANGER", "WARN", "PACKAGING",
 				"PO overrides Tech Pack: Folded Table Program (No Hanger)",
 				fmt.Sprintf("PO specifies NO HANGER / Folded packing; exclude %d Tech Pack hanger/sizer clip item(s) from BOM & costing.", hangerCount))
@@ -1647,20 +1656,20 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 			"Mill shade-band approval required before fabric release",
 			"Submit production lot shade bands to buyer Design/Merchandising before mill dispatches bulk fabric to factory.")
 	}
-	if strings.Contains(bomText, "RN 52469") {
+	if rn := extractFirstMatch(bomText, `(?i)MUST\s+USE\s+RN\s*#?\s*([0-9]{4,8})`); rn != "" {
 		add("MANDATORY_PRIVATE_BRAND_RN", "INFO", "COMPLIANCE",
-			"Mandatory Walmart RN 52469 labeling",
-			"All private-brand care/content artwork must carry RN 52469 (supplier RN prohibited).")
+			fmt.Sprintf("Mandatory buyer RN %s labeling", rn),
+			fmt.Sprintf("All private-brand care/content artwork must carry buyer RN %s (supplier RN prohibited).", rn))
 	}
 	if strings.Contains(bomText, "ASTM F-963") {
 		add("ZIPPER_TORQUE_TEST", "INFO", "COMPLIANCE",
 			"ASTM F-963 zipper torque test required (4 lbs / 10s)",
 			"Include lab testing cost & turnaround buffer in FR-4 Other Costs and Sampling TNA.")
 	}
-	if strings.Contains(bomText, "CONTINUE WITH THAT SAME LAB FOR THE 12 MONTH PERIOD") {
+	if strings.Contains(bomText, "CONTINUE WITH THAT SAME LAB") || strings.Contains(bomText, "MUST OCCUR IN THE SAME FACILITY") {
 		add("SINGLE_LAB_12M_LOCK", "INFO", "COMPLIANCE",
-			"12-month single 3rd-party test lab lock (BV / CTL)",
-			"Once a nominated lab is selected for MAP/PP testing, all production and retest samples must stay at the same lab.")
+			"Single 3rd-party test lab lock-in",
+			"Once a nominated lab is selected for initial/PP testing, all subsequent production and retest samples must stay at the same facility.")
 	}
 	if strings.Contains(bomText, "9 LOOPS") || strings.Contains(bomText, "9-LOOPS") {
 		add("SIZE_DEPENDENT_BELT_LOOPS", "INFO", "SPEC",
