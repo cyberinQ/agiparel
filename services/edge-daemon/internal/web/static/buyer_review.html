@@ -26,7 +26,15 @@
   <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded files…</p>
  </section>
  <section class="panel" id="review" aria-labelledby="review-title" hidden>
-  <div class="section-heading"><div><h2 id="review-title">Check order details</h2><p class="support">Fix anything that is missing or wrong.</p></div><span class="hold-label">PROPOSED · HOLD</span></div>
+  <div class="section-heading"><div><h2 id="review-title">Check order details</h2><p class="support">Work one step at a time and save WIP progress whenever you pause.</p></div><div class="actions" style="margin:0;"><button class="secondary" type="button" id="save-wip-btn">Save Progress (WIP)</button><span class="hold-label">PROPOSED · HOLD</span></div></div>
+  <div id="mod02-step-bar" class="mod02-step-bar" role="tablist" aria-label="Buyer order review steps" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px;padding:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
+    <button type="button" class="secondary mod02-step-btn active" data-mod02-step="1" role="tab" aria-selected="true">1 · Spec &amp; Alerts</button>
+    <button type="button" class="secondary mod02-step-btn" data-mod02-step="2" role="tab" aria-selected="false">2 · Matrix &amp; Packing</button>
+    <button type="button" class="secondary mod02-step-btn" data-mod02-step="3" role="tab" aria-selected="false">3 · Cloth &amp; Trims (BOM)</button>
+    <button type="button" class="secondary mod02-step-btn" data-mod02-step="4" role="tab" aria-selected="false">4 · Pre-OB &amp; Final Save</button>
+    <button type="button" class="secondary mod02-step-btn" data-mod02-step="all" role="tab" aria-selected="false">Show All</button>
+    <span id="wip-save-status" class="message" style="margin:0 0 0 auto;font-size:12px;"></span>
+  </div>
   <div id="coverage" class="coverage" role="status"></div><div id="order-summary" class="order-summary" role="status" aria-live="polite">No order quantity checked.</div><p id="order-checks" class="support">Drafts are not approvals.</p><div id="issues" class="issues" role="alert" hidden></div>
   <div class="select-grid"><label>PO number<input id="po-number" maxlength="64" placeholder="Buyer PO number"></label><label>Style number<input id="style-code" maxlength="64" placeholder="Style or design code"></label></div>
   <div id="multiple-po" class="multiple-po" hidden><label>We found more than one order. Choose one to check.<select id="po-choice"></select></label></div>

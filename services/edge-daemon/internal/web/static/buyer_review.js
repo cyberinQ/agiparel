@@ -17,7 +17,7 @@ const api=async(url,opts={})=>{
  return r.json();
 };
 let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
-let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='';
+let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={};
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
 function readLastSelection(){
@@ -40,11 +40,14 @@ function saveWorkDraft(){
  const poNum=$('po-number').value.trim();
  if(!poNum)return;
  try{
+  const packMode=$('multiple-po')?.querySelector('.po-pivot-card')?.dataset?.packMode||'';
   const draftObj={
    po_number:poNum,
    style_code:$('style-code').value.trim(),
+   packing_mode:packMode,
    skus:readRows('sku-rows'),
    materials:readRows('bom-rows'),
+   resolutions:anomalyResolutions,
    review_note:$('review-note').value,
    acknowledged:$('acknowledged').checked,
    saved_at:Date.now()
@@ -61,16 +64,145 @@ function syncDownstreamLinks(intakeId){
  if(cs)cs.href=`/costing?intake=${encodeURIComponent(intakeId)}`;
 }
 let workDraftTimer=null;
-function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload){
- if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return;
+function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
+ if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return Promise.resolve(null);
  if(workDraftTimer)clearTimeout(workDraftTimer);
- workDraftTimer=setTimeout(()=>{
-  fetch('/api/v1/buyer-review/work-draft',{
-   method:'PUT',credentials:'same-origin',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
-  }).catch(()=>{});
- },600);
+ const run=()=>fetch('/api/v1/buyer-review/work-draft',{
+  method:'PUT',credentials:'same-origin',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
+ }).then(r=>r.ok?r.json():null).catch(()=>null);
+ if(immediate)return run();
+ workDraftTimer=setTimeout(()=>{void run();},600);
+ return Promise.resolve(null);
+}
+async function loadServerWorkDraft(poDoc,bomDoc,poNum){
+ if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return null;
+ try{
+  const q=`po_document_id=${encodeURIComponent(poDoc)}&bom_document_id=${encodeURIComponent(bomDoc)}&po_number=${encodeURIComponent(poNum)}`;
+  const r=await fetch('/api/v1/buyer-review/work-draft?'+q,{credentials:'same-origin',cache:'no-store'});
+  if(!r.ok)return null;
+  const d=await r.json();
+  return d?.draft||null;
+ }catch{return null;}
+}
+function evaluateAnomalyResponse(anomaly, action, buyerRef, note){
+ const cleanRef=String(buyerRef||'').trim();
+ const cleanNote=String(note||'').trim();
+ const sev=String(anomaly.severity||'WARN').toUpperCase();
+ const strictPrepack=reconciliationFlags.some(f=>f.code==='ZERO_BROKEN_PREPACK_POLICY');
+ if(anomaly.kind==='PACKING'){
+  if(action==='WAIVE_WITH_BUYER_REF'){
+   if(cleanRef.length<3)return {ok:false,reason:'Re-arguing: a packing/carton inconsistency cannot be waived without a Buyer Email/Amendment Ref (min 3 chars).'};
+   if(cleanNote.length<15)return {ok:false,reason:'Re-arguing: explain the exact buyer-approved carton adjustment or partial-carton agreement (min 15 chars).'};
+   if(strictPrepack && !/(WAIV|APPROV|AMEND|SHIFT|ALLOW|ACCEPT)/i.test(cleanNote)){
+    return {ok:false,reason:'Re-arguing: PO enforces NO BROKEN PREPACKS. State explicit buyer approval/waiver or fix the SKU quantities in Step 2.'};
+   }
+   return {ok:true,status:'ACCEPTED',summary:`Buyer waiver (${cleanRef}) accepted`};
+  }
+  if(action==='FIX_APPLIED'){
+   return {ok:false,reason:'Re-arguing: this packing inconsistency is still active in the matrix. Edit the quantity or packing formula above until the math reconciles.'};
+  }
+ }
+ if(sev==='BLOCKER'){
+  if(action==='BUYER_APPROVED_REF' && cleanRef.length<3)return {ok:false,reason:'Re-arguing: a BLOCKER requires a Buyer Approval Reference # (or choose Hold Before Cutting).'};
+  if(cleanNote.length<12)return {ok:false,reason:'Re-arguing: provide a clear justification or pre-cut hold owner/date (min 12 chars).'};
+  return {ok:true,status:'ACCEPTED',summary:action==='HOLD_PRE_CUT'?`Pre-cut hold logged`:`Approved ref ${cleanRef}`};
+ }
+ if(cleanNote.length<10)return {ok:false,reason:'Re-arguing: enter at least 10 characters explaining how this item was checked or resolved.'};
+ return {ok:true,status:'ACCEPTED',summary:cleanRef?`Resolved (${cleanRef})`:'Resolved & logged'};
+}
+function mountAnomalyResponder(parent, anomaly){
+ const key=anomaly.key;
+ const existing=anomalyResolutions[key]||null;
+ const wrap=elt('div','anomaly-resolve-box',undefined,parent);
+ wrap.style.cssText='margin-top:6px;padding:7px 10px;background:#fff;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;';
+ const top=elt('div','',undefined,wrap);
+ top.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;';
+ const statusEl=elt('span','',existing&&existing.status==='ACCEPTED'?`✓ ${existing.summary} — "${existing.note}"`:'Open — click Respond to justify or log buyer waiver',top);
+ statusEl.style.color=existing&&existing.status==='ACCEPTED'?'#166534':'#475569';
+ statusEl.style.fontWeight=existing&&existing.status==='ACCEPTED'?'700':'500';
+ const toggleBtn=elt('button','secondary',existing&&existing.status==='ACCEPTED'?'Edit response':'Respond / Justify',top);
+ toggleBtn.type='button';toggleBtn.style.cssText='padding:3px 9px;min-height:28px;font-size:11px;';
+ const form=elt('div','',undefined,wrap);
+ form.hidden=true;
+ form.style.cssText='margin-top:8px;display:grid;gap:6px;';
+ const actSel=elt('select','',undefined,form);
+ actSel.style.cssText='min-height:30px;padding:4px 6px;font-size:12px;';
+ const opts=anomaly.kind==='PACKING'
+  ?[['WAIVE_WITH_BUYER_REF','Log Buyer Waiver / Partial Carton Approval'],['FIX_APPLIED','I fixed the matrix math']]
+  :[['BUYER_APPROVED_REF','Buyer Approved / Confirmed (enter ref)'],['HOLD_PRE_CUT','Keep as Pre-Cut Hold (log owner/target)'],['EXCLUDED_ALIGNED','Excluded / Aligned with PO']];
+ for(const [v,l] of opts)opt(actSel,v,l);
+ if(existing?.action)actSel.value=existing.action;
+ const refInp=input(existing?.buyer_ref||'','','Buyer Email / Amendment Ref (optional for holds, required for waivers)');
+ refInp.style.cssText='min-height:30px;padding:4px 8px;font-size:12px;';
+ form.append(refInp);
+ const noteInp=elt('textarea','',undefined,form);
+ noteInp.rows=2;noteInp.maxLength=400;noteInp.value=existing?.note||'';
+ noteInp.placeholder='Explain fix, buyer confirmation, or pre-cut hold plan…';
+ noteInp.style.cssText='padding:6px 8px;font-size:12px;width:100%;';
+ form.append(noteInp);
+ const fb=elt('div','',undefined,form);
+ fb.style.cssText='font-size:12px;font-weight:600;';
+ const submitRow=elt('div','',undefined,form);
+ submitRow.style.cssText='display:flex;gap:8px;';
+ const saveBtn=elt('button','primary','Submit Response',submitRow);
+ saveBtn.type='button';saveBtn.style.cssText='padding:4px 10px;min-height:30px;font-size:12px;';
+ saveBtn.addEventListener('click',()=>{
+  const check=evaluateAnomalyResponse(anomaly,actSel.value,refInp.value,noteInp.value);
+  if(!check.ok){
+   fb.textContent=check.reason;fb.style.color='#b91c1c';
+   return;
+  }
+  anomalyResolutions[key]={code:anomaly.code,action:actSel.value,buyer_ref:refInp.value.trim(),note:noteInp.value.trim(),status:'ACCEPTED',summary:check.summary,resolved_at:new Date().toISOString()};
+  fb.textContent='Accepted and saved to WIP.';fb.style.color='#166534';
+  statusEl.textContent=`✓ ${check.summary} — "${noteInp.value.trim()}"`;
+  statusEl.style.color='#166534';statusEl.style.fontWeight='700';
+  toggleBtn.textContent='Edit response';
+  form.hidden=true;
+  saveWorkDraft();
+ });
+ toggleBtn.addEventListener('click',()=>{form.hidden=!form.hidden;if(!form.hidden)noteInp.focus();});
+}
+function applyMod02Step(step){
+ activeMod02Step=step||'1';
+ const bar=$('mod02-step-bar');
+ if(bar){
+  bar.querySelectorAll('.mod02-step-btn').forEach(b=>{
+   const on=b.dataset.mod02Step===activeMod02Step;
+   b.classList.toggle('active',on);
+   b.setAttribute('aria-selected',String(on));
+   b.style.background=on?'#1e293b':'';
+   b.style.color=on?'#fff':'';
+  });
+ }
+ const showAll=activeMod02Step==='all';
+ const setVis=(node,vis)=>{if(node)node.style.display=vis?'':'none';};
+ const host=$('multiple-po');
+ if(host){
+  setVis(host.querySelector('.po-reconcile-card'),showAll||activeMod02Step==='1');
+  setVis(host.querySelector('.po-details-card'),showAll||activeMod02Step==='1');
+  setVis(host.querySelector('.po-drawings-card'),showAll||activeMod02Step==='1');
+  setVis(host.querySelector('.po-pivot-card'),showAll||activeMod02Step==='2');
+  setVis(host.querySelector('.po-preob-card'),showAll||activeMod02Step==='4');
+ }
+ const skuTbl=$('sku-rows')?.closest('.scroll');
+ setVis(skuTbl?.previousElementSibling,showAll||activeMod02Step==='2');
+ setVis(skuTbl,showAll||activeMod02Step==='2');
+ const bomTbl=$('bom-rows')?.closest('.scroll');
+ const bomSupport=bomTbl?.previousElementSibling;
+ const bomHead=bomSupport?.previousElementSibling;
+ setVis(bomHead,showAll||activeMod02Step==='3');
+ setVis(bomSupport,showAll||activeMod02Step==='3');
+ setVis(bomTbl,showAll||activeMod02Step==='3');
+ setVis($('techpack-workbench'),showAll||activeMod02Step==='3');
+ const noteEl=$('review-note')?.closest('label');
+ const ackEl=$('acknowledged')?.closest('label');
+ const stageRow=$('stage')?.parentElement;
+ setVis(noteEl,showAll||activeMod02Step==='4');
+ setVis(ackEl,showAll||activeMod02Step==='4');
+ setVis(stageRow,showAll||activeMod02Step==='4');
+ setVis($('stage-message'),showAll||activeMod02Step==='4');
 }
 function clearWorkDraft(poDoc,bomDoc,poNum){
  if(typeof window==='undefined'||!window.localStorage)return;
@@ -381,6 +513,21 @@ function applyOption(i, forceFresh=false){
  const dbDraft=(!saved&&!localDraft&&!forceFresh)?existingDrafts.find(d=>d.po_number===item.po_number):null;
  selectedOption=i;
  confirmedSupersedeDigest=saved?.supersede_digest??'';
+ anomalyResolutions={...(localDraft?.resolutions||{})};
+ if(localDraft?.packing_mode && item.details){item.details.packing_mode=localDraft.packing_mode;}
+ if(!saved&&!localDraft&&!dbDraft&&!forceFresh&&analyzedSources){
+  const reqEpoch=analysisEpoch;
+  void loadServerWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number).then(srv=>{
+   if(!srv||!srv.payload||reqEpoch!==analysisEpoch||selectedOption!==i)return;
+   const p=srv.payload;
+   if(Array.isArray(p.skus)&&p.skus.length){
+    window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,item.po_number),JSON.stringify(p));
+    applyOption(i,false);
+    const st=$('wip-save-status');
+    if(st)st.textContent=`Restored server WIP (${srv.updated_by||'manager'} · ${new Date(srv.updated_at).toLocaleTimeString()})`;
+   }
+  });
+ }
  $('po-number').value=saved?.po_number??localDraft?.po_number??dbDraft?.po_number??item.po_number;
  $('style-code').value=saved?.style_code??localDraft?.style_code??dbDraft?.style_code??item.style_code;
  $('sku-rows').replaceChildren();
@@ -666,6 +813,7 @@ function renderOrderSummary(dirty=false){
  renderDrawingsCard();
  renderOrderDetailsCard(details);
  renderSizePivotMatrix(skus, details);
+ applyMod02Step(activeMod02Step);
  checkLiveColleagueConflict();
  const flags=[];
  if(missingUpc)flags.push(`${missingUpc} size line(s) have no UPC in PO (use "Assign missing UPCs / SKU IDs" or enter buyer GTIN)`);
@@ -690,9 +838,11 @@ function renderReconciliationCard(){
  ul.style.cssText='margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.6;';
  for(const f of reconciliationFlags){
   const li=elt('li','',undefined,ul);
+  li.style.marginBottom='8px';
   const badge=f.severity==='BLOCKER'?'STOP BLOCKER':f.severity==='WARN'?'WARN':'RULE';
   elt('strong','',`[${badge} · ${f.category}] ${f.title}: `,li);
   elt('span','',f.detail,li);
+  mountAnomalyResponder(li,{key:`RECON:${f.code}`,code:f.code,severity:f.severity,kind:'RECONCILIATION'});
  }
 }
 function renderPreOBCard(){
@@ -1191,7 +1341,11 @@ function renderSizePivotMatrix(skus, details){
   elt('strong','',`🚩 Packing Formula Inconsistency (${inconsistencies.length} issue${inconsistencies.length===1?'':'s'}):`,flag);
   const ul=elt('ul','',undefined,flag);
   ul.style.cssText='margin:6px 0 0;padding-left:18px;';
-  for(const msg of inconsistencies)elt('li','',msg,ul);
+  inconsistencies.forEach((msg,idx)=>{
+   const li=elt('li','',msg,ul);
+   li.style.marginBottom='6px';
+   mountAnomalyResponder(li,{key:`PACK:${idx}:${msg.slice(0,48)}`,code:'PACKING_INCONSISTENCY',severity:'BLOCKER',kind:'PACKING'});
+  });
  }
 }
 function renderTechPackHints(){
@@ -1433,5 +1587,34 @@ if(typeof document.addEventListener==='function'){
   }
  });
 }
+document.getElementById?.('mod02-step-bar')?.addEventListener?.('click',e=>{
+ const btn=e.target?.closest?.('.mod02-step-btn');
+ if(btn?.dataset?.mod02Step)applyMod02Step(btn.dataset.mod02Step);
+});
+document.getElementById?.('save-wip-btn')?.addEventListener?.('click',async()=>{
+ if(!analyzedSources){report('stage-message','Read order details first before saving WIP.',true);return;}
+ const poNum=$('po-number').value.trim();
+ if(!poNum){report('stage-message','Enter a PO number before saving WIP.',true);return;}
+ const btn=$('save-wip-btn');btn.disabled=true;
+ const packMode=$('multiple-po')?.querySelector('.po-pivot-card')?.dataset?.packMode||'';
+ const draftObj={
+  po_number:poNum,
+  style_code:$('style-code').value.trim(),
+  packing_mode:packMode,
+  skus:readRows('sku-rows'),
+  materials:readRows('bom-rows'),
+  resolutions:anomalyResolutions,
+  review_note:$('review-note').value,
+  acknowledged:$('acknowledged').checked,
+  saved_at:Date.now()
+ };
+ try{window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,poNum),JSON.stringify(draftObj));}catch{}
+ const res=await syncWorkDraftToServer(analyzedSources.po,analyzedSources.bom,poNum,draftObj,true);
+ btn.disabled=false;
+ const st=$('wip-save-status');
+ const msg=res&&res.saved?`WIP saved to PostgreSQL (${new Date().toLocaleTimeString()})`:'WIP saved in browser (server sync pending)';
+ if(st)st.textContent=msg;
+ report('stage-message',msg);
+});
 $('stage').addEventListener('click',()=>void stage());void loadSources();
 })();
