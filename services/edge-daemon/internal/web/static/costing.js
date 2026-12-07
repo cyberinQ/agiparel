@@ -11,7 +11,7 @@
   $('tent-date').value = iso(addDays(today, 10));
   $('valid-date').value = iso(addDays(today, 14));
 
-  let state = { sheetId: null, versionId: null, verdict: 'PENDING', stale: true, lastPreview: null, lastPrice: null, scenarios: [], factoryContext: null };
+  let state = { sheetId: null, versionId: null, verdict: 'PENDING', stale: true, lastPreview: null, lastPrice: null, scenarios: [], factoryContext: null, loadedOrderDetails: null, loadedSKUMeta: new Map() };
   async function loadFactoryContext() {
     try {
       const res = await fetch('/api/v1/costing/factory-context', { credentials: 'same-origin', cache: 'no-store' });
@@ -77,7 +77,7 @@
 
   $('add-cost-row').addEventListener('click', () => {
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td><input value="PACKING" /></td><td><select><option value="RATE">RATE</option><option value="MANUAL" selected>MANUAL</option></select></td><td><input value="" /></td><td><input type="number" step="0.01" value="0.20" /></td><td><input placeholder="Required note" /></td><td><button type="button" class="danger rm-row">×</button></td>';
+    tr.innerHTML = '<td><input value="PACKING_MATERIAL" /></td><td><select><option value="RATE">RATE</option><option value="MANUAL" selected>MANUAL</option></select></td><td><input value="" /></td><td><input type="number" step="0.01" value="0.20" /></td><td><input placeholder="Required note (min 5 chars)" /></td><td><button type="button" class="danger rm-row">×</button></td>';
     $('cost-body').appendChild(tr); markStale();
   });
 
@@ -175,10 +175,15 @@
     $('out-cpm').textContent = '$' + Number(data.cpm_used).toFixed(4) + '/min (' + data.cpm_period + ')';
     $('out-mat').textContent = '$' + Number(data.price_summary.material_per_pc).toFixed(4);
     $('out-cm').textContent = '$' + Number(data.price_summary.cm_per_pc).toFixed(4);
-    $('out-fob').textContent = '$' + Number((data.price_summary.fob_per_pc ?? data.price_summary.fob_pc)).toFixed(4);
+    const quotedFob = Number((data.price_summary.fob_per_pc ?? data.price_summary.fob_pc));
+    $('out-fob').textContent = '$' + quotedFob.toFixed(4);
     if (typeof renderPriceSummary === 'function') renderPriceSummary(data.price_summary);
     markStale();
-    $('status-msg').textContent = 'Draft v' + data.version_no + ' saved. Run Planning Preview next.';
+    const targetFobNum = Number(String(state.loadedOrderDetails?.unit_cost || '').replace(/[^0-9.]/g, ''));
+    const fobNote = targetFobNum > 0
+      ? ` Buyer target FOB $${targetFobNum.toFixed(2)} vs quoted $${quotedFob.toFixed(2)} (${quotedFob - targetFobNum >= 0 ? '+' : ''}${(quotedFob - targetFobNum).toFixed(2)}).`
+      : '';
+    $('status-msg').textContent = 'Draft v' + data.version_no + ' saved.' + fobNote + ' Run Planning Preview next.';
   });
 
   $('btn-run-preview').addEventListener('click', async () => {
@@ -339,13 +344,62 @@
       ]);
       if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
       const o = await res.json();
-      const ch03Rates = preRes.ok ? ((await preRes.json()).rates_by_sku || {}) : {};
+      const preJson = preRes.ok ? await preRes.json() : {};
+      const ch03Rates = preJson.rates_by_sku || {};
+      const stockBySKU = {};
+      for (const lot of (preJson.stock_lots || [])) {
+        const st = String(lot.inspection_status || '').toUpperCase();
+        if (st !== 'ACCEPTED_PASS' && st !== 'PASS') continue;
+        const k = String(lot.material_sku || '').toUpperCase().trim();
+        stockBySKU[k] = (stockBySKU[k] || 0) + (Number(lot.available_qty) || 0);
+      }
+      const od = o.order_details || null;
+      state.loadedOrderDetails = od;
+      state.loadedSKUMeta = new Map();
       if (o.style_code) {
         $('style-id').value = o.style_code;
         $('ob-id').value = 'OB-' + o.style_code + '-V1';
       }
       if (o.po_number) $('po-ref').value = o.po_number;
-      if ($('buyer-id') && !$('buyer-id').value.trim()) $('buyer-id').value = o.buyer_id || o.customer_name || 'BUYER-01';
+      if ($('buyer-id')) {
+        const buyerLabel = (od && (od.customer || od.buyer)) || o.buyer_id || o.customer_name || '';
+        if (buyerLabel) $('buyer-id').value = String(buyerLabel).trim().slice(0, 64);
+        else if (!$('buyer-id').value.trim()) $('buyer-id').value = 'BUYER-01';
+      }
+      if (od) {
+        const rawShip = od.ex_factory_date || od.delivery_date || od.mabd || '';
+        const parsedShip = Date.parse(rawShip);
+        if (Number.isFinite(parsedShip)) {
+          const dShip = new Date(parsedShip);
+          const minFuture = addDays(today, 1);
+          const maxWindow = addDays(today, 540);
+          if (dShip > minFuture && dShip <= maxWindow) {
+            $('ship-date').value = iso(dShip);
+          }
+        }
+        if (od.pcs_per_carton && $('carton-pcs')) {
+          $('carton-pcs').value = String(od.pcs_per_carton);
+        }
+      }
+
+      if (o.style_code && window.localStorage) {
+        try {
+          const cachedOB = JSON.parse(window.localStorage.getItem(`agiparel:buyer-review:preob:v1:${String(o.style_code).toUpperCase()}`) || 'null');
+          if (Array.isArray(cachedOB) && cachedOB.length && $('ob-body')) {
+            const obBody = $('ob-body');
+            obBody.replaceChildren();
+            cachedOB.forEach((op, idx) => {
+              const seq = (idx + 1) * 10;
+              const grade = ['A', 'B', 'C'].includes(String(op.skill_grade || '').toUpperCase()) ? String(op.skill_grade).toUpperCase() : 'B';
+              const sam = Number(op.default_sam) > 0 ? Number(op.default_sam).toFixed(2) : '0.60';
+              const isCrit = grade === 'A';
+              const tr = document.createElement('tr');
+              tr.innerHTML = `<td><input value="${escAttr(op.operation_code || ('OP-' + seq))}" title="${escAttr(op.operation_name || '')}" /></td><td><input type="number" value="${seq}" /></td><td><input value="${escAttr(op.machine_class || 'SINGLE_NEEDLE_LOCKSTITCH')}" /></td><td><select><option value="A"${grade==='A'?' selected':''}>A</option><option value="B"${grade==='B'?' selected':''}>B</option><option value="C"${grade==='C'?' selected':''}>C</option></select></td><td><input type="number" step="0.01" value="${sam}" /></td><td><input type="checkbox"${isCrit?' checked':''} /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+              obBody.appendChild(tr);
+            });
+          }
+        } catch {}
+      }
 
       const skus = o.skus || [];
       if (skus.length) {
@@ -358,6 +412,11 @@
           const sz = String(s.size ?? s.size_code ?? '').trim();
           const qty = Number(s.quantity ?? s.ordered_qty ?? 0) || 0;
           const upc = (s.upc && String(s.upc).trim()) || `${o.style_code || 'STYLE'}-${col}-${sz}`;
+          state.loadedSKUMeta.set(`${col.toUpperCase()}:${sz.toUpperCase()}`, {
+            pack_ratio: s.pack_ratio || '',
+            blister_ratio: Number(s.blister_ratio) || 0,
+            unit_cost: s.unit_cost || ''
+          });
           byColor.set(col || 'UNSPECIFIED', (byColor.get(col || 'UNSPECIFIED') || 0) + qty);
           grandTotal += qty;
           const tr = document.createElement('tr');
@@ -401,8 +460,9 @@
           const defPrice = ch03MatchesUOM
             ? ch03.unit_price
             : (cat === 'FABRIC' ? (uomUpper === 'CM' ? '0.0310' : '3.1000') : (uomUpper === 'M' ? '0.0100' : '0.2500'));
+          const unresStock = Number((stockBySKU[String(m.material_sku || '').toUpperCase()] || 0).toFixed(3));
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" title="${escAttr(desc)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(supp)}" placeholder="Supplier" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(wastagePct)}" title="${escAttr(allowMode==='FIXED' ? 'Converted from +' + allowVal + ' fixed buffer' : 'Wastage %')}" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" value="0" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+          tr.innerHTML = `<td><input value="${escAttr(m.material_sku)}" title="${escAttr(desc)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(supp)}" placeholder="Supplier" /></td><td><input type="number" step="0.01" value="${escAttr(rate)}" /></td><td><input value="${escAttr(uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(wastagePct)}" title="${escAttr(allowMode==='FIXED' ? 'Converted from +' + allowVal + ' fixed buffer' : 'Wastage %')}" /></td><td><input type="number" step="0.01" value="${defPrice}" /></td><td><input type="number" step="0.001" value="${unresStock}" /></td><td><input type="number" value="21" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
           bb.appendChild(tr);
         }
       }
@@ -500,8 +560,8 @@
     const tb = $('tna-body'); tb.replaceChildren();
     for (const m of (data.milestones || [])) {
       const tr = document.createElement('tr');
-      const flag = (m.before_order_date ? 'BEFORE ORDER DATE ' : '') + (m.in_past ? 'IN PAST' : '');
-      [m.name, String(m.target_date || '').slice(0, 10), m.offset_days + ' d', flag.trim() || 'OK'].forEach(v => {
+      const statusText = m.flag_reason || m.status || 'ON_TRACK';
+      [m.name, String(m.due_date || '').slice(0, 10), String(m.days_before_cut ?? 0) + ' d', statusText].forEach(v => {
         const td = document.createElement('td'); td.textContent = String(v); tr.appendChild(td);
       });
       tb.appendChild(tr);
@@ -531,28 +591,70 @@
 
   $('btn-run-carton')?.addEventListener('click', async () => {
     if (!state.versionId) { $('carton-summary').textContent = 'Save costing draft first.'; return; }
-    const pcsPer = Math.max(1, Number($('carton-pcs')?.value) || 24);
+    const defaultCap = Math.max(1, Number($('carton-pcs')?.value) || 24);
     const activeRows = readMatrix().filter(x => x.qty > 0);
-    const byColour = new Map();
+    const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) { const t = b; b = a % b; a = t; } return a; };
+    const packMode = String(state.loadedOrderDetails?.packing_mode || '').toUpperCase();
+    const groups = new Map();
     for (const x of activeRows) {
-      byColour.set(x.colour, (byColour.get(x.colour) || 0) + x.qty);
+      const meta = state.loadedSKUMeta.get(`${x.colour.toUpperCase()}:${x.size.toUpperCase()}`) || {};
+      const m = /^(\d{1,4})/.exec(String(meta.pack_ratio || ''));
+      const cap = m ? Number(m[1]) : defaultCap;
+      const gKey = packMode === 'SOLID' ? `${x.colour}|SOLID|${x.size}|${cap}` : `${x.colour}|${cap}`;
+      if (!groups.has(gKey)) groups.set(gKey, { colour: x.colour, cap, rows: [] });
+      groups.get(gKey).rows.push(x);
     }
-    const modeSel = $('carton-assortment')?.value || '';
-    const solidAllExact = activeRows.every(x => x.qty % pcsPer === 0);
-    const assortedAllExact = Array.from(byColour.values()).every(q => q % pcsPer === 0);
-    const useAssorted = modeSel ? modeSel === 'ASSORTED' : (!solidAllExact && assortedAllExact);
-    const plans = useAssorted
-      ? Array.from(byColour.entries()).map(([colour, qty]) => ({
-          colour, size: 'ASSORTED', assortment: 'ASSORTED', pcs_per_carton: pcsPer,
-          cartons: Math.ceil(qty / pcsPer), length_cm: 60, width_cm: 40, height_cm: 30, weight_kg: 12
-        }))
-      : activeRows.map(x => ({
-          colour: x.colour, size: x.size, assortment: 'SOLID', pcs_per_carton: pcsPer,
-          cartons: Math.ceil(x.qty / pcsPer), length_cm: 60, width_cm: 40, height_cm: 30, weight_kg: 12
-        }));
+    const plans = [];
+    let boxCursor = 1;
+    for (const g of groups.values()) {
+      const total = g.rows.reduce((s, r) => s + r.qty, 0);
+      const gVal = g.rows.reduce((acc, r) => gcd(acc, r.qty), 0);
+      const baseSum = gVal > 0 ? Math.round(total / gVal) : 0;
+      const exactAssorted = packMode !== 'SOLID' && g.rows.length > 1 && baseSum > 0 && g.cap % baseSum === 0 && total % g.cap === 0;
+      if (exactAssorted) {
+        const mult = g.cap / baseSum;
+        const boxes = total / g.cap;
+        const startB = boxCursor, endB = boxCursor + boxes - 1;
+        boxCursor = endB + 1;
+        plans.push({
+          box_range_label: `${g.colour} Boxes ${startB}-${endB}`,
+          box_count: boxes,
+          length_cm: 60, width_cm: 40, height_cm: 30,
+          gross_weight_kg: 12, carton_cost: 1.85,
+          assortment: g.rows.map(r => ({ colour: r.colour, size: r.size, pcs_per_box: (r.qty / gVal) * mult }))
+        });
+      } else {
+        for (const r of g.rows) {
+          const full = Math.floor(r.qty / g.cap);
+          const rem = r.qty % g.cap;
+          if (full > 0) {
+            const startB = boxCursor, endB = boxCursor + full - 1;
+            boxCursor = endB + 1;
+            plans.push({
+              box_range_label: `${r.colour} ${r.size} Boxes ${startB}-${endB}`,
+              box_count: full,
+              length_cm: 60, width_cm: 40, height_cm: 30,
+              gross_weight_kg: 12, carton_cost: 1.85,
+              assortment: [{ colour: r.colour, size: r.size, pcs_per_box: g.cap }]
+            });
+          }
+          if (rem > 0) {
+            const bNo = boxCursor++;
+            plans.push({
+              box_range_label: `${r.colour} ${r.size} Residual Box ${bNo}`,
+              box_count: 1,
+              length_cm: 60, width_cm: 40, height_cm: 30,
+              gross_weight_kg: Number(((rem / g.cap) * 12).toFixed(2)), carton_cost: 1.85,
+              assortment: [{ colour: r.colour, size: r.size, pcs_per_box: rem }]
+            });
+          }
+        }
+      }
+    }
+    const declared = Number(String(state.loadedOrderDetails?.total_cases || '').replace(/[^0-9]/g, '')) || plans.reduce((a, p) => a + p.box_count, 0);
     const res = await fetch('/api/v1/costing/carton-preview', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version_id: state.versionId, declared_cartons: plans.reduce((a, p) => a + p.cartons, 0), plans })
+      body: JSON.stringify({ version_id: state.versionId, declared_cartons: declared, plans })
     });
     if (!res.ok) { $('carton-summary').textContent = 'Carton error: ' + await res.text(); return; }
     const data = await res.json();
@@ -730,6 +832,15 @@
         const tr = document.createElement('tr');
         tr.innerHTML = `<td><input value="${escAttr(b.item_id)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(b.supplier_id)}" /></td><td><input type="number" step="0.01" value="${escAttr(b.consumption)}" /></td><td><input value="${escAttr(b.uom)}" /></td><td><input type="number" step="0.1" value="${escAttr(b.wastage_pct)}" /></td><td><input type="number" step="0.01" value="${escAttr(b.unit_price)}" /></td><td><input type="number" value="${escAttr(b.avail_unreserved_stock)}" /></td><td><input type="number" value="${escAttr(b.lead_time_days)}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
         bb.appendChild(tr);
+      }
+    }
+    if ((d.cost_lines || []).length) {
+      const cb = $('cost-body'); cb.replaceChildren();
+      for (const cl of d.cost_lines) {
+        const basis = String(cl.basis || 'RATE').toUpperCase() === 'MANUAL' ? 'MANUAL' : 'RATE';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><input value="${escAttr(cl.cost_type)}" /></td><td><select><option value="RATE"${basis==='RATE'?' selected':''}>RATE</option><option value="MANUAL"${basis==='MANUAL'?' selected':''}>MANUAL</option></select></td><td><input value="${escAttr(cl.rate_ref || '')}" /></td><td><input type="number" step="0.01" value="${escAttr(cl.amount_per_pc)}" /></td><td><input value="${escAttr(cl.note || '')}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+        cb.appendChild(tr);
       }
     }
     $('out-qty').textContent = Number(d.price_summary?.total_qty || 0).toLocaleString();

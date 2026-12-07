@@ -1133,6 +1133,10 @@ async function analyze(){
   $('coverage').textContent=`Found ${detected} size line(s) and ${materials.length} material line(s). Check every value before saving.${techHints.length?` ${techHints.length} extra material suggestion(s) need checking.`:''}${savedNotice}`;
   $('issues').hidden=!(out.issues||[]).length;
   if((out.issues||[]).length)$('issues').textContent=(out.issues||[]).join(' · ');
+  const activeStyle=($('style-code').value.trim()||poOptions[0]?.style_code||'').toUpperCase();
+  if(activeStyle&&preOBHints.length&&typeof window!=='undefined'&&window.localStorage){
+   try{window.localStorage.setItem(`agiparel:buyer-review:preob:v1:${activeStyle}`,JSON.stringify(preOBHints));}catch{}
+  }
   saveLastSelection({po_document_id:po,bom_document_id:bom,po_number:$('po-number').value.trim()||poOptions[0]?.po_number||''});
   report('load-message','Order details are ready. Check them below.');
   $('review').scrollIntoView({behavior:'smooth',block:'start'});
