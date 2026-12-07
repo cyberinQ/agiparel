@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +87,7 @@ type DraftPersistInput struct {
 	Actor                     string
 	Lines                     []costing.OrderMatrixLine
 	ComputedBOM               []costing.BOMLineComputed
+	CostLines                 []costing.CostLine
 	OBID                      string
 	OBVersion                 int
 	TotalSAM                  float64
@@ -185,6 +188,36 @@ func PersistDraft(ctx context.Context, tx *sql.Tx, tenant string, in DraftPersis
 		}
 	}
 
+	if _, err = tx.ExecContext(ctx, `DELETE FROM costing_cost_lines_v52 WHERE tenant_id=$1 AND version_id=$2::uuid`, tenant, res.VersionID); err != nil {
+		return res, fmt.Errorf("clear prior cost lines: %w", err)
+	}
+	for _, cl := range in.CostLines {
+		cType := strings.ToUpper(strings.TrimSpace(cl.CostType))
+		if cType == "PACKING" {
+			cType = "PACKING_MATERIAL"
+		}
+		switch cType {
+		case "WASH", "EMBELLISHMENT", "TESTING", "PACKING_MATERIAL", "RFID_TAGS", "FREIGHT", "OVERHEAD", "COMMISSION", "MARGIN", "OTHER":
+		default:
+			cType = "OTHER"
+		}
+		basis := strings.ToUpper(strings.TrimSpace(cl.Basis))
+		if basis != "MANUAL" {
+			basis = "RATE"
+		}
+		note := strings.TrimSpace(cl.Note)
+		if basis == "MANUAL" && len(note) < 5 {
+			note = "Manual commercial cost entry"
+		}
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO costing_cost_lines_v52 (
+				tenant_id, version_id, cost_type, basis, rate_ref, amount_per_pc, note, created_by
+			) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8)`,
+			tenant, res.VersionID, cType, basis, strings.TrimSpace(cl.RateRef), cl.AmountPerPc, note, in.Actor); err != nil {
+			return res, fmt.Errorf("save cost line: %w", err)
+		}
+	}
+
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO costing_ob_pins_v52 (
 			tenant_id, version_id, ob_id, ob_version, ob_state, total_sam, cpm_used, cpm_period, created_by
@@ -223,17 +256,30 @@ func PersistDraft(ctx context.Context, tx *sql.Tx, tenant string, in DraftPersis
 	return res, nil
 }
 
+func normalizeGradeKey(raw string) string {
+	g := strings.ToUpper(strings.TrimSpace(raw))
+	g = strings.TrimPrefix(g, "GRADE_")
+	g = strings.TrimPrefix(g, "GRADE ")
+	if g == "" {
+		return "B"
+	}
+	return g
+}
+
 type PreviewContext struct {
-	SheetID         string
-	UnitID          string
-	OrderDate       time.Time
-	ShipDate        time.Time
-	TotalQty        int
-	HeldMinutes     int
-	BlockedMachines map[string]int
-	BlockedOps      map[string]int
-	BOMLines        []costing.BOMLineComputed
-	OwnedMachines   map[string]int
+	SheetID               string
+	UnitID                string
+	OrderDate             time.Time
+	ShipDate              time.Time
+	TotalQty              int
+	HeldMinutes           int
+	BlockedMachines       map[string]int
+	BlockedOps            map[string]int
+	BOMLines              []costing.BOMLineComputed
+	OwnedMachines         map[string]int
+	PoolOperators         map[string]int
+	DailyAvailableMinutes int
+	DailyCommittedMinutes int
 }
 
 func LoadPreviewContext(ctx context.Context, tx *sql.Tx, tenant, versionID string, obOps []costing.OBOperation, fallbackMachines map[string]int) (PreviewContext, error) {
@@ -242,6 +288,7 @@ func LoadPreviewContext(ctx context.Context, tx *sql.Tx, tenant, versionID strin
 		BlockedOps:      map[string]int{},
 		BOMLines:        []costing.BOMLineComputed{},
 		OwnedMachines:   fallbackMachines,
+		PoolOperators:   map[string]int{},
 	}
 	err := tx.QueryRowContext(ctx, `
 		SELECT cs.id::text, cs.unit_id, cs.order_date, cs.requested_ship_date, ps.total_qty
@@ -257,46 +304,70 @@ func LoadPreviewContext(ctx context.Context, tx *sql.Tx, tenant, versionID strin
 	}
 
 	if err = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(held_minutes), 0)
-		FROM costing_capacity_holds_v52
-		WHERE tenant_id=$1 AND unit_id=$2 AND sheet_id <> $3::uuid
-		  AND status='HELD' AND hold_until >= CURRENT_DATE`, tenant, out.UnitID, out.SheetID).Scan(&out.HeldMinutes); err != nil {
+		SELECT COALESCE(MAX(day_total), 0) FROM (
+			SELECT hold_date, SUM(held_minutes)::int AS day_total
+			FROM costing_capacity_holds_v52
+			WHERE tenant_id=$1 AND unit_id=$2 AND sheet_id <> $3::uuid
+			  AND status='HELD' AND hold_until >= CURRENT_DATE
+			GROUP BY hold_date
+		) q`, tenant, out.UnitID, out.SheetID).Scan(&out.HeldMinutes); err != nil {
 		return out, err
 	}
 
 	opMachType := make(map[string]string, len(obOps))
 	opSkill := make(map[string]string, len(obOps))
 	for _, op := range obOps {
-		opMachType[op.OperationID] = op.MachineTypeID
-		opSkill[op.OperationID] = op.SkillGrade
+		opMachType[op.OperationID] = strings.ToUpper(strings.TrimSpace(op.MachineTypeID))
+		opSkill[op.OperationID] = normalizeGradeKey(op.SkillGrade)
 	}
-	obRows, err := tx.QueryContext(ctx, `
-		SELECT operation_id, COUNT(DISTINCT machine_no)::int AS blocked_m, COUNT(DISTINCT operator_id)::int AS blocked_o
-		FROM ob_assignments_v52
-		WHERE tenant_id=$1 AND unit_id=$2 AND status='ASSIGNED'
-		GROUP BY operation_id`, tenant, out.UnitID)
-	if err != nil {
-		return out, err
-	}
-	for obRows.Next() {
-		var opID string
-		var bM, bO int
-		if err = obRows.Scan(&opID, &bM, &bO); err != nil {
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_ob_blocks`); spErr == nil {
+		obRows, obErr := tx.QueryContext(ctx, `
+			SELECT a.operation_id,
+			       UPPER(TRIM(COALESCE(mr.canonical_class, ''))),
+			       UPPER(TRIM(COALESCE(w.skill_grade, ''))),
+			       COUNT(DISTINCT a.machine_no)::int,
+			       COUNT(DISTINCT a.operator_id)::int,
+			       COALESCE(SUM(CASE WHEN a.block_to >= a.block_from
+			           THEN (GREATEST(0, a.target_qty - a.completed_qty) * a.sam) / GREATEST(1, (a.block_to - a.block_from + 1))
+			           ELSE 0 END), 0)::double precision
+			FROM ob_assignments_v52 a
+			LEFT JOIN machine_roster mr ON mr.tenant_id = a.tenant_id AND (mr.id = a.machine_id OR mr.station_id = a.machine_no)
+			LEFT JOIN workers w ON w.tenant_id = a.tenant_id AND w.id = a.operator_id
+			WHERE a.tenant_id=$1 AND a.unit_id=$2 AND a.status='ASSIGNED'
+			GROUP BY a.operation_id, UPPER(TRIM(COALESCE(mr.canonical_class, ''))), UPPER(TRIM(COALESCE(w.skill_grade, '')))`, tenant, out.UnitID)
+		if obErr == nil {
+			var committedMin float64
+			for obRows.Next() {
+				var opID, mrCls, wGrade string
+				var bM, bO int
+				var dayMin float64
+				if obRows.Scan(&opID, &mrCls, &wGrade, &bM, &bO, &dayMin) == nil {
+					mt := mrCls
+					if mt == "" {
+						mt = opMachType[opID]
+					}
+					if mt != "" {
+						out.BlockedMachines[mt] += bM
+					}
+					sk := ""
+					if wGrade != "" {
+						sk = normalizeGradeKey(wGrade)
+					} else {
+						sk = opSkill[opID]
+					}
+					if sk != "" {
+						out.BlockedOps[sk] += bO
+					}
+					committedMin += dayMin
+				}
+			}
 			obRows.Close()
-			return out, err
+			out.DailyCommittedMinutes = int(math.Ceil(committedMin))
+		} else {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_ob_blocks`)
 		}
-		if mt := opMachType[opID]; mt != "" {
-			out.BlockedMachines[mt] += bM
-		}
-		if sk := opSkill[opID]; sk != "" {
-			out.BlockedOps[sk] += bO
-		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_ob_blocks`)
 	}
-	if err = obRows.Err(); err != nil {
-		obRows.Close()
-		return out, err
-	}
-	obRows.Close()
 
 	bomRows, err := tx.QueryContext(ctx, `
 		SELECT line_no, item_id, category, supplier_id, consumption::double precision, uom,
@@ -326,10 +397,10 @@ func LoadPreviewContext(ctx context.Context, tx *sql.Tx, tenant, versionID strin
 	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_mach_roster`); spErr == nil {
 		dbMach := map[string]int{}
 		if mRows, mErr := tx.QueryContext(ctx, `
-			SELECT UPPER(TRIM(machine_type)), COUNT(*)::int
+			SELECT UPPER(TRIM(canonical_class)), COUNT(*)::int
 			FROM machine_roster
-			WHERE tenant_id=$1 AND UPPER(COALESCE(status,'RUNNING')) NOT IN ('BREAKDOWN','DOWN','RETIRED')
-			GROUP BY UPPER(TRIM(machine_type))`, tenant); mErr == nil {
+			WHERE tenant_id=$1 AND UPPER(COALESCE(status,'ACTIVE')) NOT IN ('BREAKDOWN','DOWN','MAINTENANCE','RETIRED')
+			GROUP BY UPPER(TRIM(canonical_class))`, tenant); mErr == nil {
 			for mRows.Next() {
 				var mt string
 				var cnt int
@@ -344,6 +415,43 @@ func LoadPreviewContext(ctx context.Context, tx *sql.Tx, tenant, versionID strin
 		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_mach_roster`)
 		if len(dbMach) > 0 {
 			out.OwnedMachines = dbMach
+		}
+	}
+
+	shiftMinutes := 480
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_shift_hours`); spErr == nil {
+		var hrsStr string
+		if qErr := tx.QueryRowContext(ctx, `
+			SELECT value_text FROM factory_fact_events_v65b
+			WHERE tenant_id=$1 AND field_key='calendar.shift_hours' AND review_state='CONFIRMED'
+			ORDER BY revision DESC LIMIT 1`, tenant).Scan(&hrsStr); qErr == nil {
+			if hrs, pErr := strconv.ParseFloat(strings.TrimSpace(hrsStr), 64); pErr == nil && hrs > 0 && hrs <= 24 {
+				shiftMinutes = int(math.Round(hrs * 60.0))
+			}
+		} else {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_shift_hours`)
+		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_shift_hours`)
+	}
+
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_workers_pool`); spErr == nil {
+		totalWorkers := 0
+		if wRows, wErr := tx.QueryContext(ctx, `
+			SELECT COALESCE(skill_grade, 'B') FROM workers WHERE tenant_id=$1`, tenant); wErr == nil {
+			for wRows.Next() {
+				var g string
+				if wRows.Scan(&g) == nil {
+					out.PoolOperators[normalizeGradeKey(g)]++
+					totalWorkers++
+				}
+			}
+			wRows.Close()
+		} else {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_workers_pool`)
+		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_workers_pool`)
+		if totalWorkers > 0 {
+			out.DailyAvailableMinutes = totalWorkers * shiftMinutes
 		}
 	}
 	return out, nil

@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/pkg/costing"
 )
 
 var ErrNotFound = errors.New("commercial: record not found")
@@ -74,26 +76,27 @@ type SheetPriceSummary struct {
 }
 
 type SheetDetail struct {
-	SheetID                   string            `json:"sheet_id"`
-	VersionID                 string            `json:"version_id"`
-	VersionNo                 int               `json:"version_no"`
-	State                     string            `json:"state"`
-	UnitID                    string            `json:"unit_id"`
-	BuyerID                   string            `json:"buyer_id"`
-	StyleID                   string            `json:"style_id"`
-	PORef                     string            `json:"po_ref"`
-	Currency                  string            `json:"currency"`
-	OrderDate                 string            `json:"order_date"`
-	RequestedShipDate         string            `json:"requested_ship_date"`
-	TentativeConfirmationDate string            `json:"tentative_confirmation_date"`
-	QuoteValidUntil           string            `json:"quote_valid_until"`
-	OBID                      string            `json:"ob_id"`
-	OBVersion                 int               `json:"ob_version"`
-	TotalSAM                  float64           `json:"total_sam"`
-	CPMUsed                   float64           `json:"cpm_used"`
-	Lines                     []SheetMatrixLine `json:"lines"`
-	BOMLines                  []SheetBOMLine    `json:"bom_lines"`
-	PriceSummary              SheetPriceSummary `json:"price_summary"`
+	SheetID                   string             `json:"sheet_id"`
+	VersionID                 string             `json:"version_id"`
+	VersionNo                 int                `json:"version_no"`
+	State                     string             `json:"state"`
+	UnitID                    string             `json:"unit_id"`
+	BuyerID                   string             `json:"buyer_id"`
+	StyleID                   string             `json:"style_id"`
+	PORef                     string             `json:"po_ref"`
+	Currency                  string             `json:"currency"`
+	OrderDate                 string             `json:"order_date"`
+	RequestedShipDate         string             `json:"requested_ship_date"`
+	TentativeConfirmationDate string             `json:"tentative_confirmation_date"`
+	QuoteValidUntil           string             `json:"quote_valid_until"`
+	OBID                      string             `json:"ob_id"`
+	OBVersion                 int                `json:"ob_version"`
+	TotalSAM                  float64            `json:"total_sam"`
+	CPMUsed                   float64            `json:"cpm_used"`
+	Lines                     []SheetMatrixLine  `json:"lines"`
+	BOMLines                  []SheetBOMLine     `json:"bom_lines"`
+	CostLines                 []costing.CostLine `json:"cost_lines"`
+	PriceSummary              SheetPriceSummary  `json:"price_summary"`
 }
 
 func AppendAudit(ctx context.Context, tx *sql.Tx, tenant, entity, entityID, actor, role, action string, beforeObj, afterObj any, reason string) error {
@@ -194,7 +197,7 @@ func ListRegister(ctx context.Context, tx *sql.Tx, tenant string) ([]RegisterIte
 }
 
 func LoadSheet(ctx context.Context, tx *sql.Tx, tenant, sheetID string) (*SheetDetail, error) {
-	d := &SheetDetail{SheetID: sheetID, Lines: []SheetMatrixLine{}, BOMLines: []SheetBOMLine{}}
+	d := &SheetDetail{SheetID: sheetID, Lines: []SheetMatrixLine{}, BOMLines: []SheetBOMLine{}, CostLines: []costing.CostLine{}}
 	err := tx.QueryRowContext(ctx, `
 		SELECT cs.unit_id, cs.buyer_id, cs.style_id, cs.po_ref, cs.currency,
 		       cs.order_date::text, cs.requested_ship_date::text,
@@ -255,6 +258,20 @@ func LoadSheet(ctx context.Context, tx *sql.Tx, tenant, sheetID string) (*SheetD
 			}
 		}
 		bRows.Close()
+	}
+
+	if cRows, cErr := tx.QueryContext(ctx, `
+		SELECT cost_type, basis, COALESCE(rate_ref,''), amount_per_pc::double precision, COALESCE(note,'')
+		FROM costing_cost_lines_v52
+		WHERE tenant_id=$1 AND version_id=$2::uuid
+		ORDER BY created_at ASC`, tenant, d.VersionID); cErr == nil {
+		for cRows.Next() {
+			var cl costing.CostLine
+			if cRows.Scan(&cl.CostType, &cl.Basis, &cl.RateRef, &cl.AmountPerPc, &cl.Note) == nil {
+				d.CostLines = append(d.CostLines, cl)
+			}
+		}
+		cRows.Close()
 	}
 
 	return d, nil

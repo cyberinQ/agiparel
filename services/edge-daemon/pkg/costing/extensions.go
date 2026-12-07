@@ -29,6 +29,7 @@ type CutSizeBreakdown struct {
 	EstimatedCuts    int    `json:"estimated_cuts"`
 	TailCutPcs       int    `json:"tail_cut_pcs"`
 	EstimatedBundles int    `json:"estimated_bundles"`
+	TotalRFIDTags    int    `json:"total_rfid_tags"`
 }
 
 type CutTagPreviewResult struct {
@@ -97,6 +98,7 @@ func ComputeCutAndTagPreview(lines []OrderMatrixLine, rule CutPreviewRule) (CutT
 			EstimatedCuts:    cuts,
 			TailCutPcs:       tail,
 			EstimatedBundles: bundles,
+			TotalRFIDTags:    cutQty + (bundles * rule.CutPartsPerGarment),
 		})
 	}
 

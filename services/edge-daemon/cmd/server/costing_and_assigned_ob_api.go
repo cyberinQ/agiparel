@@ -194,6 +194,7 @@ func (s *EdgeServer) handleCostingSheetsV52(w http.ResponseWriter, r *http.Reque
 		Actor:                     actor,
 		Lines:                     req.Lines,
 		ComputedBOM:               computedBOM,
+		CostLines:                 req.CostLines,
 		OBID:                      req.OBID,
 		OBVersion:                 req.OBVersion,
 		TotalSAM:                  totalSAM,
@@ -279,6 +280,18 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	poolOps := req.PoolOperatorsByGrade
+	if len(pCtx.PoolOperators) > 0 {
+		poolOps = pCtx.PoolOperators
+	}
+	dailyAvail := req.DailyAvailableMinutes
+	if pCtx.DailyAvailableMinutes > 0 {
+		dailyAvail = pCtx.DailyAvailableMinutes
+	}
+	dailyCommitted := req.DailyCommittedMinutes
+	if pCtx.DailyCommittedMinutes > dailyCommitted {
+		dailyCommitted = pCtx.DailyCommittedMinutes
+	}
 	prevIn := costing.PreviewInput{
 		OrderDate:                pCtx.OrderDate,
 		RequestedShipDate:        pCtx.ShipDate,
@@ -295,11 +308,11 @@ func (s *EdgeServer) handleCostingPreviewV52(w http.ResponseWriter, r *http.Requ
 		OBOperations:             req.OBOperations,
 		OwnedMachinesByType:      pCtx.OwnedMachines,
 		BlockedMachinesByType:    pCtx.BlockedMachines,
-		PoolOperatorsByGrade:     req.PoolOperatorsByGrade,
+		PoolOperatorsByGrade:     poolOps,
 		BlockedOperatorsByGrade:  pCtx.BlockedOps,
 		DailyRampPcs:             req.DailyRampPcs,
-		DailyAvailableMinutes:    req.DailyAvailableMinutes,
-		DailyCommittedMinutes:    req.DailyCommittedMinutes,
+		DailyAvailableMinutes:    dailyAvail,
+		DailyCommittedMinutes:    dailyCommitted,
 		DailyHeldMinutes:         pCtx.HeldMinutes,
 	}
 	prevRes, err := costing.RunPlanningPreview(prevIn)

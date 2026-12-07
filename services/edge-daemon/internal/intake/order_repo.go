@@ -6,15 +6,20 @@ package intake
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
 type OrderSKU struct {
-	Color    string `json:"color"`
-	Size     string `json:"size"`
-	UPC      string `json:"upc"`
-	Quantity int64  `json:"quantity"`
+	Color        string `json:"color"`
+	Size         string `json:"size"`
+	UPC          string `json:"upc"`
+	Quantity     int64  `json:"quantity"`
+	PackRatio    string `json:"pack_ratio,omitempty"`
+	BlisterRatio int    `json:"blister_ratio,omitempty"`
+	UnitCost     string `json:"unit_cost,omitempty"`
 }
 
 type OrderMaterial struct {
@@ -41,6 +46,7 @@ type OrderReport struct {
 	POFile       string          `json:"po_filename"`
 	BOMFile      string          `json:"bom_filename"`
 	CapturedAt   *time.Time      `json:"captured_at,omitempty"`
+	OrderDetails json.RawMessage `json:"order_details,omitempty"`
 	SKUs         []OrderSKU      `json:"skus"`
 	Materials    []OrderMaterial `json:"materials"`
 	Holds        []string        `json:"holds"`
@@ -118,13 +124,44 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 	}
 	rep.Readiness = "HOLD"
 	rep.Origin = "SOURCE_CSV"
-	var linked bool
-	if err = tx.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM buyer_order_handoffs_v65c1 WHERE tenant_id=$1 AND intake_id=$2)`, tenant, id).Scan(&linked); err != nil {
-		return rep, err
+	var rawMapping []byte
+	mErr := tx.QueryRowContext(ctx, `
+		SELECT mapping FROM buyer_order_handoffs_v65c1
+		WHERE tenant_id=$1 AND intake_id=$2
+		ORDER BY captured_at DESC, id DESC LIMIT 1`, tenant, id).Scan(&rawMapping)
+	if mErr != nil && !errors.Is(mErr, sql.ErrNoRows) {
+		return rep, mErr
 	}
-	if linked {
+	skuMeta := map[string]struct {
+		PackRatio    string
+		BlisterRatio int
+		UnitCost     string
+	}{}
+	if len(rawMapping) > 0 {
 		rep.Origin = "REVIEWED_DOCUMENT_MAPPING"
+		var mapped struct {
+			OrderDetails json.RawMessage `json:"order_details"`
+			SKUs         []struct {
+				Color        string `json:"color"`
+				Size         string `json:"size"`
+				PackRatio    string `json:"pack_ratio"`
+				BlisterRatio int    `json:"blister_ratio"`
+				UnitCost     string `json:"unit_cost"`
+			} `json:"skus"`
+		}
+		if json.Unmarshal(rawMapping, &mapped) == nil {
+			if len(mapped.OrderDetails) > 0 && string(mapped.OrderDetails) != "null" {
+				rep.OrderDetails = mapped.OrderDetails
+			}
+			for _, ms := range mapped.SKUs {
+				k := strings.ToUpper(strings.TrimSpace(ms.Color)) + "\x00" + strings.ToUpper(strings.TrimSpace(ms.Size))
+				skuMeta[k] = struct {
+					PackRatio    string
+					BlisterRatio int
+					UnitCost     string
+				}{ms.PackRatio, ms.BlisterRatio, ms.UnitCost}
+			}
+		}
 	}
 	rep.SourceSHA256 = digest
 	rep.POFile = pof
@@ -149,6 +186,12 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 		var s OrderSKU
 		if err = skuRows.Scan(&s.Color, &s.Size, &s.UPC, &s.Quantity); err != nil {
 			break
+		}
+		k := strings.ToUpper(strings.TrimSpace(s.Color)) + "\x00" + strings.ToUpper(strings.TrimSpace(s.Size))
+		if meta, ok := skuMeta[k]; ok {
+			s.PackRatio = meta.PackRatio
+			s.BlisterRatio = meta.BlisterRatio
+			s.UnitCost = meta.UnitCost
 		}
 		rep.SKUs = append(rep.SKUs, s)
 	}
