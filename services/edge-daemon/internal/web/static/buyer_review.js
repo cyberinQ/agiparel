@@ -60,14 +60,21 @@ function saveWorkDraft(){
  }catch{}
 }
 function syncDownstreamLinks(intakeId){
- if(!intakeId)return;
  const mp=document.querySelector?.('#result a[href^="/material-planning"]');
- if(mp)mp.href=`/material-planning?intake=${encodeURIComponent(intakeId)}`;
+ if(mp && intakeId)mp.href=`/material-planning?intake=${encodeURIComponent(intakeId)}`;
  const cs=document.querySelector?.('#result a[href^="/costing"]');
  if(cs){
-  cs.href=`/costing?intake=${encodeURIComponent(intakeId)}`;
+  if(intakeId)cs.href=`/costing?intake=${encodeURIComponent(intakeId)}`;
   cs.hidden=!canViewCosts;
+  cs.style.display=canViewCosts?'':'none';
  }
+}
+function applyCostVisibility(){
+ if(typeof document.querySelectorAll!=='function')return;
+ document.querySelectorAll('a[href^="/costing"], a[href="/ceo"], a[href="/static/costing.html"]').forEach(a=>{
+  a.hidden=!canViewCosts;
+  a.style.display=canViewCosts?'':'none';
+ });
 }
 let workDraftTimer=null;
 function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
@@ -196,14 +203,15 @@ function applyMod02Step(step){
  setVis(skuTbl?.previousElementSibling,showAll||activeMod02Step==='2');
  setVis(skuTbl,showAll||activeMod02Step==='2');
  const bomTbl=$('bom-rows')?.closest('.scroll');
- const bomSupport=bomTbl?.previousElementSibling;
- const bomHead=bomSupport?.previousElementSibling;
- setVis(bomHead,showAll||activeMod02Step==='3');
- setVis(bomSupport,showAll||activeMod02Step==='3');
  const bomColorBar=document.getElementById?.('bom-color-bar');
  if(bomColorBar && !bomColorBar.hidden)setVis(bomColorBar,showAll||activeMod02Step==='3');
  setVis(bomTbl,showAll||activeMod02Step==='3');
  setVis($('techpack-workbench'),showAll||activeMod02Step==='3');
+ if(typeof document.querySelectorAll==='function'){
+  document.querySelectorAll('[data-mod02-step-only]').forEach(el=>{
+   setVis(el,showAll||activeMod02Step===el.dataset.mod02StepOnly);
+  });
+ }
  const noteEl=$('review-note')?.closest('label');
  const ackEl=$('acknowledged')?.closest('label');
  const stageRow=$('stage')?.parentElement;
@@ -478,7 +486,11 @@ function setOptions(){
   opt(sel,String(i),`${poOptions[i].po_number}${so} · ${poOptions[i].style_code} (${poOptions[i].skus.length} lines)`);
  }
  $('multiple-po').hidden=poOptions.length<2 && !poOptions[0]?.details && !drawings.length && !existingDrafts.length;
- const poChoiceLabel=$('po-choice')?.parentElement;if(poChoiceLabel)poChoiceLabel.hidden=poOptions.length<2;
+ const poChoiceLabel=$('po-choice')?.parentElement;
+ if(poChoiceLabel){
+  poChoiceLabel.hidden=poOptions.length<2;
+  poChoiceLabel.style.display=poOptions.length<2?'none':'';
+ }
  if(poOptions.length){
   let startIdx=0;
   if(preferredPONumber){
@@ -604,10 +616,14 @@ function applyOption(i, forceFresh=false){
  $('review-note').value=saved?.review_note??localDraft?.review_note??dbDraft?.review_note??'';
  $('acknowledged').checked=saved?.acknowledged??localDraft?.acknowledged??false;
  $('result').querySelector?.('.reset-fresh-pdf-btn')?.remove();
+ const resLabel=$('result').querySelector?.('.chapter-label');
+ const resActions=$('result').querySelector?.('.actions');
  if(localDraft){
   $('result').hidden=false;
+  if(resLabel)resLabel.textContent='UNSAVED LOCAL DRAFT';
+  if(resActions){resActions.hidden=true;resActions.style.display='none';}
   $('result-title').textContent=`${item.po_number} · Unsaved Browser Draft Restored`;
-  $('result-message').textContent=`Restored unsaved browser edits for PO ${item.po_number}. Click "Save draft order →" to commit, or reload fresh from the PDF below.`;
+  $('result-message').textContent=`Restored unsaved browser edits for PO ${item.po_number}. Go to Step 4 and click "Save draft order →" to commit, or reload fresh from the PDF below.`;
   const resetLocalBtn=elt('button','secondary reset-fresh-pdf-btn',`Discard browser edits & reload fresh from PDF (${item.skus.length} lines)`,$('result'));
   resetLocalBtn.type='button';
   resetLocalBtn.style.marginTop='10px';
@@ -623,7 +639,10 @@ function applyOption(i, forceFresh=false){
   const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
   const when=dbDraft.captured_at?new Date(dbDraft.captured_at).toLocaleString():'previously';
   $('result').hidden=false;
+  if(resLabel)resLabel.textContent='DRAFT SAVED';
+  if(resActions){resActions.hidden=false;resActions.style.display='';}
   syncDownstreamLinks(dbDraft.intake_id);
+  applyCostVisibility();
   $('result-title').textContent=`${dbDraft.po_number} · ${qty.toLocaleString()} pieces (Saved Draft)`;
   $('result-message').textContent=`Restored saved draft ${dbDraft.intake_id} (${dbDraft.reviewed_by||'manager'}, ${when}) from database. Proceed to Material Planning or reload fresh from PDF to replace with updated extraction.`;
   const resetBtn=elt('button','secondary reset-fresh-pdf-btn',`Reload fresh from PDF (${item.skus.length} lines)`,$('result'));
@@ -638,6 +657,7 @@ function applyOption(i, forceFresh=false){
   report('stage-message',`Loaded saved draft ${dbDraft.intake_id} from database. No need to re-enter unless making changes.`);
  }else if(!localDraft){
   $('result').hidden=true;
+  if(resActions){resActions.hidden=false;resActions.style.display='';}
   report('stage-message','No stock, purchasing, or production records will change.');
  }
  clearConflictBanner();
@@ -813,16 +833,20 @@ function renderOrderSummary(dirty=false){
  const styleMismatches=bom.filter(r=>r.style_code&&r.style_code!==$('style-code').value).length;
  const summary=$('order-summary');
  const details=selectedOption>=0?poOptions[selectedOption]?.details:null;
+ const poVal=$('po-number').value.trim();
+ const styleVal=$('style-code').value.trim();
  const metaParts=[];
+ if(poVal)metaParts.push(`PO ${poVal}`);
+ if(styleVal)metaParts.push(`Style ${styleVal}`);
+ metaParts.push(`${valid?total.toLocaleString('en-US'):'Check piece quantities'} pieces (${skus.length} SKUs${details?.total_cases?`, ${details.total_cases} cases`:''})`);
+ metaParts.push(`${bom.length} BOM line(s)`);
+ if(manual>0)metaParts.push(`${manual} manual`);
  if(details){
   if(details.sales_order_no)metaParts.push(`SO# ${details.sales_order_no}`);
-  if(details.buyer_style_no)metaParts.push(`Style ${details.buyer_style_no}`);
-  if(details.material_no)metaParts.push(`Mat# ${details.material_no}`);
-  if(details.total_cases)metaParts.push(`${details.total_cases} cases`);
   if(canViewCosts&&details.unit_cost)metaParts.push(`${details.unit_cost}/unit`);
   if(canViewCosts&&details.total_order_value)metaParts.push(`Total ${details.total_order_value}`);
  }
- summary.textContent=`${skus.length} size line(s) · ${valid?total.toLocaleString('en-US'):'Check piece quantities'} pieces · ${bom.length} material line(s) · ${manual} manual-source line(s)`+(metaParts.length?` · ${metaParts.join(' · ')}`:'');
+ summary.textContent=metaParts.join(' · ');
  renderReconciliationCard();
  renderPreOBCard();
  renderDrawingsCard();
@@ -833,11 +857,12 @@ function renderOrderSummary(dirty=false){
  applyMod02Step(activeMod02Step);
  checkLiveColleagueConflict();
  const flags=[];
- if(missingUpc)flags.push(`${missingUpc} size line(s) have no UPC in PO (use "Assign missing UPCs / SKU IDs" or enter buyer GTIN)`);
- if(needsRate)flags.push(`${needsRate} material usage/unit value(s) to verify`);
- if(styleMismatches)flags.push(`${styleMismatches} material line(s) belong to another style`);
+ if(missingUpc)flags.push(`${missingUpc} size line(s) missing UPC`);
+ if(needsRate)flags.push(`${needsRate} BOM rate/unit value(s) to verify`);
+ if(styleMismatches)flags.push(`${styleMismatches} BOM line(s) from another style`);
  if(!bom.some(m=>m.category==='FABRIC'))flags.push('No fabric requirement entered');
- $('order-checks').textContent=flags.length?`Before saving: ${flags.join(' · ')}.`:'Draft quantities still require buyer confirmation, revision and delivery checks before any commitment.';
+ $('order-checks').hidden=!flags.length;
+ $('order-checks').textContent=flags.length?`Action needed before saving: ${flags.join(' · ')}.`:'';
  if(dirty)saveWorkDraft();
 }
 function getColorQtyMap(skus){
@@ -1196,21 +1221,31 @@ function renderOrderDetailsCard(details){
  box.replaceChildren();
  elt('summary','','Commercial, logistics, fabric & packing details from PO',box);
  const grid=elt('div','select-grid',undefined,box);
+ const uniqJoin=(...vals)=>{
+  const seen=new Set(), out=[];
+  for(const raw of vals){
+   const s=String(raw||'').trim();
+   if(!s)continue;
+   const k=s.toUpperCase();
+   if(seen.has(k))continue;
+   seen.add(k);out.push(s);
+  }
+  return out.join(' · ');
+ };
  const pairs=[
-  ['SO / PO #',details.sales_order_no],['Customer PO #',details.customer_po_no],
-  ['Project / Style',details.project_no],['Buyer Style #',details.buyer_style_no],
-  ['Material #',details.material_no],['PLM #',details.plm_no],
-  ['Program #',details.program_no],['Supplier #',details.supplier_no],
-  ['Customer / Buyer',[details.customer,details.buyer].filter(Boolean).join(' · ')],
-  ['Vendor / Goods Supplier',[details.vendor_code,details.goods_supplier].filter(Boolean).join(' · ')],
-  ['Country of Origin',details.country_of_origin],['Factory ID',details.factory_id],
-  ['Dept / Fineline / Season',[details.dept,details.fineline,details.season,details.season_code].filter(Boolean).join(' · ')],
-  ...(canViewCosts?[['Unit Cost / Retail / Total',[details.unit_cost,details.retail_price,details.total_order_value].filter(Boolean).join(' · ')]]:[]),
-  ['Total Cases / Whse',[details.total_cases,details.warehouse,details.ship_to].filter(Boolean).join(' · ')],
-  ['In-Whse / MABD / Cancel',[details.in_whse_date,details.mabd,details.cancel_date].filter(Boolean).join(' · ')],
-  ['Ex-Factory / Ex-Port / ETA',[details.ex_factory_date,details.ex_port_date,details.eta_to_port].filter(Boolean).join(' · ')],
-  ['Incoterms / Ship Mode / Ports',[details.incoterms,details.ship_mode,details.port_of_exit,details.port_of_entry].filter(Boolean).join(' · ')],
-  ['Fabric Spec & Content',[details.fabric_spec,details.fabric_content,details.fabric_weight_gsm,details.hts_code].filter(Boolean).join(' · ')]
+  ['PO / SO #',uniqJoin(details.customer_po_no,details.sales_order_no?`SO# ${details.sales_order_no}`:'')],
+  ['Style / Project',uniqJoin(details.buyer_style_no,details.project_no)],
+  ['Material / PLM / Program',uniqJoin(details.material_no,details.plm_no,details.program_no)],
+  ['Supplier #',details.supplier_no],
+  ['Customer / Buyer',uniqJoin(details.customer,details.buyer)],
+  ['Vendor / Supplier',uniqJoin(details.vendor_code,details.goods_supplier)],
+  ['Origin / Factory',uniqJoin(details.country_of_origin,details.factory_id)],
+  ['Season / Dept',uniqJoin(details.dept,details.fineline,details.season,details.season_code)],
+  ...(canViewCosts?[['Unit Cost / Retail / Total',uniqJoin(details.unit_cost,details.retail_price,details.total_order_value)]]:[]),
+  ['Cases / Destination',uniqJoin(details.total_cases?`${details.total_cases} cases`:'',details.warehouse,details.ship_to)],
+  ['Key Dates',uniqJoin(details.ex_factory_date?`Ex-Factory ${details.ex_factory_date}`:'',details.ex_port_date?`Ex-Port ${details.ex_port_date}`:'',details.eta_to_port?`ETA ${details.eta_to_port}`:'',details.in_whse_date?`In-Whse ${details.in_whse_date}`:'',details.mabd?`MABD ${details.mabd}`:'',details.cancel_date?`Cancel ${details.cancel_date}`:'')],
+  ['Incoterms / Logistics',uniqJoin(details.incoterms,details.ship_mode,details.port_of_exit,details.port_of_entry)],
+  ['Fabric / GSM / HTS',uniqJoin(details.fabric_spec,details.fabric_content,details.fabric_weight_gsm,details.hts_code)]
  ];
  for(const [label,val] of pairs){
   if(!val)continue;
@@ -1691,9 +1726,7 @@ async function analyze(){
   preview=out;analyzedSources={po,bom};canViewCosts=out.can_view_costs!==false;poOptions=out.po_options||[];
   materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
   if($('stage'))$('stage').textContent=canViewCosts?'Save draft order →':'Save Draft & Send to CEO for Costing →';
-  if(!canViewCosts&&typeof document.querySelectorAll==='function'){
-   document.querySelectorAll('a[href="/costing"], a[href="/ceo"], a[href="/static/costing.html"]').forEach(a=>{a.hidden=true;});
-  }
+  applyCostVisibility();
   if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
    let dl=document.querySelector?.('#ag-supplier-list');
    if(!dl&&$('review')){dl=elt('datalist','',undefined,$('review'));dl.id='ag-supplier-list';}
@@ -1703,11 +1736,14 @@ async function analyze(){
   sourceExcerpts(out.po_source,'po-evidence','po-evidence-title');
   sourceExcerpts(out.bom_source,'bom-evidence','bom-evidence-title');
   $('review').hidden=false;
-  const detected=poOptions.reduce((n,o)=>n+o.skus.length,0);
-  const savedNotice=existingDrafts.length?` ${existingDrafts.length} saved colleague draft(s) found for these files.`:'';
-  $('coverage').textContent=`Found ${detected} size line(s) and ${materials.length} material line(s). Check every value before saving.${techHints.length?` ${techHints.length} extra material suggestion(s) need checking.`:''}${savedNotice}`;
-  $('issues').hidden=!(out.issues||[]).length;
-  if((out.issues||[]).length)$('issues').textContent=(out.issues||[]).join(' · ');
+  const covParts=[];
+  if(existingDrafts.length)covParts.push(`${existingDrafts.length} saved colleague draft(s) on file`);
+  if(techHints.length)covParts.push(`${techHints.length} Tech Pack BOM hint(s) in Step 3`);
+  $('coverage').hidden=!covParts.length;
+  $('coverage').textContent=covParts.join(' · ');
+  const actionableIssues=(out.issues||[]).filter(msg=>!/^Structured Prepack PO\b/i.test(msg)&&!/tech-pack BOM row\(s\) were recognized as evidence only/i.test(msg));
+  $('issues').hidden=!actionableIssues.length;
+  if(actionableIssues.length)$('issues').textContent=actionableIssues.join(' · ');
   const activeStyle=($('style-code').value.trim()||poOptions[0]?.style_code||'').toUpperCase();
   if(activeStyle&&preOBHints.length&&typeof window!=='undefined'&&window.localStorage){
    try{window.localStorage.setItem(`agiparel:buyer-review:preob:v1:${activeStyle}`,JSON.stringify(preOBHints));}catch{}
@@ -1833,7 +1869,12 @@ async function stage(){
   }
   clearConflictBanner();
   $('result').hidden=false;
+  const resLabel=$('result').querySelector?.('.chapter-label');
+  const resActions=$('result').querySelector?.('.actions');
+  if(resLabel)resLabel.textContent='DRAFT SAVED';
+  if(resActions){resActions.hidden=false;resActions.style.display='';}
   syncDownstreamLinks(out.intake.id);
+  applyCostVisibility();
   $('result-title').textContent=`${out.intake.po_number} · ${out.intake.ordered_qty.toLocaleString()} pieces`;
   $('result-message').textContent=`Draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Review material needs next. Buying, stock and production remain on hold.`;
   clearWorkDraft(req.po_document_id,req.bom_document_id,out.intake.po_number);

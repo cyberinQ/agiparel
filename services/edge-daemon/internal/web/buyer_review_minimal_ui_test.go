@@ -26,7 +26,7 @@ func TestBuyerChapterMinimalUXPreservesOrderReview(t *testing.T) {
 		`id="po-number"`, `id="style-code"`, `id="sku-rows"`, `id="bom-rows"`,
 		`id="techpack-workbench"`, `id="po-evidence"`, `id="bom-evidence"`,
 		`id="review-note"`, `id="acknowledged"`, `id="stage"`, `id="result"`,
-		`0.000`, `PROPOSED · HOLD`,
+		`0.000`,
 	} {
 		if !strings.Contains(html, token) {
 			t.Errorf("buyer UI missing %q", token)
@@ -49,7 +49,7 @@ func TestBuyerChapterMinimalUXPreservesOrderReview(t *testing.T) {
 			t.Errorf("buyer JS missing %q", token)
 		}
 	}
-	for _, old := range []string{`DEVELOPMENT · RESTRICTED`, `<header class="top">`, `<ol class="ag-steps"`, `class="hero-art"`} {
+	for _, old := range []string{`DEVELOPMENT · RESTRICTED`, `<header class="top">`, `<ol class="ag-steps"`, `class="hero-art"`, `PROPOSED · HOLD`} {
 		if strings.Contains(html, old) {
 			t.Errorf("buyer page contains obsolete clutter %q", old)
 		}

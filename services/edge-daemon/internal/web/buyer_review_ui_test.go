@@ -10,7 +10,7 @@ func TestBuyerReviewNavigationAndSourceDisclosure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, needed := range []string{`src="/static/workspace_nav.js"`, `id="po-source"`, `id="bom-source"`, `id="acknowledged"`, `id="review-note"`, "PROPOSED · HOLD", "/documents", "/material-planning"} {
+	for _, needed := range []string{`src="/static/workspace_nav.js"`, `id="po-source"`, `id="bom-source"`, `id="acknowledged"`, `id="review-note"`, "/documents", "/material-planning"} {
 		if !strings.Contains(string(html), needed) {
 			t.Errorf("missing %s", needed)
 		}

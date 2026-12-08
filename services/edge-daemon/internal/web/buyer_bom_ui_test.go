@@ -10,7 +10,7 @@ func TestBuyerTechPackReviewRequiresHumanConsumptionAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{`id="techpack-workbench"`, `id="techpack-candidates"`, `0.000`, `a verified rate and unit`, `/documents`, `PROPOSED · HOLD`} {
+	for _, text := range []string{`id="techpack-workbench"`, `id="techpack-candidates"`, `0.000`, `a verified rate and unit`, `/documents`} {
 		if !strings.Contains(string(page), text) {
 			t.Errorf("missing buyer review safety disclosure or control %q", text)
 		}

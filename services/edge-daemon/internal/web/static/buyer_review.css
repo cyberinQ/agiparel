@@ -48,7 +48,7 @@ body[data-ag-phase="buyer"] td input,body[data-ag-phase="buyer"] td select{width
 body[data-ag-phase="buyer"] td [data-field="quantity"],body[data-ag-phase="buyer"] td [data-field="source_ordinal"]{font-variant-numeric:tabular-nums}
 body[data-ag-phase="buyer"] .source-box,body[data-ag-phase="buyer"] .techpack-panel{border:1px solid #dbe3e9;background:#f9fbfd;border-radius:10px;margin:18px 0;padding:12px 15px}
 body[data-ag-phase="buyer"] details summary{font-size:14px;font-weight:750;cursor:pointer;min-height:36px;display:flex;align-items:center}
-body[data-ag-phase="buyer"] details[hidden]{display:none!important}
+body[data-ag-phase="buyer"] details[hidden],body[data-ag-phase="buyer"] [hidden]{display:none!important}
 body[data-ag-phase="buyer"] .techpack-candidates{max-height:none}
 body[data-ag-phase="buyer"] .note{display:block;font-size:14px;margin-top:18px}
 body[data-ag-phase="buyer"] .note textarea{width:100%}
