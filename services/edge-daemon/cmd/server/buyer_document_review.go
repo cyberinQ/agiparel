@@ -1257,6 +1257,12 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		canViewCosts := isCEOOrApprover(r)
 		if !canViewCosts {
 			redactBuyerReviewCosts(opts, techHints, existingDrafts)
+			redactBuyerSourceCosts(&po)
+			if req.BOMDocumentID != req.PODocumentID {
+				redactBuyerSourceCosts(&bom)
+			} else {
+				bom = po
+			}
 		}
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Database unavailable", 503)
@@ -1876,7 +1882,7 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 	return hints
 }
 
-var redactPriceTokenRe = regexp.MustCompile(`(?i)(?:[\$€£]\s*[0-9]+(?:\.[0-9]+)?(?:\s*/\s*[A-Za-z]+)?)`)
+var redactPriceTokenRe = regexp.MustCompile(`(?i)(?:[\$€£]\s*[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?(?:\s*/\s*[A-Za-z]+)?)`)
 
 func isCEOOrApprover(r *http.Request) bool {
 	editor := strings.TrimSpace(os.Getenv("AGIPAREL_EDITOR_USER"))
@@ -1886,11 +1892,46 @@ func isCEOOrApprover(r *http.Request) bool {
 	return !strings.EqualFold(resolveOperatorID(r, ""), editor)
 }
 
+func requireCEOOrApprover(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isCEOOrApprover(r) {
+			http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func handleCostingRedirect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isCEOOrApprover(r) {
+		http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
+		return
+	}
+	target := "/static/costing.html"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
 func redactPriceText(s string) string {
 	if s == "" {
 		return s
 	}
 	return strings.TrimSpace(redactPriceTokenRe.ReplaceAllString(s, "[CEO-ONLY]"))
+}
+
+func redactBuyerSourceCosts(src *buyerSource) {
+	if src == nil {
+		return
+	}
+	for i := range src.Segments {
+		src.Segments[i].Content = redactPriceText(src.Segments[i].Content)
+	}
 }
 
 func redactBuyerReviewCosts(opts []buyerOrderOption, techHints []buyerBOMHint, drafts []buyerSavedDraft) {

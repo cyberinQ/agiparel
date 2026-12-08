@@ -17,13 +17,13 @@ import (
 )
 
 func registerCostingAndShopfloorRoutesV52(mux *http.ServeMux, s *EdgeServer) {
-	mux.HandleFunc("/api/v1/costing/rates", s.handleCostingRatesV52)
-	mux.HandleFunc("/api/v1/costing/sheets", s.handleCostingSheetsV52)
-	mux.HandleFunc("/api/v1/costing/preview", s.handleCostingPreviewV52)
-	mux.HandleFunc("/api/v1/costing/replan", s.handleCostingReplanV52)
-	mux.HandleFunc("/api/v1/costing/submit", s.handleCostingSubmitV52)
-	mux.HandleFunc("/api/v1/costing/decide", s.handleCostingDecideV52)
-	mux.HandleFunc("/api/v1/costing/confirm", s.handleCostingConfirmV52)
+	mux.HandleFunc("/api/v1/costing/rates", requireCEOOrApprover(s.handleCostingRatesV52))
+	mux.HandleFunc("/api/v1/costing/sheets", requireCEOOrApprover(s.handleCostingSheetsV52))
+	mux.HandleFunc("/api/v1/costing/preview", requireCEOOrApprover(s.handleCostingPreviewV52))
+	mux.HandleFunc("/api/v1/costing/replan", requireCEOOrApprover(s.handleCostingReplanV52))
+	mux.HandleFunc("/api/v1/costing/submit", requireCEOOrApprover(s.handleCostingSubmitV52))
+	mux.HandleFunc("/api/v1/costing/decide", requireCEOOrApprover(s.handleCostingDecideV52))
+	mux.HandleFunc("/api/v1/costing/confirm", requireCEOOrApprover(s.handleCostingConfirmV52))
 
 	mux.HandleFunc("/api/v1/planning/assigned-ob", s.handleAssignedOBV52)
 	mux.HandleFunc("/api/v1/planning/assigned-ob/piece-scanout", s.handleAssignedOBPieceScanoutV52)

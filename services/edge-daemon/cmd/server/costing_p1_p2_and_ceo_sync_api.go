@@ -14,11 +14,11 @@ import (
 )
 
 func registerCostingP1P2AndCEOSyncRoutesV53(mux *http.ServeMux, s *EdgeServer) {
-	mux.HandleFunc("/api/v1/costing/cut-tag-preview", s.handleCostingCutTagPreviewV53)
-	mux.HandleFunc("/api/v1/costing/carton-preview", s.handleCostingCartonPreviewV53)
-	mux.HandleFunc("/api/v1/costing/scenarios", s.handleCostingScenariosV53)
-	mux.HandleFunc("/api/v1/costing/sampling-tna", s.handleCostingSamplingTNAV53)
-	mux.HandleFunc("/api/v1/costing/ocr-variance", s.handleCostingOCRVarianceV53)
+	mux.HandleFunc("/api/v1/costing/cut-tag-preview", requireCEOOrApprover(s.handleCostingCutTagPreviewV53))
+	mux.HandleFunc("/api/v1/costing/carton-preview", requireCEOOrApprover(s.handleCostingCartonPreviewV53))
+	mux.HandleFunc("/api/v1/costing/scenarios", requireCEOOrApprover(s.handleCostingScenariosV53))
+	mux.HandleFunc("/api/v1/costing/sampling-tna", requireCEOOrApprover(s.handleCostingSamplingTNAV53))
+	mux.HandleFunc("/api/v1/costing/ocr-variance", requireCEOOrApprover(s.handleCostingOCRVarianceV53))
 
 	mux.HandleFunc("/api/v1/sync/factory-push", s.handleFactoryToCloudSyncV53)
 	mux.HandleFunc("/api/v1/ceo/six-stage-board", s.handleCEOSixStageDashboardV53)

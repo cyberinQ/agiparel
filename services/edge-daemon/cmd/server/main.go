@@ -221,17 +221,7 @@ func main() {
 	}
 	mux.HandleFunc("/ceo", ceoRedirect)
 	mux.HandleFunc("/ceo-dashboard", ceoRedirect)
-	mux.HandleFunc("/costing", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if !isCEOOrApprover(r) {
-			http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
-			return
-		}
-		http.Redirect(w, r, "/static/costing.html", http.StatusFound)
-	})
+	mux.HandleFunc("/costing", handleCostingRedirect)
 	// Public routes are isolated; every other route requires operator access.
 	registerPublicPortal(mux)
 	registerPublicAccountRoutes(mux, server.browser)
@@ -312,7 +302,7 @@ func main() {
 	// Batch 06: tenant-scoped, immutable, non-authoritative material what-if scenarios.
 	mux.HandleFunc("/api/v1/material-scenario", server.handleMaterialScenario)
 	mux.HandleFunc("/api/v1/material-scenario/prefill", server.handleMaterialScenarioPrefill)
-	mux.HandleFunc("/api/v1/costing/factory-context", server.handleCostingFactoryContext)
+	mux.HandleFunc("/api/v1/costing/factory-context", requireCEOOrApprover(server.handleCostingFactoryContext))
 	mux.HandleFunc("/material-planning", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -458,7 +448,14 @@ func main() {
 		_, _ = w.Write(data)
 	})
 
-	mux.Handle("/static/", http.StripPrefix("/static/", web.StaticHandler()))
+	staticHandler := http.StripPrefix("/static/", web.StaticHandler())
+	mux.HandleFunc("/static/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(strings.TrimSpace(r.URL.Path), "/static/costing.html") && !isCEOOrApprover(r) {
+			http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
+			return
+		}
+		staticHandler.ServeHTTP(w, r)
+	})
 
 	// Retire the old browser-only stopwatch that generated phantom tags and counters.
 	mux.HandleFunc("/sew01", func(w http.ResponseWriter, r *http.Request) {

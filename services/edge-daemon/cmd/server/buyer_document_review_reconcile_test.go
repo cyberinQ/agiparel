@@ -3,6 +3,9 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -115,5 +118,51 @@ func TestPrepareBuyerSubmissionPerColorBOM(t *testing.T) {
 	}
 	if _, err := prepareBuyerSubmission(badReq, po, bom); err == nil {
 		t.Fatal("expected error for zero consumption on second color BOM row")
+	}
+}
+
+func TestCostingRedirectAndCEOGatingAndSourceRedaction(t *testing.T) {
+	t.Setenv("AGIPAREL_EDITOR_USER", "dev1")
+
+	// Approver keeps ?intake= query string on redirect.
+	req := httptest.NewRequest(http.MethodGet, "http://example.test/costing?intake=OI-abc123", nil)
+	req.SetBasicAuth("dev", "1212")
+	rec := httptest.NewRecorder()
+	handleCostingRedirect(rec, req)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/static/costing.html?intake=OI-abc123" {
+		t.Fatalf("unexpected approver redirect: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Editor is blocked from /costing and requireCEOOrApprover-wrapped APIs.
+	edReq := httptest.NewRequest(http.MethodGet, "http://example.test/costing?intake=OI-abc123", nil)
+	edReq.SetBasicAuth("dev1", "1212")
+	edRec := httptest.NewRecorder()
+	handleCostingRedirect(edRec, edReq)
+	if edRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for editor on /costing, got %d", edRec.Code)
+	}
+
+	apiCalled := false
+	guarded := requireCEOOrApprover(func(w http.ResponseWriter, r *http.Request) {
+		apiCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+	apiRec := httptest.NewRecorder()
+	guarded(apiRec, edReq)
+	if apiRec.Code != http.StatusForbidden || apiCalled {
+		t.Fatalf("expected editor blocked on costing API: code=%d called=%v", apiRec.Code, apiCalled)
+	}
+
+	okRec := httptest.NewRecorder()
+	guarded(okRec, req)
+	if okRec.Code != http.StatusOK || !apiCalled {
+		t.Fatalf("expected approver allowed on costing API: code=%d called=%v", okRec.Code, apiCalled)
+	}
+
+	// Source segment price tokens (including comma-formatted totals) are redacted.
+	src := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Content: "Unit Price $6.90 Total Amount $115,920.00"}}}
+	redactBuyerSourceCosts(&src)
+	if strings.Contains(src.Segments[0].Content, "6.90") || strings.Contains(src.Segments[0].Content, "115,920.00") {
+		t.Fatalf("source segment prices leaked: %q", src.Segments[0].Content)
 	}
 }
