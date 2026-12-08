@@ -1,37 +1,47 @@
 <!doctype html>
-<!-- Author: Sunil Jain, CyberinQ LLC — Unified RFID Tag Lifecycle Console (Commission, Map, Remap, Split, Combine, Return/Retire). -->
+<!-- Author: Sunil Jain, CyberinQ LLC — End-to-End Reusable Physical RFID Lifecycle, Reconfiguration & Movement Console. -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Agiparel · RFID Tag Lifecycle Console</title>
+  <title>Agiparel · RFID Pool &amp; Physical Movement Console</title>
   <link rel="stylesheet" href="/static/ux_unified.css" />
   <script src="/static/workspace_nav.js" defer></script>
   <style>
-    .rfid-wrap { max-width: 1440px; margin: 0 auto; padding: 18px; }
-    .card { background: #fff; border: 1px solid #d7dee8; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 12px; }
+    .rfid-wrap { max-width: 1460px; margin: 0 auto; padding: 16px; }
+    .card { background: #fff; border: 1px solid #d7dee8; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
     .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
     .kpi small { display: block; color: #64748b; font-weight: 700; font-size: 11px; text-transform: uppercase; }
     .kpi strong { display: block; font-size: 22px; margin-top: 4px; color: #0f172a; }
+    .mat-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #e2e8f0; }
+    .mat-chip { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
     .tab-bar { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 14px; }
-    .tab-btn { padding: 7px 13px; border-radius: 7px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-weight: 700; font-size: 12px; cursor: pointer; }
-    .tab-btn.active { background: #167e88; color: #fff; border-color: #167e88; }
+    .tab-btn { padding: 7px 12px; border-radius: 7px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-weight: 700; font-size: 12px; cursor: pointer; }
+    .tab-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
     .form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 10px; }
     .form-row label { font-size: 12px; font-weight: 700; display: flex; flex-direction: column; gap: 4px; color: #334155; }
-    .form-row input, .form-row select { min-height: 36px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px; }
+    .form-row input, .form-row select, .form-row textarea { min-height: 36px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px; background: #fff; color: #0f172a; }
+    .form-row textarea { min-height: 60px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .inline-chk { flex-direction: row !important; align-items: center !important; gap: 6px !important; padding-bottom: 8px; }
+    .inline-chk input { min-height: 16px !important; width: 16px; height: 16px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     button.primary { padding: 8px 14px; background: #167e88; color: #fff; border: 0; border-radius: 7px; font-weight: 700; cursor: pointer; min-height: 36px; }
+    button.primary:hover { background: #115e66; }
+    button.accent { padding: 8px 14px; background: #1d4ed8; color: #fff; border: 0; border-radius: 7px; font-weight: 700; cursor: pointer; min-height: 36px; }
     button.secondary { padding: 7px 12px; background: #fff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 7px; font-weight: 700; cursor: pointer; min-height: 36px; }
+    button.mini { padding: 3px 8px; font-size: 11px; border-radius: 5px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-weight: 700; cursor: pointer; }
+    button.mini:hover { background: #f1f5f9; border-color: #167e88; color: #167e88; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
-    th, td { border: 1px solid #e2e8f0; padding: 7px 9px; text-align: left; }
-    th { background: #f8fafc; font-size: 11px; text-transform: uppercase; color: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+    th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; vertical-align: middle; }
+    th { background: #f8fafc; font-size: 11px; text-transform: uppercase; color: #475569; white-space: nowrap; }
     .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
     .st-UNUSED { background: #e0f2fe; color: #0369a1; }
     .st-MAPPED { background: #dcfce7; color: #166534; }
     .st-FAULTY, .st-RETIRED { background: #fee2e2; color: #991b1b; }
-    .st-SPLIT, .st-MERGED { background: #fef3c7; color: #92400e; }
+    .reuse-pill { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; margin-left: 4px; }
+    .row-acts { display: flex; flex-wrap: wrap; gap: 4px; }
   </style>
 </head>
 <body>
@@ -39,72 +49,222 @@
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <h2 style="margin:0;">RFID Tag Lifecycle &amp; Pool Console</h2>
-          <p style="margin:4px 0 0;color:#475569;font-size:13px;">CF-RU5202 USB-HID ready · Commission, Map, Remap, Split, Combine, Return &amp; Retire across Rolls, Bundles, Garments, Cartons, and Assets.</p>
+          <h2 style="margin:0;">Reusable Physical RFID Pool, Reconfiguration &amp; Movement Console</h2>
+          <p style="margin:4px 0 0;color:#475569;font-size:13px;">CF-RU5202 / NFC / UHF ready · Reusable physical tags moving across Fabric Rolls, Trims, Cut Bundles, Sub-Assemblies, Garments, Cartons, and Bulletin Readers.</p>
         </div>
-        <div style="display:flex;gap:12px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" id="rfid-refresh" class="secondary">Refresh Ledger</button>
           <button type="button" id="rfid-export" class="secondary" disabled>Export Audit CSV ↓</button>
         </div>
       </div>
       <div class="kpi-grid">
         <div class="kpi"><small>Total Pool</small><strong id="kpi-total">0</strong></div>
-        <div class="kpi"><small>Unused (Ready)</small><strong id="kpi-unused">0</strong></div>
-        <div class="kpi"><small>Mapped (Active)</small><strong id="kpi-mapped">0</strong></div>
+        <div class="kpi"><small>Unused (Reusable Ready)</small><strong id="kpi-unused">0</strong></div>
+        <div class="kpi"><small>Active Mapped</small><strong id="kpi-mapped">0</strong></div>
         <div class="kpi"><small>Faulty / Retired</small><strong id="kpi-retired">0</strong></div>
-        <div class="kpi"><small>Audit Events</small><strong id="kpi-events">0</strong></div>
+        <div class="kpi"><small>Audit &amp; Move Events</small><strong id="kpi-events">0</strong></div>
       </div>
+      <div id="rfid-material-strip" class="mat-strip"></div>
     </div>
 
     <div class="card">
       <div class="tab-bar" role="tablist">
         <button type="button" class="tab-btn active" data-tab="pane-commission">1. Commission Pool</button>
         <button type="button" class="tab-btn" data-tab="pane-map">2. Map Tag</button>
-        <button type="button" class="tab-btn" data-tab="pane-remap">3. Remap (Replace Faulty)</button>
-        <button type="button" class="tab-btn" data-tab="pane-split">4. Split Bundle / Roll</button>
-        <button type="button" class="tab-btn" data-tab="pane-combine">5. Combine / Merge</button>
-        <button type="button" class="tab-btn" data-tab="pane-return">6. Return / Retire</button>
+        <button type="button" class="tab-btn" data-tab="pane-edit">3. Edit / Reassign</button>
+        <button type="button" class="tab-btn" data-tab="pane-scan">4. Scan / Move &amp; Count</button>
+        <button type="button" class="tab-btn" data-tab="pane-remap">5. Remap Faulty</button>
+        <button type="button" class="tab-btn" data-tab="pane-split">6. Split</button>
+        <button type="button" class="tab-btn" data-tab="pane-combine">7. Combine</button>
+        <button type="button" class="tab-btn" data-tab="pane-return">8. Recycle / Recover / Retire</button>
       </div>
 
-      <p id="rfid-status" role="status" aria-live="polite" style="font-weight:700;font-size:13px;margin:0 0 12px;color:#1e5869;">Focus any EPC field and tap a tag on your CF-RU5202 reader.</p>
+      <p id="rfid-status" role="status" aria-live="polite" style="font-weight:700;font-size:13px;margin:0 0 12px;color:#1e5869;">Focus any EPC field and tap a physical tag on your reader, or click Edit / Scan on any tag below.</p>
 
+      <!-- 1. Commission Pool (Single + Bulk) -->
       <div id="pane-commission" class="tab-pane">
         <div class="form-row">
           <label>Tag Type
             <select id="comm-type">
               <option value="UHF_BUNDLE">UHF Bundle Card (Reusable)</option>
               <option value="UHF_ROLL">UHF Fabric Roll Tag (Reusable)</option>
+              <option value="UHF_TRIM">UHF Trim Bin / Carton Tag (Reusable)</option>
+              <option value="NFC_BUNDLE">NFC Sub-Assembly Fob (Reusable)</option>
               <option value="NFC_OPERATOR">NFC Operator / Station Puck</option>
+              <option value="RTLS_TROLLEY">RTLS Trolley / Bin Tag (Reusable)</option>
               <option value="UHF_GARMENT">UHF SGTIN-96 Garment Tag</option>
               <option value="UHF_CARTON">UHF SSCC Carton Tag</option>
             </select>
           </label>
-          <label style="flex:1;min-width:240px;">Tap Tag EPC / UID (Enter to add to UNUSED pool)
+          <label>Printed Label (optional)
+            <input id="comm-human" placeholder="TAG-001" style="width:115px;" />
+          </label>
+          <label class="inline-chk">
+            <input id="comm-reusable" type="checkbox" checked />
+            <span>Reusable physical tag</span>
+          </label>
+          <label style="flex:1;min-width:220px;">Tap Tag EPC / UID (Enter to add)
             <input id="comm-epc" class="mono" autocomplete="off" placeholder="E280117000000101" />
           </label>
           <button type="button" id="comm-btn" class="primary">Commission Tag</button>
         </div>
+        <details style="margin-top:8px;">
+          <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#475569;">Bulk Commission Multiple Tags (paste one EPC per line or comma-separated)</summary>
+          <div class="form-row" style="margin-top:8px;">
+            <label style="flex:1;min-width:300px;">EPC List
+              <textarea id="comm-bulk" placeholder="E280117000000101&#10;E280117000000102&#10;E280117000000103"></textarea>
+            </label>
+            <button type="button" id="comm-bulk-btn" class="secondary">Commission Batch</button>
+          </div>
+        </details>
       </div>
 
+      <!-- 2. Map UNUSED Tag -->
       <div id="pane-map" class="tab-pane" hidden>
         <div class="form-row">
-          <label>Tag EPC (must be UNUSED) <input id="map-epc" class="mono" placeholder="E280117000000101" /></label>
-          <label>Target Type
+          <label>Tag EPC (UNUSED) <input id="map-epc" class="mono" placeholder="E280117000000101" style="width:175px;" /></label>
+          <label>Material / Target Type
             <select id="map-target-type">
-              <option value="BUNDLE">BUNDLE</option>
-              <option value="ROLL">ROLL</option>
-              <option value="GARMENT">GARMENT</option>
-              <option value="CARTON">CARTON</option>
-              <option value="ASSET">ASSET</option>
+              <option value="BUNDLE">BUNDLE (Cut Bundle)</option>
+              <option value="ROLL">ROLL (Fabric Roll)</option>
+              <option value="TRIM">TRIM (Zippers / Buttons / Thread / Interlining)</option>
+              <option value="SUB_ASSEMBLY">SUB_ASSEMBLY (Back / Front / Waistband)</option>
+              <option value="GARMENT">GARMENT (Single Pc)</option>
+              <option value="CARTON">CARTON (Packed Box)</option>
+              <option value="TROLLEY">TROLLEY (WIP Carrier)</option>
+              <option value="ASSET">ASSET / MACHINE</option>
             </select>
           </label>
-          <label>Target ID <input id="map-target-id" placeholder="B-001 / RL-001" /></label>
-          <label>PO Number <input id="map-po" placeholder="02-BC-3853" style="width:120px;" /></label>
-          <label>Qty (pcs or m) <input id="map-qty" type="number" step="0.01" value="25" style="width:95px;" /></label>
-          <label>Zone <input id="map-zone" value="CUTTING" style="width:110px;" /></label>
+          <label>Target ID <input id="map-target-id" placeholder="B-001 / RL-001 / TRM-01" style="width:155px;" /></label>
+          <label>PO # <input id="map-po" placeholder="02-BC-3853" style="width:115px;" /></label>
+          <label>Style # <input id="map-style" placeholder="SWBS9064" style="width:105px;" /></label>
+          <label>Color <input id="map-color" placeholder="NAVY" style="width:85px;" /></label>
+          <label>Size <input id="map-size" placeholder="32" style="width:68px;" /></label>
+        </div>
+        <div class="form-row">
+          <label>Qty <input id="map-qty" type="number" step="0.01" value="25" style="width:88px;" /></label>
+          <label>UOM
+            <select id="map-uom">
+              <option value="PCS">PCS</option>
+              <option value="M">M</option>
+              <option value="YD">YD</option>
+              <option value="ROLL">ROLL</option>
+              <option value="CONE">CONE</option>
+              <option value="BOX">BOX</option>
+              <option value="PACK">PACK</option>
+            </select>
+          </label>
+          <label>Zone <input id="map-zone" value="CUTTING" style="width:115px;" /></label>
+          <label>Linked OB Bulletin
+            <select id="map-bulletin" style="min-width:190px;"><option value="">— Optional Bulletin —</option></select>
+          </label>
+          <label>Tracking Mode
+            <select id="map-mode">
+              <option value="BUNDLE_ALONE">Bundle Alone</option>
+              <option value="BUNDLE_WITH_BUNDLE">Bundle + Bundle</option>
+              <option value="SINGLE_PC">Single Pc</option>
+              <option value="VALIDATE">Validate (QC)</option>
+              <option value="ROLL_STORAGE">Roll Storage</option>
+              <option value="TRIM_ISSUE">Trim Issue</option>
+            </select>
+          </label>
           <button type="button" id="map-btn" class="primary">Map Tag</button>
         </div>
       </div>
 
+      <!-- 3. Edit / Reconfigure / One-Step Reassign -->
+      <div id="pane-edit" class="tab-pane" hidden>
+        <p style="margin:0 0 10px;font-size:12px;color:#475569;"><strong>Re-edit</strong> updates metadata/qty/zone/bulletin in-place on the current cycle. <strong>One-Step Reassign</strong> recycles a reusable physical tag onto a brand new Roll, Trim, Bundle, Garment, or Carton and increments its reuse cycle count.</p>
+        <div class="form-row">
+          <label>Tag EPC <input id="edit-epc" class="mono" placeholder="Click Edit on any tag below" style="width:175px;" /></label>
+          <label>Tag Type
+            <select id="edit-tag-type">
+              <option value="UHF_BUNDLE">UHF_BUNDLE</option>
+              <option value="UHF_ROLL">UHF_ROLL</option>
+              <option value="UHF_TRIM">UHF_TRIM</option>
+              <option value="NFC_BUNDLE">NFC_BUNDLE</option>
+              <option value="NFC_OPERATOR">NFC_OPERATOR</option>
+              <option value="RTLS_TROLLEY">RTLS_TROLLEY</option>
+              <option value="UHF_GARMENT">UHF_GARMENT</option>
+              <option value="UHF_CARTON">UHF_CARTON</option>
+            </select>
+          </label>
+          <label>Printed Label <input id="edit-human" placeholder="TAG-001" style="width:105px;" /></label>
+          <label class="inline-chk"><input id="edit-reusable" type="checkbox" checked /><span>Reusable</span></label>
+          <label>Target Type
+            <select id="edit-target-type">
+              <option value="BUNDLE">BUNDLE</option>
+              <option value="ROLL">ROLL</option>
+              <option value="TRIM">TRIM</option>
+              <option value="SUB_ASSEMBLY">SUB_ASSEMBLY</option>
+              <option value="GARMENT">GARMENT</option>
+              <option value="CARTON">CARTON</option>
+              <option value="TROLLEY">TROLLEY</option>
+              <option value="ASSET">ASSET</option>
+            </select>
+          </label>
+          <label>Target ID <input id="edit-target-id" placeholder="B-002 / TRM-04" style="width:135px;" /></label>
+        </div>
+        <div class="form-row">
+          <label>PO # <input id="edit-po" style="width:110px;" /></label>
+          <label>Style # <input id="edit-style" style="width:100px;" /></label>
+          <label>Color <input id="edit-color" style="width:82px;" /></label>
+          <label>Size <input id="edit-size" style="width:65px;" /></label>
+          <label>Qty <input id="edit-qty" type="number" step="0.01" style="width:84px;" /></label>
+          <label>UOM <input id="edit-uom" value="PCS" style="width:65px;" /></label>
+          <label>Zone <input id="edit-zone" style="width:110px;" /></label>
+          <label>Bulletin <select id="edit-bulletin" style="min-width:170px;"><option value="">— Optional —</option></select></label>
+          <label>Tracking Mode
+            <select id="edit-mode">
+              <option value="BUNDLE_ALONE">Bundle Alone</option>
+              <option value="BUNDLE_WITH_BUNDLE">Bundle + Bundle</option>
+              <option value="SINGLE_PC">Single Pc</option>
+              <option value="VALIDATE">Validate</option>
+              <option value="ROLL_STORAGE">Roll Storage</option>
+              <option value="TRIM_ISSUE">Trim Issue</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label style="flex:1;min-width:220px;">Reason / Audit Note <input id="edit-reason" placeholder="e.g., Adjusted meterage after inspection / Reused tag on new bundle" /></label>
+          <button type="button" id="edit-btn" class="primary">Save Reconfiguration</button>
+          <button type="button" id="reassign-btn" class="accent">Reassign Tag (Next Cycle)</button>
+        </div>
+      </div>
+
+      <!-- 4. Physical Movement Scan & Bulletin Counting -->
+      <div id="pane-scan" class="tab-pane" hidden>
+        <p style="margin:0 0 10px;font-size:12px;color:#475569;">Record physical tag movement through a Bulletin Reader (`NFC-*` / `UHF-*`), Operation, or Zone. Automatically validates tracking mode, updates WIP location, and syncs live counts into the Operation Bulletin and Assigned OB.</p>
+        <div class="form-row">
+          <label>Tap Mapped EPC <input id="scan-epc" class="mono" placeholder="Tap active tag EPC" style="width:180px;" /></label>
+          <label>Operation Bulletin
+            <select id="scan-bulletin" style="min-width:200px;"><option value="">— Select Bulletin —</option></select>
+          </label>
+          <label>Bulletin Operation &amp; Reader
+            <select id="scan-op" style="min-width:240px;"><option value="">— Select Operation / Reader —</option></select>
+          </label>
+          <label>Reader ID <input id="scan-reader" placeholder="NFC-1 / UHF-1" style="width:105px;" /></label>
+          <label>Station ID <input id="scan-station" placeholder="A1031" style="width:90px;" /></label>
+        </div>
+        <div class="form-row">
+          <label>Zone <input id="scan-zone" placeholder="SEWING_BACK / QC / PACKING" style="width:155px;" /></label>
+          <label>Tracking Mode
+            <select id="scan-mode">
+              <option value="BUNDLE_ALONE">Bundle Alone</option>
+              <option value="BUNDLE_WITH_BUNDLE">Bundle + Bundle</option>
+              <option value="SINGLE_PC">Single Pc</option>
+              <option value="VALIDATE">Validate (QC)</option>
+              <option value="ROLL_STORAGE">Roll Storage</option>
+              <option value="TRIM_ISSUE">Trim Issue</option>
+            </select>
+          </label>
+          <label>Verified Qty (optional) <input id="scan-qty" type="number" step="0.01" placeholder="Keep tag qty" style="width:110px;" /></label>
+          <label style="flex:1;min-width:170px;">Note <input id="scan-reason" placeholder="Passed station scan" /></label>
+          <button type="button" id="scan-btn" class="primary">Record Physical Scan &amp; Count</button>
+        </div>
+      </div>
+
+      <!-- 5. Remap Faulty -->
       <div id="pane-remap" class="tab-pane" hidden>
         <div class="form-row">
           <label>Old Mapped EPC <input id="remap-old" class="mono" placeholder="Faulty / lost EPC" /></label>
@@ -120,6 +280,7 @@
         </div>
       </div>
 
+      <!-- 6. Split -->
       <div id="pane-split" class="tab-pane" hidden>
         <div class="form-row">
           <label>Parent Mapped EPC <input id="split-parent" class="mono" placeholder="Active parent EPC" /></label>
@@ -132,6 +293,7 @@
         </div>
       </div>
 
+      <!-- 7. Combine -->
       <div id="pane-combine" class="tab-pane" hidden>
         <div class="form-row">
           <label>Source EPC 1 (MAPPED) <input id="comb-src-a" class="mono" placeholder="Source EPC 1" /></label>
@@ -143,16 +305,18 @@
         </div>
       </div>
 
+      <!-- 8. Return / Recover / Retire -->
       <div id="pane-return" class="tab-pane" hidden>
         <div class="form-row">
           <label style="flex:1;min-width:220px;">Tap EPC (Enter to apply) <input id="ret-epc" class="mono" placeholder="E280117000000101" /></label>
           <label>Action
             <select id="ret-action">
               <option value="UNUSED">Return to UNUSED Pool (Recycle)</option>
+              <option value="RECOVER">Recover FAULTY Tag → UNUSED</option>
               <option value="RETIRED">Permanently Retire / Scrap Tag</option>
             </select>
           </label>
-          <label style="flex:1;min-width:180px;">Reason <input id="ret-reason" placeholder="Completed sewing / damaged inlay" /></label>
+          <label style="flex:1;min-width:180px;">Reason <input id="ret-reason" placeholder="Completed sewing / passed bench test / damaged inlay" /></label>
           <button type="button" id="ret-btn" class="primary">Apply Action</button>
         </div>
       </div>
@@ -160,9 +324,20 @@
 
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <h3 style="margin:0;">Active Tag Pool &amp; Genealogy Registry</h3>
+        <h3 style="margin:0;">Live Reusable Tag Registry &amp; Physical Location</h3>
         <div class="form-row" style="margin:0;">
-          <input id="rfid-search" placeholder="Filter by EPC, Target ID, or PO..." style="min-width:220px;" />
+          <input id="rfid-search" placeholder="Filter EPC, Label, Target, PO, Style, Reader..." style="min-width:240px;" />
+          <select id="rfid-filter-target">
+            <option value="ALL">All Materials</option>
+            <option value="ROLL">Rolls</option>
+            <option value="TRIM">Trims</option>
+            <option value="BUNDLE">Bundles</option>
+            <option value="SUB_ASSEMBLY">Sub-Assemblies</option>
+            <option value="GARMENT">Garments</option>
+            <option value="CARTON">Cartons</option>
+            <option value="TROLLEY">Trolleys</option>
+            <option value="ASSET">Assets</option>
+          </select>
           <select id="rfid-filter-status">
             <option value="ALL">All Statuses</option>
             <option value="UNUSED">UNUSED</option>
@@ -172,19 +347,32 @@
           </select>
         </div>
       </div>
-      <div style="overflow-x:auto;max-height:280px;overflow-y:auto;">
+      <div style="overflow-x:auto;max-height:340px;overflow-y:auto;">
         <table>
-          <thead><tr><th>EPC / UID</th><th>Tag Type</th><th>Status</th><th>Target</th><th>PO</th><th>Qty</th><th>Zone</th><th>Parent / Lineage</th><th>Cycles</th></tr></thead>
+          <thead>
+            <tr>
+              <th>EPC / Label</th>
+              <th>Tag Type</th>
+              <th>Status</th>
+              <th>Target (Material)</th>
+              <th>PO / Style</th>
+              <th>Qty</th>
+              <th>Location (Zone · Reader · Op)</th>
+              <th>Lineage</th>
+              <th>Cycles</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
           <tbody id="rfid-pool-body"></tbody>
         </table>
       </div>
     </div>
 
     <div class="card">
-      <h3 style="margin-top:0;">Recent Lifecycle Audit Trail</h3>
-      <div style="overflow-x:auto;max-height:220px;overflow-y:auto;">
+      <h3 style="margin-top:0;">Server-Persisted Custody, Reconfiguration &amp; Movement Audit Trail</h3>
+      <div style="overflow-x:auto;max-height:240px;overflow-y:auto;">
         <table>
-          <thead><tr><th>Timestamp</th><th>Action</th><th>EPC(s)</th><th>Details</th></tr></thead>
+          <thead><tr><th>Timestamp</th><th>Action</th><th>EPC(s)</th><th>Details &amp; Location</th></tr></thead>
           <tbody id="rfid-audit-body"></tbody>
         </table>
       </div>

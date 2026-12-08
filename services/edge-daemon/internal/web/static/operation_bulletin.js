@@ -383,6 +383,7 @@
     canApprove: false,
     currentActor: '',
     ownedMachines: {},
+    rfidSummary: null,
     bulletinsList: [],
     versions: [],
     sectionFilter: 'ALL',
@@ -632,7 +633,30 @@
           }
           tr.appendChild(freqTd);
 
-          mkTextTd(op.reader_id, 'reader_id', 'col-rfid', 'NFC/UHF');
+          // Reader ID + live RFID WIP badge when tags are scanned at this operation
+          const rdrTd = document.createElement('td');
+          rdrTd.className = 'col-rfid';
+          if (locked) {
+            rdrTd.textContent = op.reader_id || '';
+          } else {
+            const inp = document.createElement('input');
+            inp.value = op.reader_id || '';
+            inp.placeholder = 'NFC/UHF';
+            inp.addEventListener('change', () => {
+              state.doc.operations[gIdx].reader_id = inp.value.trim();
+              renderSheet();
+            });
+            rdrTd.appendChild(inp);
+          }
+          const opWip = state.rfidSummary && state.rfidSummary.operation_wip && state.rfidSummary.operation_wip[op.operation_id];
+          if (opWip && (opWip.active_tags > 0 || opWip.scan_events > 0)) {
+            const wp = document.createElement('span');
+            wp.className = 'ob-wip-pill no-print';
+            wp.title = `${opWip.active_tags} active tag(s) (${opWip.active_qty} pcs), ${opWip.scan_events} scan(s)`;
+            wp.textContent = `${opWip.active_tags}T · ${opWip.active_qty || opWip.scanned_qty}`;
+            rdrTd.appendChild(wp);
+          }
+          tr.appendChild(rdrTd);
 
           // Machine Type
           const mcTd = document.createElement('td');
@@ -1065,6 +1089,7 @@
       renderSheet();
       populatePickers();
       loadAssignedOBStatus();
+      loadRFIDMonitor();
       const label = action === 'approve'
         ? `Bulletin v${state.doc.version_no} APPROVED & locked (SHA-256 verified).`
         : action === 'manager_review'
@@ -1136,6 +1161,7 @@
         renderSheet();
         populatePickers();
         loadAssignedOBStatus();
+        loadRFIDMonitor();
         setStatus(`Loaded ${state.doc.style_code} v${state.doc.version_no} (${state.doc.status}).`, 'ok');
         return true;
       }
@@ -1168,6 +1194,47 @@
       const totalDone = rows.reduce((a, r) => a + Number(r.completed_qty || 0), 0);
       const pct = totalTarget > 0 ? ((totalDone / totalTarget) * 100).toFixed(1) : '0.0';
       sumEl.textContent = `LIVE on Floor · PO ${poID} · Plan v${planVer} · ${rows.length} station(s) assigned · ${totalDone.toLocaleString()} / ${totalTarget.toLocaleString()} pcs (${pct}%) · Window ${rows[0].block_from} → ${rows[0].block_to}`;
+    } catch {}
+  }
+
+  async function loadRFIDMonitor() {
+    const sumEl = $('ob-rfid-summary');
+    const linkEl = $('link-ob-rfid-pool');
+    const style = String(state.doc.style_code || '').trim().toUpperCase();
+    const po = String(state.doc.po_number || '').trim();
+    const bulId = String(state.doc.id || '').trim();
+    const qs = new URLSearchParams();
+    if (po) qs.set('po', po);
+    else if (style) qs.set('style', style);
+    if (linkEl) {
+      const lqs = new URLSearchParams();
+      if (style) lqs.set('style', style);
+      if (po) lqs.set('po', po);
+      if (bulId) lqs.set('bulletin_id', bulId);
+      linkEl.href = '/rfid-tags' + (lqs.toString() ? '?' + lqs.toString() : '');
+    }
+    if (!sumEl) return;
+    if (!po && !style) {
+      sumEl.textContent = 'Enter a Style # or PO # to monitor live physical RFID tags.';
+      return;
+    }
+    try {
+      const res = await fetch('/api/v1/rfid/ledger?' + qs.toString(), { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const s = data.summary || {};
+      state.rfidSummary = s;
+      const byT = s.by_target_type || {};
+      const qByT = s.qty_by_target_type || {};
+      const parts = ['ROLL', 'TRIM', 'BUNDLE', 'SUB_ASSEMBLY', 'GARMENT', 'CARTON']
+        .filter((k) => (byT[k] || 0) > 0)
+        .map((k) => `${k}: ${byT[k]} (${qByT[k] || 0})`);
+      if (!parts.length) {
+        sumEl.textContent = `0 active RFID tags mapped for ${po ? 'PO ' + po : style}. Click Open RFID Pool to tag Rolls, Trims, or Bundles.`;
+      } else {
+        sumEl.textContent = `${s.mapped_tags || 0} active tag(s) · ${parts.join(' · ')} · ${s.total_cycles || 0} reuse cycle(s)`;
+      }
+      renderSheet();
     } catch {}
   }
 
@@ -1211,6 +1278,7 @@
     if ($('inp-floor-from') && !$('inp-floor-from').value) $('inp-floor-from').value = isoDay(today);
     if ($('inp-floor-to') && !$('inp-floor-to').value) $('inp-floor-to').value = isoDay(new Date(today.getTime() + 14 * 86400000));
     if ($('btn-publish-floor')) $('btn-publish-floor').addEventListener('click', publishToFloor);
+    if ($('btn-refresh-rfid')) $('btn-refresh-rfid').addEventListener('click', loadRFIDMonitor);
     ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric'].forEach((id) => {
       const field = {
         'inp-buyer': 'buyer', 'inp-style': 'style_code', 'inp-po': 'po_number',
