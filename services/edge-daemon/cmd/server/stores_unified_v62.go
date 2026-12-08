@@ -555,10 +555,127 @@ func loadWorkerSkillCounts(ctx context.Context, tx *sql.Tx, tenant string) map[s
 	return counts
 }
 
+// syncLotRFIDTagV62 keeps Module 03 Fabric/Trim lots bidirectionally wired to the
+// reusable Physical RFID Ledger (rfid_tag_lifecycle_v56 + rfid_movement_events_v60).
+// Respects Manager's Prerogative: MANUAL_COUNT releases any previously mapped EPC back to UNUSED.
+func syncLotRFIDTagV62(ctx context.Context, tx *sql.Tx, tenant string, lot inventoryLotV62, category, prevEPC, actor string) {
+	if tx == nil {
+		return
+	}
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_sync_lot_rfid_v62`); spErr != nil {
+		return
+	}
+	epc := strings.ToUpper(strings.TrimSpace(lot.RFIDEPC))
+	prev := strings.ToUpper(strings.TrimSpace(prevEPC))
+	shouldRelease := lot.TrackingMode == "MANUAL_COUNT" || lot.QCStatus == "REJECTED_RTV" || lot.QCStatus == "SCRAP" || lot.RemainingQty <= 0
+
+	releaseEPC := func(code, reason string) {
+		if code == "" {
+			return
+		}
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE rfid_tag_lifecycle_v56
+			SET status='UNUSED', target_type='', target_id='', qty=0, zone='RFID_POOL',
+			    notes=$3, updated_at=clock_timestamp()
+			WHERE tenant_id=$1 AND epc_hex=$2`, tenant, code, reason)
+		_, _ = tx.ExecContext(ctx, `
+			INSERT INTO rfid_movement_events_v60 (
+				tenant_id, epc_hex, event_type, from_status, to_status, target_type, target_id,
+				po_number, zone, qty, uom, tracking_mode, actor_id, reason
+			) VALUES ($1,$2,'RETURN_UNUSED','MAPPED','UNUSED','',$3,$4,'RFID_POOL',0,$5,'MANUAL_COUNT',$6,$7)`,
+			tenant, code, lot.LotCode, lot.SupplierPONo, lot.UOM, actor, reason)
+	}
+
+	if prev != "" && (prev != epc || shouldRelease) {
+		releaseEPC(prev, fmt.Sprintf("Released reusable EPC from lot %s (%s / %s)", lot.LotCode, lot.TrackingMode, lot.QCStatus))
+	}
+	if !shouldRelease && lot.TrackingMode == "RFID_TAGGED" && epc != "" {
+		targetType := "TRIM"
+		zone := "TRIM_STORE"
+		if normalizeInventoryCategory(category) == "FABRIC" {
+			targetType = "ROLL"
+			zone = "FABRIC_STORE"
+		}
+		_, _ = tx.ExecContext(ctx, `
+			INSERT INTO rfid_tag_lifecycle_v56 (
+				tenant_id, epc_hex, tag_type, reusable, human_code, status,
+				target_type, target_id, po_number, style_code, color_code, size_code,
+				qty, uom, zone, tracking_mode, parents, cycles, notes, last_seen_at, updated_at
+			) VALUES ($1,$2,'UHF_STICKER',true,$3,'MAPPED',$4,$5,$6,'',$7,'',$8,$9,$10,'BUNDLE_ALONE','[]'::jsonb,1,$11,clock_timestamp(),clock_timestamp())
+			ON CONFLICT (tenant_id, epc_hex) DO UPDATE SET
+				status='MAPPED', target_type=EXCLUDED.target_type, target_id=EXCLUDED.target_id,
+				po_number=EXCLUDED.po_number, color_code=EXCLUDED.color_code,
+				qty=EXCLUDED.qty, uom=EXCLUDED.uom, zone=EXCLUDED.zone,
+				cycles=CASE WHEN rfid_tag_lifecycle_v56.target_id<>EXCLUDED.target_id THEN rfid_tag_lifecycle_v56.cycles+1 ELSE rfid_tag_lifecycle_v56.cycles END,
+				notes=EXCLUDED.notes, last_seen_at=clock_timestamp(), updated_at=clock_timestamp()`,
+			tenant, epc, lot.LotCode, targetType, lot.LotCode, lot.SupplierPONo, lot.ShadeBand,
+			roundTo3(lot.RemainingQty), strings.ToUpper(lot.UOM), zone,
+			fmt.Sprintf("Mapped from Module 03 Store Lot %s (%s · %s)", lot.LotCode, lot.SKUCode, lot.OwnershipType))
+		_, _ = tx.ExecContext(ctx, `
+			INSERT INTO rfid_movement_events_v60 (
+				tenant_id, epc_hex, event_type, from_status, to_status, target_type, target_id,
+				po_number, zone, qty, uom, tracking_mode, actor_id, reason
+			) VALUES ($1,$2,'MAP','UNUSED','MAPPED',$3,$4,$5,$6,$7,$8,'BUNDLE_ALONE',$9,$10)`,
+			tenant, epc, targetType, lot.LotCode, lot.SupplierPONo, zone, roundTo3(lot.RemainingQty),
+			strings.ToUpper(lot.UOM), actor, fmt.Sprintf("Mapped %s lot %s in Module 03", lot.SKUCode, lot.LotCode))
+	}
+	_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_sync_lot_rfid_v62`)
+}
+
+// ensureActiveOBsSyncedV62 auto-backfills real-time SOFT_LOCK / HARD_LOCK rows for any existing
+// Operation Bulletin (latest version per style/PO) that does not yet have active locks in v62.
+func ensureActiveOBsSyncedV62(ctx context.Context, tx *sql.Tx, tenant string) {
+	if tx == nil {
+		return
+	}
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_ensure_obs_v62`); spErr != nil {
+		return
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT ON (style_code, po_number)
+		       id::text, style_code, po_number, version_no, status,
+		       buyer, ref_no, size_range, description, fabric,
+		       shift_minutes, target_efficiency_pct::double precision, planned_target_per_day,
+		       operations, summary,
+		       prepared_by, reviewed_by, reviewed_at,
+		       approved_by, approved_at, approval_note, approval_digest,
+		       created_at, updated_at
+		FROM operation_bulletins_v59 b
+		WHERE b.tenant_id=$1
+		  AND NOT EXISTS (
+			SELECT 1 FROM ob_resource_locks_v62 l
+			WHERE l.tenant_id=$1 AND l.bulletin_id=b.id::text
+		  )
+		ORDER BY style_code, po_number, version_no DESC`, tenant)
+	if err != nil {
+		_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_ensure_obs_v62`)
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_ensure_obs_v62`)
+		return
+	}
+	toSync := []operationBulletinRecord{}
+	for rows.Next() {
+		if rec, sErr := scanOperationBulletinRow(rows); sErr == nil {
+			toSync = append(toSync, rec)
+		}
+	}
+	rows.Close()
+	if len(toSync) > 0 {
+		owned := loadOwnedMachinesRoster(ctx, tx, tenant)
+		for _, rec := range toSync {
+			ops, sum := computeOperationBulletin(rec.Operations, rec.ShiftMinutes, rec.TargetEfficiencyPct, rec.PlannedTargetPerDay, owned)
+			rec.Operations = ops
+			rec.Summary = sum
+			_ = syncOBLocksForBulletinV62(ctx, tx, tenant, rec, "", "", nil, "auto_sync")
+		}
+	}
+	_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_ensure_obs_v62`)
+}
+
 // buildStoresControlTowerData computes the live unified Fabric + Trim inventory balance sheet,
 // multi-vendor options, awaited supplier POs (ETA), buyer-supplied segregation report,
 // and real-time Soft-Lock vs. Hard-Lock capacity pools across Materials, Machines & Skills.
 func buildStoresControlTowerData(ctx context.Context, tx *sql.Tx, tenant string) (map[string]any, error) {
+	ensureActiveOBsSyncedV62(ctx, tx, tenant)
 	items := map[string]inventoryItemV62{}
 	itemRows, err := tx.QueryContext(ctx, `
 		SELECT id::text, sku_code, name, category, uom,
@@ -1185,6 +1302,7 @@ func (s *EdgeServer) handleStoresLotsV62(w http.ResponseWriter, r *http.Request)
 	}
 	var req struct {
 		inventoryLotV62
+		Action       string `json:"action,omitempty"` // upsert | toggle_tracking
 		ItemName     string `json:"item_name,omitempty"`
 		ItemCategory string `json:"item_category,omitempty"`
 	}
@@ -1192,6 +1310,68 @@ func (s *EdgeServer) handleStoresLotsV62(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
 		return
 	}
+	actor := resolveOperatorID(r, "dev")
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	// 1-Click Manager's Prerogative Toggle: RFID_TAGGED <-> MANUAL_COUNT
+	if strings.EqualFold(req.Action, "toggle_tracking") {
+		lotCode := strings.ToUpper(strings.TrimSpace(req.LotCode))
+		if lotCode == "" {
+			http.Error(w, "lot_code is required", http.StatusBadRequest)
+			return
+		}
+		var lot inventoryLotV62
+		var cat string
+		if err := tx.QueryRowContext(ctx, `
+			SELECT l.id::text, l.lot_code, l.sku_code, l.supplier_po_no, l.shade_band,
+			       l.remaining_qty::double precision, l.uom, l.ownership_type, l.qc_status,
+			       l.tracking_mode, l.rfid_epc, COALESCE(i.category,'OTHER')
+			FROM inventory_lots_v62 l
+			LEFT JOIN inventory_items_v62 i ON i.tenant_id=l.tenant_id AND i.sku_code=l.sku_code
+			WHERE l.tenant_id=$1 AND l.lot_code=$2`, tenant, lotCode).Scan(
+			&lot.ID, &lot.LotCode, &lot.SKUCode, &lot.SupplierPONo, &lot.ShadeBand,
+			&lot.RemainingQty, &lot.UOM, &lot.OwnershipType, &lot.QCStatus,
+			&lot.TrackingMode, &lot.RFIDEPC, &cat); err != nil {
+			http.Error(w, "Lot not found", http.StatusNotFound)
+			return
+		}
+		prevEPC := lot.RFIDEPC
+		nextMode := normalizeTrackingMode(req.TrackingMode, req.RFIDEPC)
+		nextEPC := strings.ToUpper(strings.TrimSpace(req.RFIDEPC))
+		if nextMode == "MANUAL_COUNT" {
+			nextEPC = ""
+		} else if nextEPC == "" {
+			nextEPC = prevEPC
+		}
+		if nextMode == "RFID_TAGGED" && nextEPC == "" {
+			http.Error(w, "rfid_epc is required when switching lot to RFID_TAGGED", http.StatusBadRequest)
+			return
+		}
+		lot.TrackingMode = nextMode
+		lot.RFIDEPC = nextEPC
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE inventory_lots_v62
+			SET tracking_mode=$3, rfid_epc=$4, updated_by=$5, updated_at=clock_timestamp()
+			WHERE tenant_id=$1 AND lot_code=$2`, tenant, lotCode, nextMode, nextEPC, actor)
+		syncLotRFIDTagV62(ctx, tx, tenant, lot, cat, prevEPC, actor)
+		evHash := appendInventoryLedgerEventV62(ctx, tx, tenant, "TRACKING_MODE_CHANGED", lot.SKUCode, lot.LotCode, "", "", lot.SupplierPONo,
+			0, lot.UOM, lot.OwnershipType, nextMode, nextEPC, actor,
+			fmt.Sprintf("Switched lot %s tracking mode to %s", lot.LotCode, nextMode), map[string]any{"prev_epc": prevEPC, "new_epc": nextEPC})
+		if err := tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
+		docJSON(w, http.StatusOK, map[string]any{"lot": lot, "event_hash": evHash})
+		return
+	}
+
 	req.SKUCode = strings.ToUpper(strings.TrimSpace(req.SKUCode))
 	if req.SKUCode == "" {
 		http.Error(w, "sku_code is required", http.StatusBadRequest)
@@ -1228,16 +1408,9 @@ func (s *EdgeServer) handleStoresLotsV62(w http.ResponseWriter, r *http.Request)
 	if req.ReceivedQty <= 0 && req.RemainingQty > 0 {
 		req.ReceivedQty = req.RemainingQty
 	}
-	actor := resolveOperatorID(r, "dev")
 
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	tx, err := s.docTransaction(ctx, tenant)
-	if err != nil {
-		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	defer tx.Rollback()
+	var prevEPC string
+	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(rfid_epc,'') FROM inventory_lots_v62 WHERE tenant_id=$1 AND lot_code=$2`, tenant, req.LotCode).Scan(&prevEPC)
 
 	// Ensure master SKU exists
 	cat := normalizeInventoryCategory(req.ItemCategory)
@@ -1289,6 +1462,8 @@ func (s *EdgeServer) handleStoresLotsV62(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Failed to save inventory lot: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
+
+	syncLotRFIDTagV62(ctx, tx, tenant, req.inventoryLotV62, cat, prevEPC, actor)
 
 	evHash := appendInventoryLedgerEventV62(ctx, tx, tenant, "LOT_RECEIPT_UPSERT", req.SKUCode, req.LotCode, "", "", req.SupplierPONo,
 		req.RemainingQty, req.UOM, req.OwnershipType, req.TrackingMode, req.RFIDEPC, actor,

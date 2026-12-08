@@ -32,12 +32,12 @@
 <p class="store-count-note" id="roll-count-note" role="status">Loading observed roll coverage…</p>
 <p class="safety-note"><strong>Checks are not stock approval.</strong> A reported PASS does not create available stock. Stock entry requires two separate external-IdP signatures before a new roll enters the stock ledger.</p>
 <nav class="store-tabs" aria-label="Materials and stores workspaces" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;">
-  <button type="button" class="store-tab-btn active" data-store-tab="all">All Workspaces</button>
-  <button type="button" class="store-tab-btn" data-store-tab="control-tower">1. Live Inventory &amp; ETA (Fabric + Trims)</button>
-  <button type="button" class="store-tab-btn" data-store-tab="ob-locks">2. OB Soft/Hard Locks &amp; Capacity</button>
+  <button type="button" class="store-tab-btn active" data-store-tab="control-tower">1. Live Inventory &amp; ETA (Fabric + Trims)</button>
+  <button type="button" class="store-tab-btn" data-store-tab="ob-locks">2. OB Soft/Hard Locks &amp; Exceptions</button>
   <button type="button" class="store-tab-btn" data-store-tab="inspect">3. Fabric Roll Check &amp; 4-Pt QC</button>
   <button type="button" class="store-tab-btn" data-store-tab="picks">4. Order Pick Proposals</button>
   <button type="button" class="store-tab-btn" data-store-tab="checks">5. Reconciliation &amp; Stock Book</button>
+  <button type="button" class="store-tab-btn" data-store-tab="all">Show All</button>
 </nav>
 
 <!-- UNIFIED CONTROL TOWER TAB 1: LIVE FABRIC + TRIM BALANCE SHEET & AWAITED ETA -->
@@ -156,6 +156,29 @@
   </details>
 
   <details style="margin-top:12px;">
+    <summary style="font-weight:700;cursor:pointer;color:#0f766e;">Multi-Vendor Sourcing Quotes &amp; Lots (Switch RFID ↔ Manual Count)</summary>
+    <form id="ct-vendor-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;margin:8px 0;">
+      <label style="font-size:11px;width:120px;">SKU Code<input id="ct-v-sku" placeholder="FAB-TWILL-BLK" required></label>
+      <label style="font-size:11px;width:140px;">Material Name<input id="ct-v-name" placeholder="Stretch Twill" required></label>
+      <label style="font-size:11px;">Category<select id="ct-v-cat"><option value="FABRIC">Fabric</option><option value="BUTTON">Buttons</option><option value="ZIPPER">Zippers</option><option value="THREAD">Thread</option><option value="INTERLINING">Interlining</option><option value="LABEL_TAG">Labels/Tags</option><option value="PACKAGING">Packaging</option><option value="OTHER">Other</option></select></label>
+      <label style="font-size:11px;width:130px;">Vendor Name<input id="ct-v-vendor" placeholder="Vendor B Mills" required></label>
+      <label style="font-size:11px;width:80px;">Cost<input id="ct-v-cost" type="number" step="0.001" placeholder="2.05" required></label>
+      <label style="font-size:11px;width:60px;">Curr<input id="ct-v-curr" value="USD"></label>
+      <label style="font-size:11px;width:72px;">FX→USD<input id="ct-v-fx" type="number" step="0.0001" value="1"></label>
+      <label style="font-size:11px;width:72px;">Lead (d)<input id="ct-v-lead" type="number" value="14"></label>
+      <label style="font-size:11px;width:90px;">HS Code<input id="ct-v-hs" placeholder="6203.43"></label>
+      <label style="font-size:11px;width:70px;">COO<input id="ct-v-coo" placeholder="CN/IN/KE"></label>
+      <button type="submit">Save Vendor Quote</button>
+    </form>
+    <div style="overflow-x:auto;margin-top:8px;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th>Lot Code</th><th>SKU</th><th>Vendor · Shade · COO</th><th style="text-align:right;">Remaining</th><th>Ownership</th><th>QC</th><th>Tracking (RFID / Manual)</th><th>Action</th></tr></thead>
+        <tbody id="ct-lots-tbody"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <details style="margin-top:12px;">
     <summary style="font-weight:700;cursor:pointer;color:#5b21b6;">Buyer-Supplied Material Segregation (FOC / On-Loan / Work Orders)</summary>
     <div style="overflow-x:auto;margin-top:8px;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
@@ -221,6 +244,7 @@
         <select id="ct-exc-action">
           <option value="store_qc_reject_rtv">Store QC Reject / RTV (Debit Note)</option>
           <option value="prod_reject_recut">Catastrophic Production Reject → Recut Lock</option>
+          <option value="vendor_switch">In-Flight Vendor Switch (Swap Open PO)</option>
           <option value="bom_eco_swap">In-Flight BOM ECO Swap</option>
           <option value="po_amendment">In-Flight Buyer PO Amendment</option>
           <option value="excess_overrun_request">Excess Material → Extra Pcs (Buyer Consent)</option>
@@ -228,14 +252,17 @@
         </select>
       </label>
       <label style="font-size:11px;">OB (if applicable)<select id="ct-exc-bulletin"><option value="">Optional OB…</option></select></label>
-      <label style="font-size:11px;width:120px;">SKU Code<input id="ct-exc-sku" placeholder="FAB-TWILL-BLK"></label>
-      <label style="font-size:11px;width:120px;">New SKU (ECO)<input id="ct-exc-new-sku" placeholder="Replacement SKU"></label>
-      <label style="font-size:11px;width:120px;">Lot Code<input id="ct-exc-lot" placeholder="LOT-001"></label>
-      <label style="font-size:11px;width:90px;">Qty / Phys.<input id="ct-exc-qty" type="number" step="0.1" placeholder="25"></label>
-      <label style="font-size:11px;width:85px;">Extra Pcs<input id="ct-exc-pcs" type="number" step="1" placeholder="120"></label>
-      <label style="font-size:11px;width:85px;">Price ($)<input id="ct-exc-price" type="number" step="0.01" placeholder="6.90"></label>
-      <label style="font-size:11px;width:140px;">Buyer Ref / Reason<input id="ct-exc-reason" placeholder="Cause / buyer email ref"></label>
+      <label style="font-size:11px;">Open Supplier PO (Vendor Switch)<select id="ct-exc-old-po"><option value="">Optional PO…</option></select></label>
+      <label style="font-size:11px;width:115px;">New Vendor / PO #<input id="ct-exc-new-vendor" placeholder="Vendor B · SPO-02"></label>
+      <label style="font-size:11px;width:115px;">SKU Code<input id="ct-exc-sku" placeholder="FAB-TWILL-BLK"></label>
+      <label style="font-size:11px;width:115px;">New SKU (ECO)<input id="ct-exc-new-sku" placeholder="Replacement SKU"></label>
+      <label style="font-size:11px;width:110px;">Lot Code<input id="ct-exc-lot" placeholder="LOT-001"></label>
+      <label style="font-size:11px;width:85px;">Qty / Phys.<input id="ct-exc-qty" type="number" step="0.1" placeholder="25"></label>
+      <label style="font-size:11px;width:80px;">Extra Pcs<input id="ct-exc-pcs" type="number" step="1" placeholder="120"></label>
+      <label style="font-size:11px;width:80px;">Price ($)<input id="ct-exc-price" type="number" step="0.01" placeholder="6.90"></label>
+      <label style="font-size:11px;width:130px;">Buyer Ref / Reason<input id="ct-exc-reason" placeholder="Cause / buyer ref"></label>
       <button type="submit">Log &amp; Apply</button>
+      <button type="button" id="ct-overrun-calc-btn" class="secondary" style="font-size:11px;">Calc Max Extra Pcs</button>
     </form>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">

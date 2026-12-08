@@ -1512,7 +1512,7 @@
       }));
       syncHeaderInputsFromState();
       renderSheet();
-      setStatus(`Imported ${list.length} operation(s) from Chapter 02 draft for ${keyStyle}.`, 'ok');
+      setStatus(`Imported ${list.length} operation(s) from Module 02 draft for ${keyStyle}.`, 'ok');
       return true;
     } catch {
       return false;
@@ -1734,6 +1734,26 @@
       }
       renderSheet();
     } catch {}
+    // Also hydrate live OB Resource Lock Status (SOFT_LOCK vs HARD_LOCK) from Module 03 Control Tower
+    const lkEl = $('ob-lock-summary');
+    if (lkEl) {
+      if (!bulId) {
+        lkEl.textContent = 'Save OB to create live SOFT_LOCK (promoted to HARD_LOCK on CEO Approval).';
+        return;
+      }
+      try {
+        const ctRes = await fetch('/api/v1/stores/control-tower', { credentials: 'same-origin', cache: 'no-store' });
+        if (!ctRes.ok) return;
+        const ct = await ctRes.json();
+        const com = (ct.ob_commitments || []).find((c) => c.bulletin_id === bulId);
+        if (!com) {
+          lkEl.textContent = '· No active resource lock yet.';
+        } else {
+          const tier = com.lock_tier === 'HARD_LOCK' ? '🔒 HARD LOCK' : '🟡 SOFT LOCK';
+          lkEl.textContent = `· ${tier} · ${(com.material_locks || []).length} mat · ${(com.machine_locks || []).length} mc · ${(com.skill_locks || []).length} skill pools · Pre-Cut: ${com.pre_cut_ready ? 'READY' : 'HOLD'}${com.contended_count > 0 ? ` · ⚠ ${com.contended_count} CONTENDED` : ''}`;
+        }
+      } catch {}
+    }
   }
 
   async function publishToFloor() {
@@ -1894,7 +1914,7 @@
 
     $('btn-import-ch02').addEventListener('click', () => {
       if (!importFromCh02LocalCache($('inp-style').value)) {
-        setStatus('No Chapter 02 Pre-OB draft found in browser cache for this Style #. Save or open from Chapter 02 Step 4 first.', 'err');
+        setStatus('No Module 02 Pre-OB draft found in browser cache for this Style #. Save or open from Module 02 Step 4 first.', 'err');
       }
     });
 
@@ -1978,7 +1998,7 @@
     } else {
       syncHeaderInputsFromState();
       renderSheet();
-      setStatus('Create a new Operation Breakdown Bulletin or open one from Chapter 02 / Costing.');
+      setStatus('Create a new Operation Breakdown Bulletin or open one from Module 02 / Costing.');
     }
     populatePickers();
   }

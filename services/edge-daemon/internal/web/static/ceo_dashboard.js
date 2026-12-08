@@ -43,6 +43,19 @@
       return true;
     });
 
+    if (!filtered.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 8;
+      td.style.color = '#64748b';
+      td.style.textAlign = 'center';
+      td.style.padding = '14px';
+      td.textContent = 'No multi-plant 6-stage sync rows recorded yet. Live Operation Bulletins, Module 03 Store Locks, and 3-Layer DPP rows are active above and below.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
     filtered.forEach(row => {
       const tr = document.createElement('tr');
       const cls = row.variance_qty < 0 ? 'neg' : 'pos';
@@ -127,6 +140,160 @@
     renderTable();
   }
 
+  function esc(v) {
+    return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function setCeoMsg(msg, isErr) {
+    const el = $('ceo-action-msg');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.style.color = isErr ? '#b91c1c' : '#15803d';
+  }
+
+  async function refreshExecutiveTower() {
+    try {
+      const [ctRes, finRes, obRes, excRes, rfidRes] = await Promise.all([
+        fetch('/api/v1/stores/control-tower', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/integrations/finance/ledger', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/operation-bulletin', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/stores/exceptions', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/rfid/ledger', { credentials: 'same-origin', cache: 'no-store' })
+      ]);
+
+      const ct = ctRes.ok ? await ctRes.json() : null;
+      const fin = finRes.ok ? await finRes.json() : null;
+      const ob = obRes.ok ? await obRes.json() : null;
+      const exc = excRes.ok ? await excRes.json() : null;
+      const rfid = rfidRes.ok ? await rfidRes.json() : null;
+
+      if (fin && fin.valuation_summary) {
+        const vs = fin.valuation_summary;
+        if ($('kpi-fin-book')) $('kpi-fin-book').textContent = `$${Number(vs.factory_inventory_book_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        if ($('kpi-fin-buyer')) $('kpi-fin-buyer').textContent = `$${Number(vs.buyer_supplied_off_bal_customs_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        if ($('kpi-fin-pos')) $('kpi-fin-pos').textContent = `$${Number(vs.open_supplier_po_commitments_usd || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        if ($('kpi-fin-var')) $('kpi-fin-var').textContent = `RTV $${Number(vs.vendor_rtv_debit_claims_usd || 0).toFixed(0)} · Reject -$${Number(vs.production_reject_loss_usd || 0).toFixed(0)} · Over-Run +$${Number(vs.approved_overrun_revenue_usd || 0).toFixed(0)}`;
+      } else if ($('kpi-fin-book')) {
+        $('kpi-fin-book').textContent = finRes.status === 403 ? 'CEO/Approver Only' : 'Unavailable';
+      }
+
+      if (ct && ct.summary) {
+        const cs = ct.summary;
+        const hardN = (ct.ob_commitments || []).filter(c => c.lock_tier === 'HARD_LOCK').length;
+        const softN = (ct.ob_commitments || []).filter(c => c.lock_tier !== 'HARD_LOCK').length;
+        const contN = (ct.ob_commitments || []).reduce((a, c) => a + Number(c.contended_count || 0), 0);
+        if ($('kpi-store-ready')) $('kpi-store-ready').textContent = `${cs.total_skus || 0} SKUs · ${hardN} Hard / ${softN} Soft OBs · ${(cs.shortage_skus || 0) + (cs.late_eta_skus || 0)} Short · ${contN} Contended`;
+      }
+
+      if (rfid && rfid.summary) {
+        const rs = rfid.summary;
+        if ($('kpi-rfid-pool')) $('kpi-rfid-pool').textContent = `${rs.mapped_tags || 0} mapped / ${rs.total_tags || 0} total · ${rs.faulty_tags || 0} faulty · ${rs.total_cycles || 0} cycles`;
+      }
+
+      // Render Operation Bulletins + 1-Click CEO Approval
+      const obBody = $('ceo-ob-body');
+      if (obBody && ob) {
+        const list = ob.bulletins || [];
+        const canApp = !!ob.can_approve;
+        const comByBul = new Map((ct?.ob_commitments || []).map(c => [c.bulletin_id, c]));
+        obBody.replaceChildren();
+        if (!list.length) {
+          obBody.innerHTML = '<tr><td colspan="5" style="color:#64748b;text-align:center;">No Operation Bulletins saved yet. Create one in Module 02 or OB Bulletin.</td></tr>';
+        } else {
+          for (const b of list) {
+            const com = comByBul.get(b.id);
+            const tierHtml = com
+              ? (com.lock_tier === 'HARD_LOCK' ? '<strong class="pos">🔒 HARD LOCK</strong>' : '<strong style="color:#b45309;">🟡 SOFT LOCK</strong>')
+                + ` · Pre-Cut: ${com.pre_cut_ready ? 'READY' : 'HOLD'}`
+                + (com.contended_count > 0 ? ` · <span class="neg">⚠ ${com.contended_count} CONTENDED</span>` : '')
+              : '<span style="color:#64748b;">Pending lock sync</span>';
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><strong>${esc(b.style_code)}</strong>${b.po_number ? ` · PO ${esc(b.po_number)}` : ''}<div style="font-size:11px;color:#64748b;">${esc(b.buyer || '—')}</div></td>
+              <td>v${b.version_no} · <strong>${esc(b.status)}</strong></td>
+              <td>${Number(b.total_sam || 0).toFixed(2)} SAM · ${b.total_manpower || 0} MP · ${b.peak_target || 0}/day</td>
+              <td>${tierHtml}</td>
+              <td style="white-space:nowrap;">
+                <a href="/operation-bulletin?id=${encodeURIComponent(b.id)}" class="mini" style="text-decoration:none;color:#0f172a;margin-right:6px;">Open ↗</a>
+                ${canApp && b.status !== 'APPROVED' ? `<button type="button" class="mini ceo-approve-ob-btn" data-id="${esc(b.id)}" style="background:#15803d;color:#fff;border-color:#15803d;">Approve → Hard Lock</button>` : ''}
+              </td>
+            `;
+            obBody.appendChild(tr);
+          }
+          obBody.querySelectorAll('.ceo-approve-ob-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const id = btn.dataset.id;
+              btn.disabled = true;
+              try {
+                const gRes = await fetch('/api/v1/operation-bulletin?id=' + encodeURIComponent(id), { credentials: 'same-origin', cache: 'no-store' });
+                if (!gRes.ok) throw new Error('Could not load bulletin');
+                const gd = await gRes.json();
+                const doc = gd.bulletin;
+                const pRes = await fetch('/api/v1/operation-bulletin', {
+                  method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    id: doc.id, action: 'approve', style_code: doc.style_code, po_number: doc.po_number,
+                    buyer: doc.buyer, ref_no: doc.ref_no, size_range: doc.size_range, description: doc.description,
+                    fabric: doc.fabric, shift_minutes: doc.shift_minutes, target_efficiency_pct: doc.target_efficiency_pct,
+                    planned_target_per_day: doc.planned_target_per_day, operations: doc.operations,
+                    approval_note: 'Approved from CEO Command Tower (promoted SOFT_LOCK -> HARD_LOCK)'
+                  })
+                });
+                if (!pRes.ok) throw new Error(await pRes.text());
+                setCeoMsg(`Approved ${doc.style_code} v${doc.version_no} — all Module 03 locks promoted to HARD LOCK.`);
+                await refreshExecutiveTower();
+              } catch (e) {
+                setCeoMsg(`Approval failed: ${e.message}`, true);
+                btn.disabled = false;
+              }
+            });
+          });
+        }
+      }
+
+      // Render Store Exceptions & Extra-Piece Over-Run Queue
+      const excBody = $('ceo-exc-body');
+      if (excBody && exc) {
+        const list = exc.exceptions || [];
+        const canApp = !!exc.can_approve;
+        excBody.replaceChildren();
+        if (!list.length) {
+          excBody.innerHTML = '<tr><td colspan="6" style="color:#64748b;text-align:center;">No store exceptions, in-flight changes, or extra-piece over-runs logged.</td></tr>';
+        } else {
+          for (const e of list.slice(0, 15)) {
+            const tr = document.createElement('tr');
+            const canAppOR = canApp && e.event_type === 'EXCESS_OVERRUN_REQUEST' && e.status === 'REQUESTED_FROM_BUYER';
+            tr.innerHTML = `
+              <td><strong>${esc(e.event_type)}</strong></td>
+              <td>${esc(e.style_code || '—')}${e.po_number ? ' · ' + esc(e.po_number) : ''} / ${esc(e.sku_code || '—')}${e.lot_code ? ' (' + esc(e.lot_code) + ')' : ''}</td>
+              <td>${e.qty_delta ? Number(e.qty_delta).toFixed(1) : ''}${e.extra_pcs ? ` +${e.extra_pcs} pcs` : ''}</td>
+              <td style="font-weight:700;">$${Number(e.cost_impact_usd || 0).toFixed(2)}</td>
+              <td><strong>${esc(e.status)}</strong> — ${esc(e.root_cause || '')}</td>
+              <td>${canAppOR ? `<button type="button" class="mini ceo-approve-or-btn" data-id="${esc(e.id)}" style="background:#15803d;color:#fff;border-color:#15803d;">Approve Over-Run</button>` : '—'}</td>
+            `;
+            excBody.appendChild(tr);
+          }
+          excBody.querySelectorAll('.ceo-approve-or-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const ref = window.prompt('Buyer consent / waiver reference:', 'CEO-BUYER-APPROVED') || 'CEO-BUYER-APPROVED';
+              try {
+                const res = await fetch('/api/v1/stores/exceptions', {
+                  method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'excess_overrun_approve', exception_id: btn.dataset.id, buyer_consent_ref: ref })
+                });
+                if (!res.ok) throw new Error(await res.text());
+                setCeoMsg('Approved extra-piece over-run and extended OB material locks.');
+                await refreshExecutiveTower();
+              } catch (err) { setCeoMsg(err.message, true); }
+            });
+          });
+        }
+      }
+    } catch {}
+  }
+
+  $('ceo-refresh-all')?.addEventListener('click', () => { refresh(); refreshExecutiveTower(); });
+
   $('reason-cancel').addEventListener('click', () => { $('reason-editor').hidden = true; activeRow = null; });
   $('reason-save').addEventListener('click', async () => {
     if (!activeRow) return;
@@ -165,5 +332,6 @@
   ['filter-factory', 'filter-stage', 'filter-shortfalls'].forEach(id => $(id).addEventListener('change', renderTable));
 
   refresh();
-  setInterval(refresh, 60000);
+  refreshExecutiveTower();
+  setInterval(() => { refresh(); refreshExecutiveTower(); }, 60000);
 })();

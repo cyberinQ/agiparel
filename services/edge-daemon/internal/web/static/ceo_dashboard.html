@@ -32,18 +32,73 @@
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <h2 style="margin:0;">Command Tower · Planned vs Actual</h2>
-          <p style="margin:4px 0 0;color:#475569;">10-minute plant sync · Stale feeds highlighted automatically.</p>
+          <h2 style="margin:0;">CEO Command Tower · Live Plant, Finance, OB &amp; Store Control</h2>
+          <p style="margin:4px 0 0;color:#475569;">Live PostgreSQL telemetry across Operation Bulletins, Unified Fabric &amp; Trim Stores, Finance GL Variances, RFID Pool &amp; 3-Layer DPP.</p>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="ceo-refresh-all" class="mini" style="padding:7px 11px;background:#0f172a;color:#fff;border-color:#0f172a;">↻ Refresh Live Tower</button>
+          <a href="/api/v1/integrations/erp/orders" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">ERP JSON ↗</a>
+          <a href="/api/v1/integrations/finance/ledger" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Finance GL JSON ↗</a>
+          <a href="/api/v1/integrations/finance/ledger?format=csv" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Finance CSV ↓</a>
+          <a href="/api/v1/integrations/compliance/trade" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Compliance HTS/COO ↗</a>
         </div>
       </div>
-            <div id="ceo-pulse-strip" class="fresh-grid" style="margin-top:10px;">
+      <div id="ceo-pulse-strip" class="fresh-grid" style="margin-top:10px;">
         <div class="fresh-pill"><strong>Schedule Attainment</strong><small id="kpi-attainment">—</small></div>
         <div class="fresh-pill"><strong>Net Variance (Actual − Plan)</strong><small id="kpi-net-var">—</small></div>
         <div class="fresh-pill"><strong>Negative Shortfall Rows</strong><small id="kpi-short-rows">—</small></div>
         <div class="fresh-pill"><strong>Active Bundle</strong><small id="kpi-bundle-tier">—</small></div>
       </div>
-<div id="freshness-host" class="fresh-grid" style="margin-top:12px;"></div>
+      <div id="ceo-exec-finance-strip" class="fresh-grid" style="margin-top:10px;">
+        <div class="fresh-pill" style="border-color:#99f6e4;background:#f0fdfa;"><strong>Factory Inventory Book</strong><small id="kpi-fin-book" style="display:block;font-size:15px;font-weight:800;color:#0f766e;margin-top:3px;">—</small></div>
+        <div class="fresh-pill" style="border-color:#ddd6fe;background:#f5f3ff;"><strong>Buyer-Supplied (Off-Bal Customs)</strong><small id="kpi-fin-buyer" style="display:block;font-size:15px;font-weight:800;color:#5b21b6;margin-top:3px;">—</small></div>
+        <div class="fresh-pill" style="border-color:#bfdbfe;background:#eff6ff;"><strong>Open Supplier PO Commitments</strong><small id="kpi-fin-pos" style="display:block;font-size:15px;font-weight:800;color:#1d4ed8;margin-top:3px;">—</small></div>
+        <div class="fresh-pill" style="border-color:#fde68a;background:#fffbeb;"><strong>Exceptions &amp; Variance P&amp;L</strong><small id="kpi-fin-var" style="display:block;font-size:12px;font-weight:700;color:#92400e;margin-top:3px;">—</small></div>
+        <div class="fresh-pill" style="border-color:#cbd5e1;background:#f8fafc;"><strong>OB Locks &amp; Store Readiness</strong><small id="kpi-store-ready" style="display:block;font-size:12px;font-weight:700;color:#0f172a;margin-top:3px;">—</small></div>
+        <div class="fresh-pill" style="border-color:#bae6fd;background:#f0f9ff;"><strong>Live Physical RFID Pool</strong><small id="kpi-rfid-pool" style="display:block;font-size:12px;font-weight:700;color:#0369a1;margin-top:3px;">—</small></div>
+      </div>
+      <p id="ceo-action-msg" style="margin:8px 0 0;font-size:12px;font-weight:700;color:#15803d;" role="status" aria-live="polite"></p>
+      <div id="freshness-host" class="fresh-grid" style="margin-top:12px;"></div>
       <div id="stage-rollup-host" class="stage-grid"></div>
+    </div>
+
+    <div class="card" id="ceo-approvals-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div>
+          <h3 style="margin:0;">Executive Approvals · Operation Bulletins (Soft → Hard Lock) &amp; Exceptions / Over-Runs</h3>
+          <p style="margin:3px 0 0;color:#475569;font-size:12px;">Approving an OB atomically promotes its Module 03 Material, Machine &amp; Skill Soft-Locks to Hard-Locks.</p>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <a href="/operation-bulletin" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Open OB Bulletin ↗</a>
+          <a href="/stores" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Module 03 · Materials &amp; Stores ↗</a>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Style / PO · Buyer</th>
+            <th>OB Version &amp; Status</th>
+            <th>SAM / MP / Target</th>
+            <th>Module 03 Lock Tier &amp; Pre-Cut Gate</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="ceo-ob-body"><tr><td colspan="5" style="color:#64748b;">Loading Operation Bulletins…</td></tr></tbody>
+      </table>
+      <h4 style="margin:14px 0 6px;font-size:14px;">Recent Store Exceptions, In-Flight Changes &amp; Extra-Piece Over-Run Requests</h4>
+      <table>
+        <thead>
+          <tr>
+            <th>Event Type</th>
+            <th>Style / PO · SKU / Lot</th>
+            <th>Qty Δ / Extra Pcs</th>
+            <th>Financial Impact ($)</th>
+            <th>Status &amp; Cause</th>
+            <th>CEO Action</th>
+          </tr>
+        </thead>
+        <tbody id="ceo-exc-body"><tr><td colspan="6" style="color:#64748b;">Loading exceptions &amp; over-runs…</td></tr></tbody>
+      </table>
     </div>
 
     <div class="card" id="reason-editor" hidden>

@@ -250,29 +250,33 @@
   $('refresh').addEventListener('click', () => void refresh());
   $('roll-search')?.addEventListener('input', () => render());
   $('roll-status-filter')?.addEventListener('change', () => render());
-  document.querySelectorAll('.store-tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.store-tab-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      const mode = btn.dataset.storeTab;
-      const ct = document.getElementById('stores-control-tower-panel');
-      const ol = document.getElementById('stores-ob-locks-panel');
-      const wg = document.querySelector('.work-grid');
-      const fp = document.getElementById('sop2-store-4pt-panel');
-      const rs = document.getElementById('supplier-roll-sheet-panel');
-      const op = document.querySelector('.order-picks');
-      const ac = document.querySelector('.additional-checks');
-      if (ct) ct.hidden = (mode !== 'all' && mode !== 'control-tower');
-      if (ol) ol.hidden = (mode !== 'all' && mode !== 'ob-locks');
-      if (wg) wg.hidden = (mode !== 'all' && mode !== 'inspect');
-      if (fp) fp.hidden = (mode !== 'all' && mode !== 'inspect');
-      if (rs) rs.hidden = (mode !== 'all' && mode !== 'inspect');
-      if (op) op.hidden = (mode !== 'all' && mode !== 'picks');
-      if (ac) {
-        ac.hidden = (mode !== 'all' && mode !== 'checks');
-        if (mode === 'checks') ac.querySelectorAll('details').forEach(d => d.open = true);
-      }
+  function applyStoreTab(mode) {
+    if (typeof document.querySelectorAll !== 'function' || typeof document.querySelector !== 'function') return;
+    document.querySelectorAll('.store-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.storeTab === mode));
+    const ct = document.querySelector('#stores-control-tower-panel');
+    const ol = document.querySelector('#stores-ob-locks-panel');
+    const wg = document.querySelector('.work-grid');
+    const fp = document.querySelector('#sop2-store-4pt-panel');
+    const rs = document.querySelector('#supplier-roll-sheet-panel');
+    const op = document.querySelector('.order-picks');
+    const ac = document.querySelector('.additional-checks');
+    if (ct) ct.hidden = (mode !== 'all' && mode !== 'control-tower');
+    if (ol) ol.hidden = (mode !== 'all' && mode !== 'ob-locks');
+    if (wg) wg.hidden = (mode !== 'all' && mode !== 'inspect');
+    if (fp) fp.hidden = (mode !== 'all' && mode !== 'inspect');
+    if (rs) rs.hidden = (mode !== 'all' && mode !== 'inspect');
+    if (op) op.hidden = (mode !== 'all' && mode !== 'picks');
+    if (ac) {
+      ac.hidden = (mode !== 'all' && mode !== 'checks');
+      if (mode === 'checks') ac.querySelectorAll('details').forEach(d => d.open = true);
+    }
+  }
+  if (typeof document.querySelectorAll === 'function' && typeof document.querySelector === 'function') {
+    document.querySelectorAll('.store-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => applyStoreTab(btn.dataset.storeTab));
     });
-  });
+    const initTab = document.querySelector('.store-tab-btn.active')?.dataset?.storeTab || 'control-tower';
+    applyStoreTab(initTab);
+  }
   void Promise.all([refresh(), loadDocuments()]);
 })();

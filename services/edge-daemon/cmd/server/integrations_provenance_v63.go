@@ -443,15 +443,15 @@ func (s *EdgeServer) handleProvenanceStoryV63(w http.ResponseWriter, r *http.Req
 	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_story_rfid`); spErr == nil {
 		rRows, rErr := tx.QueryContext(ctx, `
 			SELECT event_type, epc_hex, target_type, target_id, style_code, po_number,
-			       operation_id, reader_id, station_id, quantity, actor, created_at
+			       operation_id, reader_id, station_id, COALESCE(qty::double precision, 0), actor_id, recorded_at
 			FROM rfid_movement_events_v60
 			WHERE tenant_id=$1
-			  AND (($2<>'' AND epc_hex=$2) OR ($3<>'' AND UPPER(style_code)=$3) OR ($4<>'' AND po_number=$4))
-			ORDER BY created_at ASC LIMIT 60`, tenant, epcParam, styleParam, poParam)
+			  AND (($2<>'' AND epc_hex=$2) OR ($3<>'' AND UPPER(style_code)=$3) OR ($4<>'' AND po_number=$4) OR ($2='' AND $3='' AND $4=''))
+			ORDER BY recorded_at ASC LIMIT 60`, tenant, epcParam, styleParam, poParam)
 		if rErr == nil {
 			for rRows.Next() {
 				var ev, epc, tt, tid, st, po, op, rdr, stn, actor string
-				var qty int
+				var qty float64
 				var ts time.Time
 				if rRows.Scan(&ev, &epc, &tt, &tid, &st, &po, &op, &rdr, &stn, &qty, &actor, &ts) == nil {
 					links = append(links, chainOfLogsLinkV63{
@@ -459,8 +459,8 @@ func (s *EdgeServer) handleProvenanceStoryV63(w http.ResponseWriter, r *http.Req
 						EventType: "RFID_" + ev,
 						Timestamp: ts.UTC().Format(time.RFC3339),
 						Actor:     actor,
-						Summary:   fmt.Sprintf("EPC %s (%s %s · qty %d) @ %s / %s", epc, tt, tid, qty, firstNonEmptyStr(op, "STORE"), firstNonEmptyStr(rdr, stn, "READER")),
-						Details:   map[string]any{"epc_hex": epc, "target_type": tt, "target_id": tid, "operation_id": op, "reader_id": rdr, "quantity": qty},
+						Summary:   fmt.Sprintf("EPC %s (%s %s · qty %.1f) @ %s / %s", epc, tt, tid, qty, firstNonEmptyStr(op, "STORE"), firstNonEmptyStr(rdr, stn, "READER")),
+						Details:   map[string]any{"epc_hex": epc, "target_type": tt, "target_id": tid, "operation_id": op, "reader_id": rdr, "qty": qty},
 					})
 				}
 			}

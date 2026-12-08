@@ -368,7 +368,7 @@
     const out = await apiJSON('/api/v1/factory-onboarding/reconcile-all', { method: 'POST' });
     const pub = out.operational_published || {};
     if (statusEl) {
-     statusEl.textContent = `Synced ${out.documents_scanned} files · ${pub.machines_published || 0} machines, ${pub.workers_published || 0} workers, and cost rates live for Chapters 02–10.`;
+     statusEl.textContent = `Synced ${out.documents_scanned} files · ${pub.machines_published || 0} machines, ${pub.workers_published || 0} workers, and cost rates live for Modules 02–09.`;
     }
     await refresh();
     void updateBadge();

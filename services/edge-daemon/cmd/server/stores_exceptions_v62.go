@@ -223,6 +223,11 @@ func (s *EdgeServer) handleStoresExceptionsV62(w http.ResponseWriter, r *http.Re
 			UPDATE inventory_lots_v62
 			SET qc_status='REJECTED_RTV', notes=CONCAT(notes, ' | RTV: ', $3), updated_by=$4, updated_at=clock_timestamp()
 			WHERE tenant_id=$1 AND lot_code=$2`, tenant, lot, firstNonEmptyStr(req.RootCause, "Quality rejection"), actor)
+		if epc != "" {
+			syncLotRFIDTagV62(ctx, tx, tenant, inventoryLotV62{
+				LotCode: lot, SKUCode: sku, UOM: uom, OwnershipType: own, QCStatus: "REJECTED_RTV", TrackingMode: track, RFIDEPC: epc,
+			}, "OTHER", epc, actor)
+		}
 		id, err := insertExc("STORE_QC_REJECT_RTV", req.BulletinID, req.StyleCode, req.PONumber, sku, lot, -remQty, 0, debitUSD, "", 0, "APPLIED",
 			firstNonEmptyStr(req.RootCause, "Incoming/store quality reject — debit note raised"),
 			map[string]any{"vendor": vendor, "debit_note_usd": debitUSD, "ownership": own})

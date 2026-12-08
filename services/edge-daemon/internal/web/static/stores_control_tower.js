@@ -206,6 +206,72 @@
       }
     }
 
+    // Populate Open Supplier PO dropdown for In-Flight Vendor Switch
+    const oldPOSel = $('ct-exc-old-po');
+    if (oldPOSel) {
+      const cur = oldPOSel.value;
+      oldPOSel.replaceChildren();
+      const blank = document.createElement('option');
+      blank.value = ''; blank.textContent = 'Optional PO…';
+      oldPOSel.appendChild(blank);
+      for (const p of (d.purchase_orders || [])) {
+        if (['ORDERED', 'IN_TRANSIT', 'PARTIAL', 'DELAYED'].includes(p.status) && p.pending_qty > 0) {
+          const o = document.createElement('option');
+          o.value = p.id;
+          o.textContent = `${p.supplier_po_no} · ${p.supplier_name} (${p.sku_code} · ${Number(p.pending_qty).toFixed(1)} ${p.uom})`;
+          if (p.id === cur) o.selected = true;
+          oldPOSel.appendChild(o);
+        }
+      }
+    }
+
+    // Lots Drill-Down Table with 1-Click RFID <-> Manual Count Manager's Prerogative Toggle
+    const lotsTb = $('ct-lots-tbody');
+    if (lotsTb) {
+      const allLots = [];
+      for (const r of (d.inventory_balance || [])) {
+        for (const l of (r.lots || [])) allLots.push(l);
+      }
+      lotsTb.replaceChildren();
+      if (!allLots.length) {
+        lotsTb.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:10px;color:#64748b;">No lots received yet.</td></tr>`;
+      } else {
+        for (const l of allLots) {
+          const tr = document.createElement('tr');
+          const isRFID = l.tracking_mode === 'RFID_TAGGED';
+          tr.innerHTML = `
+            <td><strong>${esc(l.lot_code)}</strong></td>
+            <td>${esc(l.sku_code)}</td>
+            <td style="font-size:11px;">${esc(l.vendor_name || '—')}${l.shade_band ? ' · ' + esc(l.shade_band) : ''}${l.mill_country_of_origin ? ' · ' + esc(l.mill_country_of_origin) : ''}</td>
+            <td style="text-align:right;"><strong>${Number(l.remaining_qty).toFixed(2)} ${esc(l.uom)}</strong></td>
+            <td style="font-size:11px;">${esc(l.ownership_type)}</td>
+            <td><strong>${esc(l.qc_status)}</strong></td>
+            <td>${isRFID ? `<span style="color:#1d4ed8;font-weight:700;">RFID</span> <code style="font-size:10px;">${esc(l.rfid_epc)}</code>` : '<span style="color:#475569;font-weight:700;">Manual Count</span>'}</td>
+            <td><button type="button" class="secondary ct-toggle-track-btn" data-lot="${esc(l.lot_code)}" data-mode="${isRFID ? 'MANUAL_COUNT' : 'RFID_TAGGED'}" style="font-size:10px;padding:2px 6px;">${isRFID ? 'Switch → Manual' : 'Attach RFID'}</button></td>
+          `;
+          lotsTb.appendChild(tr);
+        }
+        lotsTb.querySelectorAll('.ct-toggle-track-btn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const nextMode = btn.dataset.mode;
+            let epc = '';
+            if (nextMode === 'RFID_TAGGED') {
+              epc = window.prompt(`Scan or enter reusable RFID EPC for lot ${btn.dataset.lot}:`, '') || '';
+              if (!epc.trim()) return;
+            }
+            try {
+              await apiJSON('/api/v1/stores/lots', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'toggle_tracking', lot_code: btn.dataset.lot, tracking_mode: nextMode, rfid_epc: epc.trim() })
+              });
+              setCTStatus(`Lot ${btn.dataset.lot} switched to ${nextMode} (synced with RFID Pool).`);
+              await refreshControlTower();
+            } catch (e) { setCTStatus(e.message, true); }
+          });
+        });
+      }
+    }
+
     // Buyer-Supplied Segregation Table
     const bsTbody = $('ct-buyer-tbody');
     if (bsTbody) {
@@ -493,15 +559,74 @@
       });
     }
 
+    const vendorForm = $('ct-vendor-form');
+    if (vendorForm) {
+      vendorForm.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+          const payload = {
+            sku_code: ($('ct-v-sku')?.value || '').trim(),
+            name: ($('ct-v-name')?.value || '').trim(),
+            category: $('ct-v-cat')?.value || 'FABRIC',
+            hs_code: ($('ct-v-hs')?.value || '').trim(),
+            vendor_options: [{
+              vendor_name: ($('ct-v-vendor')?.value || '').trim(),
+              unit_cost: Number($('ct-v-cost')?.value) || 0,
+              currency: ($('ct-v-curr')?.value || 'USD').trim(),
+              fx_rate_to_usd: Number($('ct-v-fx')?.value) || 1,
+              lead_time_days: Number($('ct-v-lead')?.value) || 14,
+              country_of_origin: ($('ct-v-coo')?.value || '').trim(),
+              quality_rating: 'A'
+            }]
+          };
+          await apiJSON('/api/v1/stores/items', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+          });
+          setCTStatus(`Saved multi-vendor quote for ${payload.sku_code} (${payload.vendor_options[0].vendor_name}).`);
+          vendorForm.reset();
+          await refreshControlTower();
+        } catch (e) { setCTStatus(e.message, true); }
+      });
+    }
+
+    if ($('ct-overrun-calc-btn')) {
+      $('ct-overrun-calc-btn').addEventListener('click', async () => {
+        const rows = (state.data && state.data.inventory_balance) || [];
+        const comps = rows.filter((r) => r.free_excess_qty > 0).map((r) => ({
+          sku_code: r.sku_code,
+          uom: r.uom,
+          excess_qty: r.free_excess_qty,
+          consumption_per_pc: r.category === 'FABRIC' ? 1.25 : (r.category === 'BUTTON' ? 4 : 1)
+        }));
+        if (!comps.length) { setCTStatus('No free excess inventory available to calculate extra buildable pieces.', true); return; }
+        const price = Number($('ct-exc-price')?.value) || 6.90;
+        try {
+          const est = await apiJSON('/api/v1/stores/exceptions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'excess_overrun_calc', agreed_unit_price: price, components: comps })
+          });
+          if ($('ct-exc-pcs')) $('ct-exc-pcs').value = String(est.max_extra_pcs || 0);
+          if ($('ct-exc-action')) $('ct-exc-action').value = 'excess_overrun_request';
+          setCTStatus(`Excess Over-Run Estimate: up to ${est.max_extra_pcs} extra pcs (bottleneck: ${est.bottleneck_sku || 'none'}) · Recoverable revenue $${Number(est.recoverable_revenue_usd || 0).toFixed(2)} @ $${price.toFixed(2)}/pc.`);
+        } catch (e) { setCTStatus(e.message, true); }
+      });
+    }
+
     const excForm = $('ct-exc-form');
     if (excForm) {
       excForm.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const action = $('ct-exc-action')?.value || '';
         const qty = Number($('ct-exc-qty')?.value) || 0;
+        const rawVendorPO = ($('ct-exc-new-vendor')?.value || '').trim();
+        const [newVendor, newPONo] = rawVendorPO.split(/[·|,]/).map((s) => s.trim());
         const payload = {
           action,
           bulletin_id: $('ct-exc-bulletin')?.value || '',
+          old_po_id: $('ct-exc-old-po')?.value || '',
+          new_supplier_name: newVendor || '',
+          new_supplier_po_no: newPONo || (newVendor ? `SPO-SW-${Date.now() % 10000}` : ''),
+          new_unit_cost: Number($('ct-exc-price')?.value) || 0,
           sku_code: ($('ct-exc-sku')?.value || '').trim(),
           new_sku_code: ($('ct-exc-new-sku')?.value || '').trim(),
           lot_code: ($('ct-exc-lot')?.value || '').trim(),

@@ -267,22 +267,25 @@ type operationBulletinVersionMeta struct {
 }
 
 type operationBulletinSaveRequest struct {
-	ID                  string                `json:"id,omitempty"`
-	Action              string                `json:"action,omitempty"` // save_draft | manager_review | approve | reopen_version
-	NewVersion          bool                  `json:"new_version,omitempty"`
-	StyleCode           string                `json:"style_code"`
-	PONumber            string                `json:"po_number"`
-	Buyer               string                `json:"buyer"`
-	RefNo               string                `json:"ref_no"`
-	SizeRange           string                `json:"size_range"`
-	Description         string                `json:"description"`
-	Fabric              string                `json:"fabric"`
-	ShiftMinutes        int                   `json:"shift_minutes"`
-	TargetEfficiencyPct float64               `json:"target_efficiency_pct"`
-	PlannedTargetPerDay int                   `json:"planned_target_per_day"`
-	Operations          []operationBulletinOp `json:"operations"`
-	ApprovalNote        string                `json:"approval_note,omitempty"`
-	ActorID             string                `json:"actor_id,omitempty"`
+	ID                  string                   `json:"id,omitempty"`
+	Action              string                   `json:"action,omitempty"` // save_draft | manager_review | approve | reopen_version
+	NewVersion          bool                     `json:"new_version,omitempty"`
+	StyleCode           string                   `json:"style_code"`
+	PONumber            string                   `json:"po_number"`
+	Buyer               string                   `json:"buyer"`
+	RefNo               string                   `json:"ref_no"`
+	SizeRange           string                   `json:"size_range"`
+	Description         string                   `json:"description"`
+	Fabric              string                   `json:"fabric"`
+	ShiftMinutes        int                      `json:"shift_minutes"`
+	TargetEfficiencyPct float64                  `json:"target_efficiency_pct"`
+	PlannedTargetPerDay int                      `json:"planned_target_per_day"`
+	Operations          []operationBulletinOp    `json:"operations"`
+	MaterialLines       []obMaterialLockInputV62 `json:"material_lines,omitempty"`
+	WindowFrom          string                   `json:"window_from,omitempty"`
+	WindowTo            string                   `json:"window_to,omitempty"`
+	ApprovalNote        string                   `json:"approval_note,omitempty"`
+	ActorID             string                   `json:"actor_id,omitempty"`
 }
 
 func isManualMachineType(mt string) bool {
@@ -1788,7 +1791,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		saved.Summary.GovernanceWarnings = append(saved.Summary.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", saved.PreparedBy, saved.ReviewedBy))
 	}
 	// Real-time two-tier OB locking: DRAFT/MANAGER_REVIEWED -> SOFT_LOCK; APPROVED -> HARD_LOCK
-	_ = syncOBLocksForBulletinV62(ctx, tx, tenant, saved, "", "", nil, actor)
+	_ = syncOBLocksForBulletinV62(ctx, tx, tenant, saved, req.WindowFrom, req.WindowTo, req.MaterialLines, actor)
 	versions := listOBVersions(ctx, tx, tenant, saved.StyleCode, saved.PONumber)
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)

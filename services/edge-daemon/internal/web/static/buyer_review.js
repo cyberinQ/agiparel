@@ -1203,12 +1203,20 @@ function renderPreOBCard(){
   let savedID='';
   let saveErr='';
   if(style&&preOBHints.length&&typeof fetch==='function'){
+   const bomMatLines=(readRows('bom-rows')||[]).map(m=>{
+    const sku=String(m.material_code||'').trim().toUpperCase();
+    const cons=Number(m.consumption_per_piece)||0;
+    const planned=cons>0&&totalOrderQty>0?Math.round(cons*totalOrderQty*100)/100:(Number(m.quantity)||0);
+    if(!sku||planned<=0)return null;
+    return {sku_code:sku,label:String(m.description||sku).trim(),uom:String(m.uom||'pcs').trim(),planned_qty:planned,wastage_pct:3};
+   }).filter(Boolean);
    try{
     const res=await fetch('/api/v1/operation-bulletin',{
      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({
       action:'save_draft',style_code:style,po_number:po,buyer,ref_no:refNo,size_range:sizeRange,description:desc,fabric,
       shift_minutes:480,target_efficiency_pct:70,
+      material_lines:bomMatLines,
       operations:preOBHints.map((o,i)=>({
        section:o.section||'Assembly',
        operation_id:o.operation_code||`OP-${i+1}`,
