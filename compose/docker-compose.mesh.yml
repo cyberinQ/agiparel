@@ -6,9 +6,9 @@ services:
     container_name: aerolake-agentd
     restart: unless-stopped
     ports:
-      - "51051:51051" # Arrow Flight SQL
-      - "25432:5432"  # PGWire Server
-      - "9090:9090"   # Prometheus Exporter
+      - "127.0.0.1:${AEROLAKE_FLIGHT_PORT:-51051}:51051" # Arrow Flight SQL
+      - "127.0.0.1:${AEROLAKE_PGWIRE_PORT:-25432}:5432"  # PGWire Server
+      - "127.0.0.1:${AEROLAKE_METRICS_PORT:-19090}:9090" # Prometheus Exporter
     volumes:
       - aerolake-storage:/var/lib/aerolake/parquet_data
     networks:

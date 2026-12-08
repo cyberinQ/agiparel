@@ -7,9 +7,9 @@ services:
     restart: unless-stopped
     user: "10001:10001"
     ports:
-      - "51051:51051"
-      - "5433:5432"
-      - "9090:9090"
+      - "127.0.0.1:${AEROLAKE_FLIGHT_PORT:-51051}:51051"
+      - "127.0.0.1:${AEROLAKE_PGWIRE_PORT:-25432}:5432"
+      - "127.0.0.1:${AEROLAKE_METRICS_PORT:-19090}:9090"
     environment:
       - AEROLAKE_NODE_ID=edge-plant-01
       - AEROLAKE_LISTEN_ADDR=0.0.0.0:51051
@@ -36,7 +36,7 @@ services:
 
   aerolake-bridge:
     build:
-      context: ../..
+      context: ..
       dockerfile: services/aerolake-bridge/Dockerfile
     container_name: agiparel-aerolake-bridge
     restart: unless-stopped
@@ -44,11 +44,9 @@ services:
       aerolake-agentd:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgres://agiparel:agiparel@postgres:5432/agiparel_dev?sslmode=disable
-      - AEROLAKE_ENDPOINT=grpc://aerolake-agentd:51051
-      - PRUNE_INTERVAL_SEC=3600
-      - TELEMETRY_RETENTION_INTERVAL=14 days
-      - AEROLAKE_VERIFIED_PRUNE_ENABLED=false
+      - DATABASE_URL=postgres://agiparel_app:${AGIPAREL_APP_DB_PASSWORD:?Set AGIPAREL_APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-agiparel_dev}?sslmode=disable
+      - AEROLAKE_FLIGHT_ENDPOINT=aerolake-agentd:51051
+      - AEROLAKE_PRUNING_KILL_SWITCH=true
     networks:
       - agiparel-mesh
 
