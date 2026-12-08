@@ -201,10 +201,15 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
         </div>
 
         <div id="tab-ob" class="tab-pane" hidden>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
             <h3 style="margin:0;">Pinned Operation Bulletin (CM = Total SAM × Paid-Minutes CPM · D3/FR-3)</h3>
-            <button type="button" class="secondary" id="add-ob-row">+ Add Operation</button>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="secondary" id="btn-sync-ob-bulletin">Sync from OB Bulletin</button>
+              <a id="link-open-ob-bulletin" href="/operation-bulletin" target="_blank" rel="noopener" style="font-size:12px;font-weight:700;color:#1d4ed8;text-decoration:none;padding:6px 10px;border:1px solid #bfdbfe;border-radius:6px;background:#eff6ff;">Open / Approve Full OB Bulletin ↗</a>
+              <button type="button" class="secondary" id="add-ob-row">+ Add Operation</button>
+            </div>
           </div>
+          <div id="ob-bulletin-banner" style="margin:8px 0 6px;font-size:12px;color:#475569;"></div>
           <table>
             <thead><tr><th>Op ID</th><th>Seq</th><th>Machine Type</th><th>Skill Grade</th><th>SAM (min)</th><th>Critical?</th><th>Remove</th></tr></thead>
             <tbody id="ob-body">

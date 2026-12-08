@@ -1138,30 +1138,90 @@ function renderPreOBCard(){
  host.hidden=false;
  if(!box){box=elt('details','techpack-panel po-preob-card',undefined,host);box.open=true;}
  box.replaceChildren();
- const estSAM=(preOBHints||[]).reduce((s,o)=>s+(Number(o.default_sam)||0),0);
- elt('summary','',`Draft Operation Bulletin (Pre-OB) — ${preOBHints.length} ops · est. ${estSAM.toFixed(2)} SAM (editable; no costs shown to managers)`,box);
+ const isMan=(m)=>/^(HELPER|I-TABLE|CHECKER|GRAVITY_STEAM_PRESS|MANUAL_HELPER|QC_CHECKER)$/i.test(String(m||'').trim());
+ let estSAM=0, mcSAM=0, manSAM=0;
+ for(const o of (preOBHints||[])){
+  const v=Number(o.default_sam)||0;
+  estSAM+=v;
+  if(isMan(o.machine_type||o.machine_class))manSAM+=v; else mcSAM+=v;
+ }
+ elt('summary','',`Draft Operation Bulletin (Pre-OB) — ${preOBHints.length} ops · ${estSAM.toFixed(2)} SAM (Mc ${mcSAM.toFixed(2)} · Man ${manSAM.toFixed(2)}; no costs shown)`,box);
  const bar=elt('div','actions',undefined,box);
- bar.style.cssText='margin:6px 0 8px;justify-content:space-between;';
- elt('span','message','Confirm machine class, skill grade, and SAM for each operation before saving for CEO costing & approval.',bar);
- const addBtn=elt('button','secondary','+ Add Operation',bar);
+ bar.style.cssText='margin:6px 0 8px;justify-content:space-between;flex-wrap:wrap;gap:8px;';
+ elt('span','message','Confirm section, machine type, skill grade, and SAM — or open the full IE Operation Breakdown Bulletin (with RFID layout, machinery summary, PDF print & CEO sign-off).',bar);
+ const btnWrap=elt('div','actions',undefined,bar);
+ btnWrap.style.cssText='margin:0;gap:6px;';
+ const addBtn=elt('button','secondary','+ Add Operation',btnWrap);
  addBtn.type='button';
  addBtn.addEventListener('click',()=>{
-  preOBHints.push({operation_code:`OP-${preOBHints.length+1}`,operation_name:'New Operation',machine_class:'SINGLE_NEEDLE_LOCKSTITCH',skill_grade:'B',default_sam:'0.60',source_note:'Added by manager'});
+  preOBHints.push({section:'Assembly',operation_code:`OP-${preOBHints.length+1}`,operation_name:'New Operation',machine_class:'SINGLE_NEEDLE_LOCKSTITCH',machine_type:'SNLS',frequency:1,skill_grade:'B',default_sam:'0.60',source_note:'Added by manager'});
   persistDraftOBCache();
   renderOrderSummary(true);
+ });
+ const openBtn=elt('button','primary','Save & Open Operation Bulletin ↗',btnWrap);
+ openBtn.type='button';
+ openBtn.addEventListener('click',async()=>{
+  const style=($('style-code').value.trim()||poOptions[0]?.style_code||'').toUpperCase();
+  const po=$('po-number').value.trim()||poOptions[0]?.po_number||'';
+  persistDraftOBCache();
+  const det=selectedPODetails()||{};
+  const sizes=Array.from(new Set((poOptions[0]?.skus||[]).map(s=>String(s.size||'').trim()).filter(Boolean)));
+  const sizeRange=sizes.length>=2?`${sizes[0]}-${sizes[sizes.length-1]}`:(sizes[0]||'');
+  const buyer=det.customer||det.buyer||'';
+  const refNo=(det.accessories&&(det.accessories.LABEL||det.accessories.BODY_NO))||det.program_no||'';
+  const fabric=[det.fabric_content,det.fabric_weight_gsm?`${det.fabric_weight_gsm} GSM`:''].filter(Boolean).join(' · ');
+  const desc=det.item_desc||'';
+  if(style&&preOBHints.length&&typeof fetch==='function'){
+   try{
+    await fetch('/api/v1/operation-bulletin',{
+     method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({
+      action:'save_draft',style_code:style,po_number:po,buyer,ref_no:refNo,size_range:sizeRange,description:desc,fabric,
+      shift_minutes:480,target_efficiency_pct:100,
+      operations:preOBHints.map((o,i)=>({
+       section:o.section||'Assembly',
+       operation_id:o.operation_code||`OP-${i+1}`,
+       description:o.operation_name||o.operation_code||'Operation',
+       frequency:Number(o.frequency)||1,
+       machine_type:o.machine_type||o.machine_class||'SNLS',
+       skill_grade:o.skill_grade||'B',
+       sam:Number(o.default_sam)||0,
+       no_of_ws:Number(o.no_of_ws)>0?Number(o.no_of_ws):1,
+       track_bundle_alone:(o.section||'Assembly')!=='Assembly',
+       track_single_pc:(o.section||'Assembly')==='Assembly'
+      }))
+     })
+    });
+   }catch{}
+  }
+  const qs=new URLSearchParams();
+  if(style)qs.set('style',style);
+  if(po)qs.set('po',po);
+  if(buyer)qs.set('buyer',buyer);
+  if(refNo)qs.set('ref',refNo);
+  if(fabric)qs.set('fabric',fabric);
+  if(desc)qs.set('desc',desc);
+  if(sizeRange)qs.set('size_range',sizeRange);
+  const url='/operation-bulletin'+(qs.toString()?'?'+qs.toString():'');
+  if(typeof window!=='undefined'&&window.open){window.open(url,'_blank','noopener');}
  });
  const wrap=elt('div','scroll',undefined,box);
  const tbl=elt('table','po-pivot-table',undefined,wrap);
  const th=elt('thead','',undefined,tbl), hr=elt('tr','',undefined,th);
- for(const h of ['Op Code','Operation','Machine Class','Skill','Est. SAM (min)','Source','Del'])elt('th','',h,hr);
+ for(const h of ['Section','Op Code','Operation','Machine Class','Skill','Est. SAM (min)','Source','Del'])elt('th','',h,hr);
  const tb=elt('tbody','',undefined,tbl);
  preOBHints.forEach((o,idx)=>{
   const tr=elt('tr','',undefined,tb);
+  const sTd=elt('td','',undefined,tr);
+  const sSel=elt('select','',undefined,sTd);
+  for(const sec of ['Back Section','Front Section','Waist Band Section','Assembly','Finishing & Packing'])opt(sSel,sec,sec);
+  sSel.value=o.section||'Assembly';
+  sSel.addEventListener('change',()=>{o.section=sSel.value;persistDraftOBCache();renderOrderSummary(true);});
   const mkInp=(val,field,type='text')=>{
    const td=elt('td','',undefined,tr);
    const i=elt('input','',undefined,td);i.type=type;i.value=val??'';
-   if(type==='number'){i.step='0.01';i.min='0.01';i.style.width='76px';}
-   i.addEventListener('change',()=>{o[field]=i.value.trim();persistDraftOBCache();renderOrderSummary(true);});
+   if(type==='number'){i.step='0.01';i.min='0';i.style.width='76px';}
+   i.addEventListener('change',()=>{o[field]=i.value.trim();if(field==='machine_class'){o.machine_type='';}persistDraftOBCache();renderOrderSummary(true);});
   };
   mkInp(o.operation_code,'operation_code');
   mkInp(o.operation_name,'operation_name');

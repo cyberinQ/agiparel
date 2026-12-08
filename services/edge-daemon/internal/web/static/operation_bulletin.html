@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Agiparel · Operation Breakdown Bulletin (OB)</title>
+  <link rel="stylesheet" href="/static/ux_unified.css" />
+  <link rel="stylesheet" href="/static/operation_bulletin.css" />
+</head>
+<body data-ag-phase="ob" data-view-mode="full">
+  <header class="ob-topbar no-print">
+    <div class="ob-topbar-left">
+      <a class="ob-brand" href="/">agiparel</a>
+      <span class="ob-crumb">Operation Breakdown Bulletin (IE &amp; Floor OB)</span>
+      <span id="ob-role-pill" class="ob-pill">Checking access…</span>
+    </div>
+    <nav class="ob-topbar-nav">
+      <a class="ob-nav-link" href="/buyer-review">← Buyer Order (Ch 02)</a>
+      <a id="ob-costing-link" class="ob-nav-link" href="/costing">Costing →</a>
+      <a class="ob-nav-link" href="/plant">Floor</a>
+    </nav>
+  </header>
+
+  <main class="ob-workspace">
+    <!-- Controls Toolbar (hidden in print) -->
+    <section class="ob-toolbar no-print" aria-label="Bulletin controls">
+      <div class="ob-toolbar-row">
+        <label class="ob-ctrl">
+          <span>Saved Bulletins</span>
+          <select id="ob-bulletin-picker">
+            <option value="">New / Current Bulletin…</option>
+          </select>
+        </label>
+        <label class="ob-ctrl">
+          <span>Version</span>
+          <select id="ob-version-picker">
+            <option value="">v1 (New)</option>
+          </select>
+        </label>
+        <div class="ob-ctrl">
+          <span>Bulletin View</span>
+          <div class="ob-seg" role="group" aria-label="View mode">
+            <button type="button" id="btn-view-full" class="ob-seg-btn active" data-mode="full">Full Floor RFID (P1–2)</button>
+            <button type="button" id="btn-view-ie" class="ob-seg-btn" data-mode="ie">Standard IE (P3–4)</button>
+          </div>
+        </div>
+        <label class="ob-ctrl ob-ctrl-sm">
+          <span>Shift (min)</span>
+          <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
+        </label>
+        <label class="ob-ctrl ob-ctrl-sm">
+          <span>Eff. (%)</span>
+          <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="100" />
+        </label>
+        <label class="ob-ctrl ob-ctrl-sm">
+          <span>Target/Day (0=Auto)</span>
+          <input id="inp-planned-target" type="number" min="0" step="10" value="0" />
+        </label>
+      </div>
+
+      <div class="ob-toolbar-row ob-toolbar-actions">
+        <div class="ob-btn-group">
+          <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Operation</button>
+          <button type="button" id="btn-import-ch02" class="ob-btn secondary">Import Ch 02 Draft</button>
+          <button type="button" id="btn-save-draft" class="ob-btn primary">Save Draft</button>
+          <button type="button" id="btn-mgr-review" class="ob-btn secondary">Mark Manager Reviewed</button>
+          <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (CEO/Approver)</button>
+          <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>Create Revised Version (vN+1)</button>
+        </div>
+        <div class="ob-btn-group">
+          <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
+          <button type="button" id="btn-print-pdf" class="ob-btn dark">Print / Save PDF</button>
+        </div>
+      </div>
+
+      <div id="ob-approval-bar" class="ob-approval-input no-print" hidden>
+        <label>
+          <span>Review / Approval Note:</span>
+          <input id="inp-approval-note" type="text" placeholder="e.g., Verified SAM, 9 belt loops for extended waist sizes, and UHF/NFC station layout" />
+        </label>
+      </div>
+
+      <div class="ob-toolbar-row ob-filter-row">
+        <div id="ob-section-filters" class="ob-filter-pills" role="group" aria-label="Filter by section"></div>
+        <label class="ob-inline-check">
+          <input id="chk-active-machines" type="checkbox" />
+          <span>Machinery table: active types only</span>
+        </label>
+      </div>
+
+      <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- Formal Printable Operation Breakdown Sheet -->
+    <article id="ob-sheet" class="ob-sheet">
+      <header class="ob-doc-head">
+        <div class="ob-doc-title-wrap">
+          <div class="ob-doc-kicker">AGIPAREL FACTORY OS · INDUSTRIAL ENGINEERING STANDARD</div>
+          <h1 class="ob-doc-title">OPERATION BREAKDOWN</h1>
+        </div>
+        <div class="ob-doc-stamp">
+          <span id="ob-status-badge" class="ob-badge ob-badge-DRAFT">DRAFT · v1</span>
+          <div id="ob-stamp-meta" class="ob-stamp-meta">Not yet approved</div>
+        </div>
+      </header>
+
+      <!-- 3-Column IE Header Summary Grid (mirrors customer PDF Pages 1-4) -->
+      <section class="ob-kpi-grid" aria-label="Bulletin summary">
+        <!-- Col 1: Buyer / Style / Garment Specs -->
+        <table class="ob-meta-table">
+          <tbody>
+            <tr><th>Buyer</th><td><input id="inp-buyer" class="ob-cell-inp" placeholder="e.g., Perry Ellis" /></td></tr>
+            <tr><th>Style #</th><td><input id="inp-style" class="ob-cell-inp ob-bold" placeholder="e.g., SWBS-9064" /></td></tr>
+            <tr><th>PO #</th><td><input id="inp-po" class="ob-cell-inp" placeholder="e.g., 02-BC-3853" /></td></tr>
+            <tr><th>Ref / Label #</th><td><input id="inp-ref" class="ob-cell-inp" placeholder="e.g., SAVANE" /></td></tr>
+            <tr><th>Size Range</th><td><input id="inp-size-range" class="ob-cell-inp" placeholder="e.g., 28-44" /></td></tr>
+            <tr><th>Description</th><td><input id="inp-desc" class="ob-cell-inp" placeholder="e.g., Slim FF Solid Stretch Twill Pant" /></td></tr>
+            <tr><th>Fabric</th><td><input id="inp-fabric" class="ob-cell-inp" placeholder="e.g., 100% Polyester · 189 GSM" /></td></tr>
+          </tbody>
+        </table>
+
+        <!-- Col 2: SAM & Line Balance KPIs -->
+        <table class="ob-meta-table ob-kpi-table">
+          <tbody>
+            <tr class="ob-kpi-hi"><th>Total SAM</th><td id="kpi-total-sam" class="ob-num ob-bold">0.00</td></tr>
+            <tr><th>Machine SAM</th><td id="kpi-machine-sam" class="ob-num">0.00</td></tr>
+            <tr><th>Manual SAM</th><td id="kpi-manual-sam" class="ob-num">0.00</td></tr>
+            <tr class="ob-kpi-hi"><th>Basic Pitch Time (min)</th><td id="kpi-pitch" class="ob-num ob-bold">0.00</td></tr>
+            <tr><th>Shift / Efficiency</th><td id="kpi-shift-eff" class="ob-num">480 min @ 100%</td></tr>
+            <tr><th>Line Balance Eff.</th><td id="kpi-balance-eff" class="ob-num">—</td></tr>
+            <tr><th>Bottleneck Op</th><td id="kpi-bottleneck" class="ob-num">—</td></tr>
+          </tbody>
+        </table>
+
+        <!-- Col 3: Capacity & Manpower Summary -->
+        <table class="ob-meta-table ob-kpi-table">
+          <tbody>
+            <tr class="ob-kpi-hi"><th>Peak Target / Day</th><td id="kpi-peak-target" class="ob-num ob-bold">0</td></tr>
+            <tr><th>Peak Pcs / Mc</th><td id="kpi-peak-mc" class="ob-num">0</td></tr>
+            <tr><th>No. of Operators</th><td id="kpi-operators" class="ob-num">0</td></tr>
+            <tr><th>No. of Helpers</th><td id="kpi-helpers" class="ob-num">0</td></tr>
+            <tr><th>No. of Press Men</th><td id="kpi-press" class="ob-num">0</td></tr>
+            <tr><th>No. of Checkers</th><td id="kpi-checkers" class="ob-num">0</td></tr>
+            <tr class="ob-kpi-total"><th>Total Manpower</th><td id="kpi-total-mp" class="ob-num ob-bold">0</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Section-Grouped Operations Breakdown Table -->
+      <section class="ob-ops-section" aria-label="Operations table">
+        <div class="ob-table-scroll">
+          <table id="ob-ops-table" class="ob-ops-table">
+            <thead>
+              <tr>
+                <th class="col-sl">Sl #</th>
+                <th class="col-rfid">Operator ID</th>
+                <th class="col-rfid">W/S ID</th>
+                <th class="col-opid">Op ID</th>
+                <th class="col-desc">Operation Description</th>
+                <th class="col-freq">Freq</th>
+                <th class="col-rfid">Reader ID</th>
+                <th class="col-mc">Machine Type</th>
+                <th class="col-skill">Skill</th>
+                <th class="col-num">SAM</th>
+                <th class="col-num">No. of Ops</th>
+                <th class="col-num">No. of W/S</th>
+                <th class="col-num">Target / Hr</th>
+                <th class="col-num">Target / Day</th>
+                <th class="col-rfid col-trk" title="Bundle Alone">Bundle Alone</th>
+                <th class="col-rfid col-trk" title="Bundle with Bundle">Bundle + Bundle</th>
+                <th class="col-rfid col-trk" title="Single Piece">Single Pc</th>
+                <th class="col-rfid col-trk" title="Quality Validation">Validate</th>
+                <th class="col-act no-print">Edit</th>
+              </tr>
+            </thead>
+            <tbody id="ob-ops-tbody"></tbody>
+            <tfoot id="ob-ops-tfoot"></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <!-- Bottom 2-Panel Machinery Requirement & Manual Work Summary -->
+      <section class="ob-summary-grid" aria-label="Machinery and manual work summary">
+        <div class="ob-summary-card">
+          <h2 class="ob-subhead">MACHINERY REQUIREMENT</h2>
+          <table class="ob-sum-table">
+            <thead>
+              <tr>
+                <th>Sl #</th>
+                <th>Machine Type</th>
+                <th class="ob-num">No. of Machines</th>
+                <th class="ob-num">SAM</th>
+                <th class="ob-num">Factory Owned / Gap</th>
+              </tr>
+            </thead>
+            <tbody id="ob-mach-tbody"></tbody>
+            <tfoot id="ob-mach-tfoot"></tfoot>
+          </table>
+        </div>
+
+        <div class="ob-summary-right">
+          <div class="ob-summary-card">
+            <h2 class="ob-subhead">MANUAL WORK</h2>
+            <table class="ob-sum-table">
+              <thead>
+                <tr>
+                  <th>Sl #</th>
+                  <th>Category</th>
+                  <th class="ob-num">No. of Workers</th>
+                  <th class="ob-num">SAM</th>
+                </tr>
+              </thead>
+              <tbody id="ob-manual-tbody"></tbody>
+              <tfoot id="ob-manual-tfoot"></tfoot>
+            </table>
+          </div>
+
+          <div class="ob-summary-card">
+            <h2 class="ob-subhead">SECTION BALANCE SUMMARY</h2>
+            <table class="ob-sum-table">
+              <thead>
+                <tr>
+                  <th>Section</th>
+                  <th class="ob-num">Ops</th>
+                  <th class="ob-num">Mc SAM</th>
+                  <th class="ob-num">Man SAM</th>
+                  <th class="ob-num">Total SAM</th>
+                  <th class="ob-num">W/S</th>
+                </tr>
+              </thead>
+              <tbody id="ob-sec-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Formal Sign-off & Audit Footer -->
+      <footer class="ob-signoff-grid" aria-label="Approval sign-off">
+        <div class="ob-sign-box">
+          <div class="ob-sign-label">Prepared By (IE / Merchandising)</div>
+          <div id="sign-prepared" class="ob-sign-val">—</div>
+        </div>
+        <div class="ob-sign-box">
+          <div class="ob-sign-label">Manager Review</div>
+          <div id="sign-reviewed" class="ob-sign-val">Pending review</div>
+        </div>
+        <div class="ob-sign-box ob-sign-final">
+          <div class="ob-sign-label">Final Approval (Manager / CEO)</div>
+          <div id="sign-approved" class="ob-sign-val">Pending final approval</div>
+          <div id="sign-digest" class="ob-sign-digest"></div>
+        </div>
+      </footer>
+    </article>
+  </main>
+
+  <script src="/static/operation_bulletin.js"></script>
+</body>
+</html>

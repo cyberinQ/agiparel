@@ -334,6 +334,70 @@
     return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
+  function refreshOBBulletinLink() {
+    const link = $('link-open-ob-bulletin');
+    if (!link) return;
+    const styleCode = ($('style-id')?.value || '').trim().toUpperCase();
+    const poNum = ($('po-ref')?.value || '').trim();
+    const qs = new URLSearchParams();
+    if (styleCode) qs.set('style', styleCode);
+    if (poNum) qs.set('po', poNum);
+    link.href = '/operation-bulletin' + (qs.toString() ? '?' + qs.toString() : '');
+  }
+
+  async function syncOBBulletinIntoCosting(styleCode, poNum, showMsg) {
+    refreshOBBulletinLink();
+    if (!styleCode) {
+      if (showMsg) $('status-msg').textContent = 'Enter a Style ID first to sync its Operation Bulletin.';
+      return false;
+    }
+    try {
+      const qs = new URLSearchParams({ style: styleCode });
+      if (poNum) qs.set('po', poNum);
+      const obRes = await fetch('/api/v1/operation-bulletin?' + qs.toString(), { credentials: 'same-origin', cache: 'no-store' });
+      if (obRes.ok) {
+        const obJson = await obRes.json();
+        const b = obJson && obJson.bulletin;
+        if (b && Array.isArray(b.operations) && b.operations.length && $('ob-body')) {
+          const obBody = $('ob-body');
+          const billableOps = b.operations.filter(op => Number(op.sam) > 0);
+          if (billableOps.length) {
+            obBody.replaceChildren();
+            billableOps.forEach((op, idx) => {
+              const seq = (idx + 1) * 10;
+              const grade = ['A', 'B', 'C'].includes(String(op.skill_grade || '').toUpperCase()) ? String(op.skill_grade).toUpperCase() : 'B';
+              const sam = Number(op.sam).toFixed(2);
+              const isCrit = grade === 'A' || !!op.is_bottleneck;
+              const mClass = op.canonical_machine_class || op.machine_type || 'SINGLE_NEEDLE_LOCKSTITCH';
+              const tr = document.createElement('tr');
+              tr.innerHTML = `<td><input value="${escAttr(op.operation_id || ('OP-' + seq))}" title="${escAttr((op.section ? op.section + ' · ' : '') + (op.description || ''))}" /></td><td><input type="number" value="${seq}" /></td><td><input value="${escAttr(mClass)}" /></td><td><select><option value="A"${grade==='A'?' selected':''}>A</option><option value="B"${grade==='B'?' selected':''}>B</option><option value="C"${grade==='C'?' selected':''}>C</option></select></td><td><input type="number" step="0.01" value="${sam}" /></td><td><input type="checkbox"${isCrit?' checked':''} /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+              obBody.appendChild(tr);
+            });
+            if ($('ob-id')) $('ob-id').value = `OB-${b.style_code}-V${b.version_no || 1}`;
+            const banner = $('ob-bulletin-banner');
+            if (banner) {
+              const omitted = b.operations.length - billableOps.length;
+              const sum = b.summary || {};
+              banner.innerHTML = `Loaded <strong>${escAttr(b.style_code)} v${b.version_no || 1} (${escAttr(b.status)})</strong> · Total SAM <strong>${Number(sum.total_sam || 0).toFixed(2)}</strong> (Mc ${Number(sum.machine_sam || 0).toFixed(2)} · Man ${Number(sum.manual_sam || 0).toFixed(2)}) · Peak Target ${Number(sum.peak_target || 0).toLocaleString()}/day · ${Number(sum.total_manpower || 0)} MP` + (omitted > 0 ? ` · ${omitted} zero-SAM QC checker row(s) omitted from CM calculation.` : '.');
+            }
+            if (showMsg) $('status-msg').textContent = `Synced ${billableOps.length} operation(s) from Operation Bulletin v${b.version_no || 1} (${b.status}).`;
+            return true;
+          }
+        }
+      }
+    } catch {}
+    if (showMsg) $('status-msg').textContent = 'No saved server Operation Bulletin found for this Style # yet — click "Open / Approve Full OB Bulletin" to create one.';
+    return false;
+  }
+
+  if ($('btn-sync-ob-bulletin')) {
+    $('btn-sync-ob-bulletin').addEventListener('click', () => {
+      syncOBBulletinIntoCosting(($('style-id')?.value || '').trim().toUpperCase(), ($('po-ref')?.value || '').trim(), true);
+    });
+  }
+  if ($('style-id')) $('style-id').addEventListener('change', refreshOBBulletinLink);
+  if ($('po-ref')) $('po-ref').addEventListener('change', refreshOBBulletinLink);
+
   async function loadIntakeIntoCosting(intakeId) {
     if (!intakeId) return;
     $('status-msg').textContent = 'Loading saved Module 02 order…';
@@ -382,21 +446,25 @@
         }
       }
 
-      if (o.style_code && window.localStorage) {
+      const loadedServerOB = await syncOBBulletinIntoCosting(o.style_code, o.po_number, false);
+      if (!loadedServerOB && o.style_code && window.localStorage) {
         try {
           const cachedOB = JSON.parse(window.localStorage.getItem(`agiparel:buyer-review:preob:v1:${String(o.style_code).toUpperCase()}`) || 'null');
           if (Array.isArray(cachedOB) && cachedOB.length && $('ob-body')) {
             const obBody = $('ob-body');
-            obBody.replaceChildren();
-            cachedOB.forEach((op, idx) => {
-              const seq = (idx + 1) * 10;
-              const grade = ['A', 'B', 'C'].includes(String(op.skill_grade || '').toUpperCase()) ? String(op.skill_grade).toUpperCase() : 'B';
-              const sam = Number(op.default_sam) > 0 ? Number(op.default_sam).toFixed(2) : '0.60';
-              const isCrit = grade === 'A';
-              const tr = document.createElement('tr');
-              tr.innerHTML = `<td><input value="${escAttr(op.operation_code || ('OP-' + seq))}" title="${escAttr(op.operation_name || '')}" /></td><td><input type="number" value="${seq}" /></td><td><input value="${escAttr(op.machine_class || 'SINGLE_NEEDLE_LOCKSTITCH')}" /></td><td><select><option value="A"${grade==='A'?' selected':''}>A</option><option value="B"${grade==='B'?' selected':''}>B</option><option value="C"${grade==='C'?' selected':''}>C</option></select></td><td><input type="number" step="0.01" value="${sam}" /></td><td><input type="checkbox"${isCrit?' checked':''} /></td><td><button type="button" class="danger rm-row">×</button></td>`;
-              obBody.appendChild(tr);
-            });
+            const billable = cachedOB.filter(op => Number(op.default_sam) > 0);
+            if (billable.length) {
+              obBody.replaceChildren();
+              billable.forEach((op, idx) => {
+                const seq = (idx + 1) * 10;
+                const grade = ['A', 'B', 'C'].includes(String(op.skill_grade || '').toUpperCase()) ? String(op.skill_grade).toUpperCase() : 'B';
+                const sam = Number(op.default_sam).toFixed(2);
+                const isCrit = grade === 'A';
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td><input value="${escAttr(op.operation_code || ('OP-' + seq))}" title="${escAttr(op.operation_name || '')}" /></td><td><input type="number" value="${seq}" /></td><td><input value="${escAttr(op.machine_class || 'SINGLE_NEEDLE_LOCKSTITCH')}" /></td><td><select><option value="A"${grade==='A'?' selected':''}>A</option><option value="B"${grade==='B'?' selected':''}>B</option><option value="C"${grade==='C'?' selected':''}>C</option></select></td><td><input type="number" step="0.01" value="${sam}" /></td><td><input type="checkbox"${isCrit?' checked':''} /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+                obBody.appendChild(tr);
+              });
+            }
           }
         } catch {}
       }
