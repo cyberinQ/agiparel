@@ -148,9 +148,12 @@ type buyerReconciliationFlag struct {
 }
 
 type buyerPreOBHint struct {
+	Section       string `json:"section,omitempty"`
 	OperationCode string `json:"operation_code"`
 	OperationName string `json:"operation_name"`
 	MachineClass  string `json:"machine_class"`
+	MachineType   string `json:"machine_type,omitempty"`
+	Frequency     int    `json:"frequency,omitempty"`
 	SkillGrade    string `json:"skill_grade"`
 	DefaultSAM    string `json:"default_sam,omitempty"`
 	SourceNote    string `json:"source_note"`
@@ -1826,9 +1829,12 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 							sam := extractFirstMatch(attrs["unit_note"], `(?i)SAM\s+([0-9]+(?:\.[0-9]+)?)`)
 							if sam != "" {
 								hints = append(hints, buyerPreOBHint{
+									Section:       "Assembly",
 									OperationCode: strings.SplitN(key, " ", 2)[0],
 									OperationName: attrs["cost_type"],
 									MachineClass:  "SINGLE_NEEDLE_LOCKSTITCH",
+									MachineType:   "SNLS",
+									Frequency:     1,
 									SkillGrade:    "B",
 									DefaultSAM:    sam,
 									SourceNote:    "Published Ch 01 OB Rate Master",
@@ -1848,19 +1854,20 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 	// Machine classes aligned to machine_roster.canonical_class values
 	bomText := strings.ToUpper(joinSegmentText(bom.Segments))
 	rules := []struct {
-		needle, code, name, machine, grade, sam string
+		needle, section, code, name, machine, ieType, grade, sam string
+		freq                                                     int
 	}{
-		{"FUSIBLE", "OP-FUSE", "Waistband, Fly & Loop Fusing", "FUSING_PRESS", "B", "0.45"},
-		{"WELT", "OP-WELT", "Back Welt Pocket Set & Stitch", "SINGLE_NEEDLE_LOCKSTITCH", "A", "1.45"},
-		{"ZIPPER", "OP-FLY", "J-Stitch Fly & Zipper Attachment", "SINGLE_NEEDLE_LOCKSTITCH", "A", "1.20"},
-		{"CHAINSTITCH", "OP-WB", "Stretch Waistband Attach", "SINGLE_NEEDLE_LOCKSTITCH", "A", "1.35"},
-		{"OVERLOCK", "OP-OLK", "Side Seam, Inseam & Rise Overlock", "OVERLOCK_4_THREAD", "B", "1.10"},
-		{"SERGE", "OP-SRG", "Seam Serge & Open Press Prep", "OVERLOCK_4_THREAD", "B", "0.95"},
-		{"BLINDSTITCH", "OP-HEM", "Bottom Hem Blindstitch", "FLATLOCK_INTERLOCK", "B", "0.75"},
-		{"BARTACK", "OP-BTK", "Pocket, Fly & Belt Loop Bartacks", "BARTACK", "B", "0.85"},
-		{"BUTTONHOLE", "OP-BH", "Keyhole Buttonhole", "BUTTONHOLE_INDEXER", "B", "0.35"},
-		{"BUTTON", "OP-BTN", "X-Lock Button Sew", "BUTTON_SEWER", "B", "0.35"},
-		{"PRESS", "OP-PRS", "Final Crease & Steam Press", "GRAVITY_STEAM_PRESS", "B", "0.90"},
+		{"FUSIBLE", "Waist Band Section", "OP-FUSE", "Waistband, Fly & Loop Fusing", "FUSING_PRESS", "FUSING", "B", "0.45", 1},
+		{"WELT", "Back Section", "OP-WELT", "Back Welt Pocket Set & Stitch", "SINGLE_NEEDLE_LOCKSTITCH", "APW", "A", "1.45", 2},
+		{"ZIPPER", "Front Section", "OP-FLY", "J-Stitch Fly & Zipper Attachment", "SINGLE_NEEDLE_LOCKSTITCH", "SNLS", "A", "1.20", 1},
+		{"CHAINSTITCH", "Waist Band Section", "OP-WB", "Stretch Waistband Attach", "SINGLE_NEEDLE_LOCKSTITCH", "DNCS", "A", "1.35", 1},
+		{"OVERLOCK", "Assembly", "OP-OLK", "Side Seam, Inseam & Rise Overlock", "OVERLOCK_4_THREAD", "5T O/L", "B", "1.10", 2},
+		{"SERGE", "Back Section", "OP-SRG", "Seam Serge & Open Press Prep", "OVERLOCK_4_THREAD", "3T O/L", "B", "0.95", 2},
+		{"BLINDSTITCH", "Assembly", "OP-HEM", "Bottom Hem Blindstitch", "FLATLOCK_INTERLOCK", "BLIND STITCH", "B", "0.75", 2},
+		{"BARTACK", "Assembly", "OP-BTK", "Pocket, Fly & Belt Loop Bartacks", "BARTACK", "BARTACK", "B", "0.85", 7},
+		{"BUTTONHOLE", "Assembly", "OP-BH", "Keyhole Buttonhole", "BUTTONHOLE_INDEXER", "KEY HOLE", "B", "0.35", 1},
+		{"BUTTON", "Assembly", "OP-BTN", "X-Lock Button Sew", "BUTTON_SEWER", "BUTTON STITCH", "B", "0.35", 1},
+		{"PRESS", "Finishing & Packing", "OP-PRS", "Final Crease & Steam Press", "GRAVITY_STEAM_PRESS", "I-TABLE", "B", "0.90", 1},
 	}
 	seenOp := map[string]bool{}
 	for _, h := range hints {
@@ -1870,9 +1877,12 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 		if strings.Contains(bomText, r.needle) && !seenOp[r.code] {
 			seenOp[r.code] = true
 			hints = append(hints, buyerPreOBHint{
+				Section:       r.section,
 				OperationCode: r.code,
 				OperationName: r.name,
 				MachineClass:  r.machine,
+				MachineType:   r.ieType,
+				Frequency:     r.freq,
 				SkillGrade:    r.grade,
 				DefaultSAM:    r.sam,
 				SourceNote:    "Detected in Tech Pack construction spec (verify with IE)",
