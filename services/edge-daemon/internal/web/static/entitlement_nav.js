@@ -1,4 +1,4 @@
-// Author: Sunil Jain, CyberinQ LLC — Entitlement-aware navigation & command strip (/api/v1/entitlements).
+// Author: Sunil Jain, CyberinQ LLC — Entitlement-aware navigation & role visibility (/api/v1/entitlements).
 (() => {
   'use strict';
 
@@ -24,11 +24,18 @@
   function applyEntitlements(ent) {
     if (!ent || typeof ent !== 'object') return;
     const locked = ent.locked_routes || {};
+    const canViewCosting = ent.can_view_costing !== false;
 
-    // 1. Badge any existing links on the page that belong to a higher bundle tier
+    // 1. Badge locked bundle links and hide CEO-only Costing links for non-CEO editors
     if (typeof document.querySelectorAll === 'function') {
       document.querySelectorAll('a[href]').forEach(a => {
-        const tier = lockedTierFor(normalizePath(a.getAttribute('href')), locked);
+        const p = normalizePath(a.getAttribute('href'));
+        if (!canViewCosting && (p === '/costing' || p === '/static/costing.html')) {
+          a.hidden = true;
+          a.style.display = 'none';
+          return;
+        }
+        const tier = lockedTierFor(p, locked);
         if (!tier || a.dataset?.entitlementLocked) return;
         if (a.dataset) a.dataset.entitlementLocked = tier;
         a.style.opacity = '0.58';
@@ -43,7 +50,23 @@
       });
     }
 
-    // 2. Inject compact entitlement-aware quick strip (RFID Pool, Costing, CEO Tower + active bundle)
+    // 2. When unified workspace header is mounted, integrate role & plan subtly without stacking a second bar!
+    const unifiedNav = document.getElementById('agiparel-workspace-navigation');
+    if (unifiedNav) {
+      const userPill = document.getElementById('ag-nav-user-pill');
+      if (userPill && ent.operator) {
+        userPill.textContent = `${ent.operator} · ${canViewCosting ? 'Approver' : 'Editor'}`;
+        userPill.hidden = false;
+      }
+      const planTag = document.getElementById('ag-footer-plan-tag');
+      if (planTag && ent.bundle) {
+        planTag.textContent = `Plan: ${String(ent.bundle).replace(/_/g, ' ')}`;
+        planTag.hidden = false;
+      }
+      return;
+    }
+
+    // 3. Standalone fallback (pages without unified workspace_nav.js)
     if (document.getElementById('ag-entitlement-strip')) return;
     const strip = document.createElement('div');
     strip.id = 'ag-entitlement-strip';
@@ -78,6 +101,10 @@
       a.style.textDecoration = 'none';
       a.style.fontWeight = '700';
       a.style.color = '#167e88';
+      if (!canViewCosting && item.href === '/costing') {
+        a.hidden = true;
+        a.style.display = 'none';
+      }
       const tier = lockedTierFor(item.href, locked);
       if (tier) {
         if (a.dataset) a.dataset.entitlementLocked = tier;

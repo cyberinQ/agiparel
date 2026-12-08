@@ -39,20 +39,45 @@ func TestOperationBulletinUIAssetsAndContract(t *testing.T) {
 		}
 	}
 
-	// Verify shared navigation & Home link to OB Bulletin instead of legacy Floor tab.
+	// Verify shared navigation & Home link to OB Bulletin and unified operational workspace suite.
 	navBytes, err := staticFS.ReadFile("static/workspace_nav.js")
 	if err != nil {
 		t.Fatalf("read workspace_nav.js failed: %v", err)
 	}
-	if !strings.Contains(string(navBytes), `['/operation-bulletin', 'OB Bulletin']`) {
-		t.Errorf("workspace_nav.js should link to OB Bulletin in top ops links")
+	for _, tok := range []string{
+		`['/operation-bulletin', 'OB Bulletin']`,
+		`['/costing', 'Costing']`,
+		`['/rfid-tags', 'RFID Pool']`,
+		`['/ceo', 'CEO Tower']`,
+		`ag-chapter-jump`,
+		`ag-nav-user-pill`,
+	} {
+		if !strings.Contains(string(navBytes), tok) {
+			t.Errorf("workspace_nav.js missing unified nav token %q", tok)
+		}
 	}
 	portalBytes, err := staticFS.ReadFile("static/portal.html")
 	if err != nil {
 		t.Fatalf("read portal.html failed: %v", err)
 	}
-	if !strings.Contains(string(portalBytes), `href="/operation-bulletin">OB Bulletin</a>`) {
-		t.Errorf("portal.html should link to OB Bulletin in top navigation")
+	for _, tok := range []string{
+		`href="/operation-bulletin">OB Bulletin</a>`,
+		`href="/costing">Costing</a>`,
+		`href="/rfid-tags">RFID Pool</a>`,
+		`href="/ceo">CEO Tower</a>`,
+	} {
+		if !strings.Contains(string(portalBytes), tok) {
+			t.Errorf("portal.html missing unified nav link %q", tok)
+		}
+	}
+	for _, opPage := range []string{"operation_bulletin.html", "costing.html", "ceo_dashboard.html", "rfid_lifecycle.html", "cutting_sop2.html", "factory_commissioning.html", "factory_operator_station.html"} {
+		b, rErr := staticFS.ReadFile("static/" + opPage)
+		if rErr != nil {
+			t.Fatalf("read %s failed: %v", opPage, rErr)
+		}
+		if !strings.Contains(string(b), `src="/static/workspace_nav.js"`) {
+			t.Errorf("%s must load unified workspace_nav.js", opPage)
+		}
 	}
 
 	// Zero-cost redaction guarantee: OB bulletin must not expose commercial FOB/CPM pricing fields.

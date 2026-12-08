@@ -14,6 +14,8 @@ type bundleEntitlement struct {
 	LockedModules  []string            `json:"locked_modules"`
 	LockedRoutes   map[string]string   `json:"locked_routes"`
 	BundleCatalog  map[string][]string `json:"bundle_catalog"`
+	CanViewCosting bool                `json:"can_view_costing"`
+	Operator       string              `json:"operator,omitempty"`
 }
 
 var bundleModuleSets = map[string][]string{
@@ -129,6 +131,8 @@ func registerEntitlementRoutes(mux *http.ServeMux) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		ent := resolveEntitlements(os.Getenv("AGIPAREL_BUNDLE"), os.Getenv("AGIPAREL_EXTRA_MODULES"))
+		ent.CanViewCosting = isCEOOrApprover(r)
+		ent.Operator = resolveOperatorID(r, "")
 		docJSON(w, http.StatusOK, ent)
 	})
 }
