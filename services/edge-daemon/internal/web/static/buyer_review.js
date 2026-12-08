@@ -17,7 +17,7 @@ const api=async(url,opts={})=>{
  return r.json();
 };
 let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
-let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={};
+let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true;
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
 function readLastSelection(){
@@ -61,7 +61,10 @@ function syncDownstreamLinks(intakeId){
  const mp=document.querySelector?.('#result a[href^="/material-planning"]');
  if(mp)mp.href=`/material-planning?intake=${encodeURIComponent(intakeId)}`;
  const cs=document.querySelector?.('#result a[href^="/costing"]');
- if(cs)cs.href=`/costing?intake=${encodeURIComponent(intakeId)}`;
+ if(cs){
+  cs.href=`/costing?intake=${encodeURIComponent(intakeId)}`;
+  cs.hidden=!canViewCosts;
+ }
 }
 let workDraftTimer=null;
 function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
@@ -804,8 +807,8 @@ function renderOrderSummary(dirty=false){
   if(details.buyer_style_no)metaParts.push(`Style ${details.buyer_style_no}`);
   if(details.material_no)metaParts.push(`Mat# ${details.material_no}`);
   if(details.total_cases)metaParts.push(`${details.total_cases} cases`);
-  if(details.unit_cost)metaParts.push(`${details.unit_cost}/unit`);
-  if(details.total_order_value)metaParts.push(`Total ${details.total_order_value}`);
+  if(canViewCosts&&details.unit_cost)metaParts.push(`${details.unit_cost}/unit`);
+  if(canViewCosts&&details.total_order_value)metaParts.push(`Total ${details.total_order_value}`);
  }
  summary.textContent=`${skus.length} size line(s) · ${valid?total.toLocaleString('en-US'):'Check piece quantities'} pieces · ${bom.length} material line(s) · ${manual} manual-source line(s)`+(metaParts.length?` · ${metaParts.join(' · ')}`:'');
  renderReconciliationCard();
@@ -844,6 +847,80 @@ function renderReconciliationCard(){
   elt('span','',f.detail,li);
   mountAnomalyResponder(li,{key:`RECON:${f.code}`,code:f.code,severity:f.severity,kind:'RECONCILIATION'});
  }
+}
+function renderOrderAdjustmentCard(intakeId, poNum, baseQty){
+ const resSec=$('result');
+ if(!resSec||!intakeId)return;
+ let box=resSec.querySelector('.po-adjust-card');
+ if(!box){
+  box=elt('details','techpack-panel po-adjust-card',undefined,resSec);
+  box.open=true;
+ }
+ box.replaceChildren();
+ elt('summary','',`Adjust Quantity (Excess BOM / Partial Cancel) or Create Supplemental PO for ${poNum}`,box);
+ const body=elt('div','',undefined,box);
+ body.style.cssText='display:grid;gap:10px;padding-top:10px;font-size:13px;';
+ const info=elt('p','support',`Baseline saved: ${Number(baseQty||0).toLocaleString('en-US')} pcs (${intakeId}). Increases align to whole cartons; cancellations are blocked below cut/sewn pieces.`,body);
+ info.style.margin='0';
+ const row1=elt('div','select-grid',undefined,body);
+ const modeSel=elt('select','',undefined);
+ for(const [v,l] of [['DELTA_INCREASE','Increase Qty (Excess BOM / Buyer Add)'],['DELTA_CANCEL','Partial Cancellation (Cut/Sew Floor Guarded)'],['SUPPLEMENTAL_PO','Create Linked Supplemental PO']])opt(modeSel,v,l);
+ const mLbl=elt('label','',undefined,row1);mLbl.textContent='Adjustment Type';mLbl.append(modeSel);
+
+ const qtyInp=input('240','','Pieces (or auto-calc from Excess BOM)');qtyInp.type='number';
+ const qLbl=elt('label','',undefined,row1);qLbl.textContent='Qty / Pieces';qLbl.append(qtyInp);
+
+ const ctnInp=input(String(selectedOption>=0&&poOptions[selectedOption]?.details?.pcs_per_carton||24),'','24');ctnInp.type='number';
+ const cLbl=elt('label','',undefined,row1);cLbl.textContent='Pcs / Carton (alignment)';cLbl.append(ctnInp);
+
+ const row2=elt('div','select-grid',undefined,body);
+ const bomSel=elt('select','',undefined);opt(bomSel,'','None (direct piece qty)');
+ for(const m of readRows('bom-rows'))if(m.material_sku)opt(bomSel,m.material_sku,`${m.material_sku} (${m.per_garment||'—'} ${m.uom||''})`);
+ const bLbl=elt('label','',undefined,row2);bLbl.textContent='Excess BOM Item (optional)';bLbl.append(bomSel);
+
+ const bomQtyInp=input('','','e.g. 320 (excess fabric/trim qty)');bomQtyInp.type='number';bomQtyInp.step='0.001';
+ const bqLbl=elt('label','',undefined,row2);bqLbl.textContent='Excess BOM Qty';bqLbl.append(bomQtyInp);
+
+ const supPOInp=input(`${poNum}-SUP1`,'','Supplemental PO #');
+ const sLbl=elt('label','',undefined,row2);sLbl.textContent='Supplemental PO # (if SUP)';sLbl.append(supPOInp);
+
+ const row3=elt('div','select-grid',undefined,body);
+ const refInp=input('','','Buyer Email / Amendment Ref (min 3 chars)');
+ const rLbl=elt('label','',undefined,row3);rLbl.textContent='Buyer Reference *';rLbl.append(refInp);
+
+ const rsnInp=input('','','Justification / market or BOM reason (min 12 chars)');
+ const nLbl=elt('label','',undefined,row3);nLbl.textContent='Reason *';nLbl.append(rsnInp);
+
+ const subBtn=elt('button','primary','Apply Order Adjustment →',body);subBtn.type='button';
+ const fb=elt('p','message',undefined,body);
+ subBtn.addEventListener('click',async()=>{
+  subBtn.disabled=true;
+  try{
+   const resp=await fetch('/api/v1/order-adjustments',{
+    method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+     intake_id:intakeId,
+     mode:modeSel.value,
+     delta_qty:Number(qtyInp.value)||0,
+     excess_bom_item:bomSel.value,
+     excess_bom_qty:Number(bomQtyInp.value)||0,
+     pcs_per_carton:Number(ctnInp.value)||24,
+     supplemental_po:supPOInp.value.trim(),
+     buyer_ref:refInp.value.trim(),
+     reason:rsnInp.value.trim()
+    })
+   });
+   const txt=await resp.text();
+   if(!resp.ok)throw Error(txt.trim()||`HTTP ${resp.status}`);
+   const parsed=JSON.parse(txt);
+   fb.textContent=parsed.supplemental_intake
+    ?`Created Supplemental PO ${parsed.supplemental_intake.po_number} (${parsed.supplemental_intake.id}) for ${Number(parsed.supplemental_intake.ordered_qty).toLocaleString('en-US')} pcs (dropped ${parsed.dropped_remainder_pcs} rem pcs).`
+    :`Recorded ${parsed.kind}: Effective Qty is now ${Number(parsed.effective_qty).toLocaleString('en-US')} pcs (cut/sew floor: ${Number(parsed.floor_protected_qty).toLocaleString('en-US')} pcs).`;
+   fb.style.color='#166534';
+  }catch(e){
+   fb.textContent=e.message;fb.style.color='#b91c1c';
+  }finally{subBtn.disabled=false;}
+ });
 }
 function renderPreOBCard(){
  const host=$('multiple-po');
@@ -917,7 +994,7 @@ function renderOrderDetailsCard(details){
   ['Vendor / Goods Supplier',[details.vendor_code,details.goods_supplier].filter(Boolean).join(' · ')],
   ['Country of Origin',details.country_of_origin],['Factory ID',details.factory_id],
   ['Dept / Fineline / Season',[details.dept,details.fineline,details.season,details.season_code].filter(Boolean).join(' · ')],
-  ['Unit Cost / Retail / Total',[details.unit_cost,details.retail_price,details.total_order_value].filter(Boolean).join(' · ')],
+  ...(canViewCosts?[['Unit Cost / Retail / Total',[details.unit_cost,details.retail_price,details.total_order_value].filter(Boolean).join(' · ')]]:[]),
   ['Total Cases / Whse',[details.total_cases,details.warehouse,details.ship_to].filter(Boolean).join(' · ')],
   ['In-Whse / MABD / Cancel',[details.in_whse_date,details.mabd,details.cancel_date].filter(Boolean).join(' · ')],
   ['Ex-Factory / Ex-Port / ETA',[details.ex_factory_date,details.ex_port_date,details.eta_to_port].filter(Boolean).join(' · ')],
@@ -1076,8 +1153,10 @@ function renderSizePivotMatrix(skus, details){
  }
  elt('th','','Total Units',hr);
  elt('th','','Cartons & Pack Groups',hr);
- elt('th','','Unit Cost',hr);
- elt('th','','Line Total',hr);
+ if(canViewCosts){
+  elt('th','','Unit Cost',hr);
+  elt('th','','Line Total',hr);
+ }
  const tbody=elt('tbody','',undefined,tbl);
  let boxCursor=1, grandCartons=0;
  const inconsistencies=[];
@@ -1262,9 +1341,11 @@ function renderSizePivotMatrix(skus, details){
   }else{
    ctnTd.textContent=details?.total_cases||'—';
   }
-  elt('td','',g.unit_cost||'—',tr);
-  const numericCost=Number(String(g.unit_cost||'').replace(/[^0-9.]/g,''));
-  elt('td','pivot-total',numericCost>0?`$${(rowUnits*numericCost).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:(details?.total_order_value||'—'),tr);
+  if(canViewCosts){
+   elt('td','',g.unit_cost||'—',tr);
+   const numericCost=Number(String(g.unit_cost||'').replace(/[^0-9.]/g,''));
+   elt('td','pivot-total',numericCost>0?`$${(rowUnits*numericCost).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:(details?.total_order_value||'—'),tr);
+  }
  }
 
  // Plain-English Carton Recipe Breakdown (matches factory packing spec)
@@ -1396,8 +1477,12 @@ async function analyze(){
  try{
   const out=await api(`/api/v1/buyer-review?po_document_id=${encodeURIComponent(po)}&bom_document_id=${encodeURIComponent(bom)}`);
   if(epoch!==analysisEpoch||$('po-source').value!==po||$('bom-source').value!==bom)return;
-  preview=out;analyzedSources={po,bom};poOptions=out.po_options||[];
+  preview=out;analyzedSources={po,bom};canViewCosts=out.can_view_costs!==false;poOptions=out.po_options||[];
   materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
+  if($('stage'))$('stage').textContent=canViewCosts?'Save draft order →':'Save Draft & Send to CEO for Costing →';
+  if(!canViewCosts&&typeof document.querySelectorAll==='function'){
+   document.querySelectorAll('a[href="/costing"], a[href="/ceo"], a[href="/static/costing.html"]').forEach(a=>{a.hidden=true;});
+  }
   if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
    let dl=document.querySelector?.('#ag-supplier-list');
    if(!dl&&$('review')){dl=elt('datalist','',undefined,$('review'));dl.id='ag-supplier-list';}
@@ -1542,6 +1627,7 @@ async function stage(){
   $('result-message').textContent=`Draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Review material needs next. Buying, stock and production remain on hold.`;
   clearWorkDraft(req.po_document_id,req.bom_document_id,out.intake.po_number);
   saveLastSelection({po_document_id:req.po_document_id,bom_document_id:req.bom_document_id,po_number:out.intake.po_number,style_code:req.style_code,intake_id:out.intake.id});
+  renderOrderAdjustmentCard(out.intake.id, out.intake.po_number, out.intake.ordered_qty);
   const savedEntry={intake_id:out.intake.id,po_number:out.intake.po_number,style_code:req.style_code,skus:req.skus,materials:req.materials,review_note:req.review_note,captured_at:new Date().toISOString()};
   const ei=existingDrafts.findIndex(d=>d.po_number===out.intake.po_number);
   if(ei>=0)existingDrafts[ei]={...existingDrafts[ei],...savedEntry};else existingDrafts.unshift(savedEntry);

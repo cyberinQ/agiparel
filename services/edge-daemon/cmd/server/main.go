@@ -226,6 +226,10 @@ func main() {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if !isCEOOrApprover(r) {
+			http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
+			return
+		}
 		http.Redirect(w, r, "/static/costing.html", http.StatusFound)
 	})
 	// Public routes are isolated; every other route requires operator access.
@@ -287,6 +291,7 @@ func main() {
 	// Batch 07D: buyer-PO/BOM to surplus-first tentative roll picks; NEVER reserve or issue here.
 	mux.HandleFunc("/api/v1/stores/pick-proposals", server.handleStoresPickProposals)
 	mux.HandleFunc("/api/v1/order-intake", server.handleOrderIntake)
+	mux.HandleFunc("/api/v1/order-adjustments", server.handleOrderAdjustmentsV58)
 	mux.HandleFunc("/api/v1/tabular-preview", server.handleTabularPreview)
 	mux.HandleFunc("/api/v1/buyer-review", server.handleBuyerReview)
 	mux.HandleFunc("/api/v1/buyer-review/work-draft", server.handleBuyerWorkDraft)

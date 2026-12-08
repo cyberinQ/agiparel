@@ -54,3 +54,25 @@ func TestBuildBuyerReconciliationFlagsAndPreOBHints(t *testing.T) {
 		t.Fatalf("expected >=4 Pre-OB hints from construction keywords, got %+v", ob)
 	}
 }
+
+func TestRedactBuyerReviewCostsForNonCEO(t *testing.T) {
+	opts := []buyerOrderOption{{
+		PONumber: "02-BC-3853",
+		Details:  &buyerOrderDetails{UnitCost: "$6.90", RetailPrice: "$68.00", TotalOrderValue: "$115,920.00"},
+		SKUs:     []buyerSKU{{Color: "BLACK", Size: "30/30", Quantity: 1600, UnitCost: "$6.90", LineTotal: "$11,040.00"}},
+	}}
+	hints := []buyerBOMHint{{Component: "FLASHER", MaterialLabel: "TRUELY APPROVED 5/18 $0.076 NO MIN"}}
+	drafts := []buyerSavedDraft{{SKUs: []buyerSKU{{Color: "BLACK", Size: "30/30", UnitCost: "$6.90", LineTotal: "$11,040.00"}}}}
+
+	redactBuyerReviewCosts(opts, hints, drafts)
+
+	if opts[0].Details.UnitCost != "" || opts[0].Details.RetailPrice != "" || opts[0].Details.TotalOrderValue != "" {
+		t.Fatalf("order details costs leaked: %+v", opts[0].Details)
+	}
+	if opts[0].SKUs[0].UnitCost != "" || opts[0].SKUs[0].LineTotal != "" || drafts[0].SKUs[0].UnitCost != "" {
+		t.Fatalf("SKU costs leaked: %+v / %+v", opts[0].SKUs[0], drafts[0].SKUs[0])
+	}
+	if hints[0].MaterialLabel != "TRUELY APPROVED 5/18 [CEO-ONLY] NO MIN" {
+		t.Fatalf("vendor price not redacted: %q", hints[0].MaterialLabel)
+	}
+}

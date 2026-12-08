@@ -1182,9 +1182,17 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		suppliers, supplierBySKU := intake.ListBuyerSuppliers(ctx, tx, tenant)
 		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
 		preOBHints := buildBuyerPreOBHints(ctx, tx, tenant, bom)
+		canViewCosts := isCEOOrApprover(r)
+		if !canViewCosts {
+			redactBuyerReviewCosts(opts, techHints, existingDrafts)
+		}
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Database unavailable", 503)
 			return
+		}
+		actorRole := "APPROVER"
+		if !canViewCosts {
+			actorRole = "EDITOR"
 		}
 		docJSON(w, 200, map[string]any{
 			"po_source":               po,
@@ -1201,14 +1209,10 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			"existing_drafts":         existingDrafts,
 			"issues":                  issues,
 			"current_actor":           resolveOperatorID(r, ""),
-			"actor_role": func() string {
-				if strings.EqualFold(resolveOperatorID(r, ""), strings.TrimSpace(os.Getenv("AGIPAREL_EDITOR_USER"))) {
-					return "EDITOR"
-				}
-				return "APPROVER"
-			}(),
-			"status":  "UNREVIEWED",
-			"release": "HOLD",
+			"actor_role":              actorRole,
+			"can_view_costs":          canViewCosts,
+			"status":                  "UNREVIEWED",
+			"release":                 "HOLD",
 		})
 		return
 	}
@@ -1798,4 +1802,49 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 		}
 	}
 	return hints
+}
+
+var redactPriceTokenRe = regexp.MustCompile(`(?i)(?:[\$€£]\s*[0-9]+(?:\.[0-9]+)?(?:\s*/\s*[A-Za-z]+)?)`)
+
+func isCEOOrApprover(r *http.Request) bool {
+	editor := strings.TrimSpace(os.Getenv("AGIPAREL_EDITOR_USER"))
+	if editor == "" {
+		return true
+	}
+	return !strings.EqualFold(resolveOperatorID(r, ""), editor)
+}
+
+func redactPriceText(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.TrimSpace(redactPriceTokenRe.ReplaceAllString(s, "[CEO-ONLY]"))
+}
+
+func redactBuyerReviewCosts(opts []buyerOrderOption, techHints []buyerBOMHint, drafts []buyerSavedDraft) {
+	for i := range opts {
+		if opts[i].Details != nil {
+			opts[i].Details.UnitCost = ""
+			opts[i].Details.RetailPrice = ""
+			opts[i].Details.TotalOrderValue = ""
+		}
+		for j := range opts[i].SKUs {
+			opts[i].SKUs[j].UnitCost = ""
+			opts[i].SKUs[j].LineTotal = ""
+		}
+		for j := range opts[i].POMaterials {
+			opts[i].POMaterials[j].Component = redactPriceText(opts[i].POMaterials[j].Component)
+			opts[i].POMaterials[j].MaterialLabel = redactPriceText(opts[i].POMaterials[j].MaterialLabel)
+		}
+	}
+	for i := range techHints {
+		techHints[i].Component = redactPriceText(techHints[i].Component)
+		techHints[i].MaterialLabel = redactPriceText(techHints[i].MaterialLabel)
+	}
+	for i := range drafts {
+		for j := range drafts[i].SKUs {
+			drafts[i].SKUs[j].UnitCost = ""
+			drafts[i].SKUs[j].LineTotal = ""
+		}
+	}
 }
