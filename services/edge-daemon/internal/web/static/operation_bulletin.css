@@ -169,10 +169,45 @@ body[data-ag-phase="ob"] [hidden] { display: none !important; }
 .ob-btn.primary:hover { background: #1e40af; }
 .ob-btn.approve { background: #15803d; border-color: #15803d; color: #fff; }
 .ob-btn.approve:hover { background: #166534; }
+.ob-btn.floor { background: #0f766e; border-color: #0f766e; color: #fff; }
+.ob-btn.floor:hover:not(:disabled) { background: #115e59; }
 .ob-btn.dark { background: var(--ob-navy); color: #fff; }
 .ob-btn.secondary { background: #fff; color: var(--ob-navy); border-color: var(--ob-border-strong); }
 .ob-btn.secondary:hover { background: #f8fafc; }
 .ob-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.ob-floor-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #134e4a;
+}
+.ob-floor-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ob-floor-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ob-floor-meta label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #115e59;
+}
+.ob-floor-meta input {
+  padding: 3px 6px;
+  border: 1px solid #99f6e4;
+  border-radius: 5px;
+  font-size: 12px;
+  background: #fff;
+  color: var(--ob-navy);
+}
+#inp-floor-unit { width: 84px; }
 
 .ob-approval-input label {
   display: flex;

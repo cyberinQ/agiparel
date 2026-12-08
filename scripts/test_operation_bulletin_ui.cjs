@@ -73,6 +73,35 @@ assert.ok(csv.includes('MACHINERY REQUIREMENT'));
 assert.ok(csv.includes('MANUAL WORK'));
 assert.ok(csv.includes('PB199,Back Panel Serging'));
 
+// Verify Publish to Floor (Assigned OB) payload builder & canonical ID sanitization
+const floorPayload = ob.buildAssignedOBPayload({
+  style_code: 'SWBS-9064',
+  po_number: '02-BC-3853',
+  version_no: 2,
+  status: 'APPROVED',
+  shift_minutes: 480,
+  target_efficiency_pct: 100,
+  planned_target_per_day: 0,
+  operations: [
+    { section: 'Back Section', operation_id: 'PB199', description: 'Back Panel Serging', operator_id: '9991', workstation_id: 'A1031', reader_id: 'NFC-1', machine_type: '3T O/L', sam: 0.75, no_of_ws: 2.0 },
+    { section: 'Assembly', operation_id: 'CH4', description: 'Final Inspection', operator_id: '', workstation_id: '', reader_id: 'UHF-37', machine_type: 'CHECKER', sam: 0.0, no_of_ws: 1.0 }
+  ]
+}, { unitID: 'UNIT-01', blockFrom: '2026-12-08', blockTo: '2026-12-22', actor: 'dev', canApprove: true });
+assert.strictEqual(floorPayload.po_id, '02-BC-3853');
+assert.strictEqual(floorPayload.ob_id, 'OB-SWBS-9064-V2');
+assert.strictEqual(floorPayload.changer_role, 'FACTORY_MANAGER');
+assert.strictEqual(floorPayload.operations.length, 2);
+const canonicalRe = /^[A-Za-z0-9_-]{2,64}$/;
+for (const op of floorPayload.operations) {
+  assert.ok(canonicalRe.test(op.operator_id), `invalid operator_id ${op.operator_id}`);
+  assert.ok(canonicalRe.test(op.machine_id), `invalid machine_id ${op.machine_id}`);
+  assert.ok(op.target_qty > 0, `target_qty must be positive`);
+}
+assert.strictEqual(floorPayload.operations[0].operator_id, '9991');
+assert.strictEqual(floorPayload.operations[0].machine_id, 'A1031');
+assert.strictEqual(floorPayload.operations[1].operator_id, 'OP-OPEN-02');
+assert.strictEqual(floorPayload.operations[1].machine_id, 'UHF-37');
+
 // Regression test: Ch 02 "Save & Open Operation Bulletin" button opens tab synchronously
 // before await fetch() and posts to /api/v1/operation-bulletin without throwing ReferenceError.
 (async () => {

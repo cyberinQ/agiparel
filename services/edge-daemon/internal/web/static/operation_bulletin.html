@@ -17,7 +17,7 @@
     <nav class="ob-topbar-nav">
       <a class="ob-nav-link" href="/buyer-review">← Buyer Order (Ch 02)</a>
       <a id="ob-costing-link" class="ob-nav-link" href="/costing">Costing →</a>
-      <a class="ob-nav-link" href="/plant">Floor</a>
+      <a class="ob-nav-link" href="/ceo">CEO Tower</a>
     </nav>
   </header>
 
@@ -66,6 +66,7 @@
           <button type="button" id="btn-mgr-review" class="ob-btn secondary">Mark Manager Reviewed</button>
           <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (CEO/Approver)</button>
           <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>Create Revised Version (vN+1)</button>
+          <button type="button" id="btn-publish-floor" class="ob-btn floor" disabled title="Approve or review bulletin to publish workstation assignments to the sewing floor">Publish to Floor (Assigned OB)</button>
         </div>
         <div class="ob-btn-group">
           <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
@@ -86,6 +87,18 @@
           <input id="chk-active-machines" type="checkbox" />
           <span>Machinery table: active types only</span>
         </label>
+      </div>
+
+      <div id="ob-floor-strip" class="ob-floor-strip no-print">
+        <div class="ob-floor-status">
+          <strong>Floor Assignment (Assigned OB):</strong>
+          <span id="ob-floor-summary">Not yet published to floor. Approve or review bulletin, then click Publish to Floor.</span>
+        </div>
+        <div class="ob-floor-meta">
+          <label>Unit <input id="inp-floor-unit" type="text" value="UNIT-01" /></label>
+          <label>From <input id="inp-floor-from" type="date" /></label>
+          <label>To <input id="inp-floor-to" type="date" /></label>
+        </div>
       </div>
 
       <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>

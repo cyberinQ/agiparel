@@ -28,6 +28,8 @@ func TestOperationBulletinUIAssetsAndContract(t *testing.T) {
 		"Print / Save PDF",
 		"Export CSV",
 		"Approve Bulletin",
+		"Publish to Floor (Assigned OB)",
+		"ob-floor-strip",
 		"/static/operation_bulletin.css",
 		"/static/operation_bulletin.js",
 	}
@@ -35,6 +37,22 @@ func TestOperationBulletinUIAssetsAndContract(t *testing.T) {
 		if !strings.Contains(html, tok) {
 			t.Errorf("operation_bulletin.html missing required token %q", tok)
 		}
+	}
+
+	// Verify shared navigation & Home link to OB Bulletin instead of legacy Floor tab.
+	navBytes, err := staticFS.ReadFile("static/workspace_nav.js")
+	if err != nil {
+		t.Fatalf("read workspace_nav.js failed: %v", err)
+	}
+	if !strings.Contains(string(navBytes), `['/operation-bulletin', 'OB Bulletin']`) {
+		t.Errorf("workspace_nav.js should link to OB Bulletin in top ops links")
+	}
+	portalBytes, err := staticFS.ReadFile("static/portal.html")
+	if err != nil {
+		t.Fatalf("read portal.html failed: %v", err)
+	}
+	if !strings.Contains(string(portalBytes), `href="/operation-bulletin">OB Bulletin</a>`) {
+		t.Errorf("portal.html should link to OB Bulletin in top navigation")
 	}
 
 	// Zero-cost redaction guarantee: OB bulletin must not expose commercial FOB/CPM pricing fields.

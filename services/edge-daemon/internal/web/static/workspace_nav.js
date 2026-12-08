@@ -81,7 +81,7 @@
     const opsLinks = document.createElement('nav');
     opsLinks.className = 'ag-chapter-ops-links';
     opsLinks.setAttribute('aria-label', 'Operational views');
-    for (const [href, labelText] of [['/costing', 'Costing'], ['/plant', 'Floor'], ['/ceo', 'CEO']]) {
+    for (const [href, labelText] of [['/costing', 'Costing'], ['/operation-bulletin', 'OB Bulletin'], ['/ceo', 'CEO']]) {
       const a = document.createElement('a');
       a.href = href;
       a.textContent = labelText;

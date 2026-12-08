@@ -309,6 +309,60 @@
     return lines.join('\n');
   }
 
+  function sanitizeCanonicalID(raw, fallback) {
+    const cleaned = String(raw || '').trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+    if (/^[A-Za-z0-9_-]{2,64}$/.test(cleaned)) return cleaned;
+    return fallback;
+  }
+
+  function buildAssignedOBPayload(doc, opts) {
+    const o = opts || {};
+    const { operations, summary } = computeBulletin(
+      doc.operations, doc.shift_minutes, doc.target_efficiency_pct, doc.planned_target_per_day, o.ownedByCanonical || null
+    );
+    const today = new Date();
+    const isoDay = (d) => d.toISOString().slice(0, 10);
+    const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
+    const style = String(doc.style_code || 'STYLE').trim().toUpperCase();
+    const poID = String(doc.po_number || '').trim() || style;
+    const ver = Number(doc.version_no) > 0 ? Number(doc.version_no) : 1;
+    const blockFrom = String(o.blockFrom || '').trim() || isoDay(today);
+    const blockTo = String(o.blockTo || '').trim() || isoDay(addDays(today, 14));
+    const unitID = sanitizeCanonicalID(o.unitID || 'UNIT-01', 'UNIT-01');
+    const actor = String(o.actor || doc.approved_by || doc.reviewed_by || doc.prepared_by || 'dev').trim() || 'dev';
+    const role = o.canApprove ? 'FACTORY_MANAGER' : 'IE';
+
+    return {
+      unit_id: unitID,
+      po_id: poID,
+      ob_id: `OB-${sanitizeCanonicalID(style, 'STYLE')}-V${ver}`,
+      ob_version: ver,
+      changed_by: actor,
+      changer_role: role,
+      change_reason: String(o.reason || `Published from Operation Breakdown Bulletin v${ver} (${doc.status || 'DRAFT'})`).trim(),
+      operations: operations.map((op, idx) => {
+        const seq = (idx + 1) * 10;
+        const pad = String(idx + 1).padStart(2, '0');
+        const operatorID = sanitizeCanonicalID(op.operator_id, `OP-OPEN-${pad}`);
+        const machineID = sanitizeCanonicalID(op.workstation_id || op.reader_id, `WS-${pad}`);
+        const targetQty = op.target_per_day > 0 ? op.target_per_day : (summary.peak_target || 100);
+        return {
+          operation_id: op.operation_id || `OP-${pad}`,
+          operation_seq: seq,
+          sam: op.sam,
+          target_qty: targetQty,
+          operator_id: operatorID,
+          operator_name: op.operator_id ? `Op ${op.operator_id}` : `Unassigned (${op.section})`,
+          machine_id: machineID,
+          machine_no: op.workstation_id || op.reader_id || machineID,
+          machine_name: op.machine_type || 'SNLS',
+          block_from: blockFrom,
+          block_to: blockTo
+        };
+      })
+    };
+  }
+
   // Export pure helpers when loaded under Node tests
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -316,6 +370,8 @@
       normalizeIEMachineType,
       canonicalClassForIE,
       exportToCSV,
+      sanitizeCanonicalID,
+      buildAssignedOBPayload,
       STANDARD_SECTIONS,
       STANDARD_MACHINES,
       STANDARD_MANUAL
@@ -403,6 +459,16 @@
     $('btn-approve').hidden = locked || !state.canApprove;
     $('btn-new-version').hidden = !locked;
     $('ob-approval-bar').hidden = locked;
+
+    const pubBtn = $('btn-publish-floor');
+    if (pubBtn) {
+      const st = String(d.status || 'DRAFT').toUpperCase();
+      const canPub = Boolean(d.id) && (st === 'APPROVED' || st === 'MANAGER_REVIEWED') && (d.operations || []).length > 0;
+      pubBtn.disabled = !canPub;
+      pubBtn.title = canPub
+        ? 'Publish this bulletin’s stations, operators, and targets directly to the sewing floor (ob_assignments_v52)'
+        : 'Save and mark Manager Reviewed or Approved before publishing to the floor';
+    }
   }
 
   function renderSectionFilters(sectionSummary) {
@@ -998,6 +1064,7 @@
       syncHeaderInputsFromState();
       renderSheet();
       populatePickers();
+      loadAssignedOBStatus();
       const label = action === 'approve'
         ? `Bulletin v${state.doc.version_no} APPROVED & locked (SHA-256 verified).`
         : action === 'manager_review'
@@ -1068,6 +1135,7 @@
         syncHeaderInputsFromState();
         renderSheet();
         populatePickers();
+        loadAssignedOBStatus();
         setStatus(`Loaded ${state.doc.style_code} v${state.doc.version_no} (${state.doc.status}).`, 'ok');
         return true;
       }
@@ -1078,7 +1146,71 @@
     }
   }
 
+  async function loadAssignedOBStatus() {
+    const sumEl = $('ob-floor-summary');
+    if (!sumEl) return;
+    const poID = String(state.doc.po_number || '').trim() || String(state.doc.style_code || '').trim().toUpperCase();
+    if (!poID) {
+      sumEl.textContent = 'Not yet published to floor. Save and review/approve bulletin, then click Publish to Floor.';
+      return;
+    }
+    try {
+      const res = await fetch('/api/v1/planning/assigned-ob?po_id=' + encodeURIComponent(poID), { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = data.assigned_ob || [];
+      if (!rows.length) {
+        sumEl.textContent = `PO ${poID} is not published to the floor yet. Click Publish to Floor (Assigned OB) when ready.`;
+        return;
+      }
+      const planVer = rows[0].plan_version || 1;
+      const totalTarget = rows.reduce((a, r) => a + Number(r.target_qty || 0), 0);
+      const totalDone = rows.reduce((a, r) => a + Number(r.completed_qty || 0), 0);
+      const pct = totalTarget > 0 ? ((totalDone / totalTarget) * 100).toFixed(1) : '0.0';
+      sumEl.textContent = `LIVE on Floor · PO ${poID} · Plan v${planVer} · ${rows.length} station(s) assigned · ${totalDone.toLocaleString()} / ${totalTarget.toLocaleString()} pcs (${pct}%) · Window ${rows[0].block_from} → ${rows[0].block_to}`;
+    } catch {}
+  }
+
+  async function publishToFloor() {
+    if (!state.doc.operations.length) {
+      setStatus('Add operations before publishing to the floor.', 'err');
+      return;
+    }
+    const payload = buildAssignedOBPayload(state.doc, {
+      unitID: $('inp-floor-unit')?.value,
+      blockFrom: $('inp-floor-from')?.value,
+      blockTo: $('inp-floor-to')?.value,
+      actor: state.currentActor,
+      canApprove: state.canApprove,
+      ownedByCanonical: state.ownedMachines
+    });
+    setStatus(`Publishing ${payload.operations.length} operation(s) to floor for PO ${payload.po_id}…`);
+    try {
+      const res = await fetch('/api/v1/planning/assigned-ob', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        setStatus(`Floor publish failed (${res.status}): ${txt}`, 'err');
+        return;
+      }
+      const out = await res.json();
+      setStatus(`Published to Floor! PO ${out.po_id} · Assigned OB Plan v${out.plan_version} is now active.`, 'ok');
+      await loadAssignedOBStatus();
+    } catch (e) {
+      setStatus(`Network error publishing to floor: ${e.message}`, 'err');
+    }
+  }
+
   function bindEvents() {
+    const today = new Date();
+    const isoDay = (d) => d.toISOString().slice(0, 10);
+    if ($('inp-floor-from') && !$('inp-floor-from').value) $('inp-floor-from').value = isoDay(today);
+    if ($('inp-floor-to') && !$('inp-floor-to').value) $('inp-floor-to').value = isoDay(new Date(today.getTime() + 14 * 86400000));
+    if ($('btn-publish-floor')) $('btn-publish-floor').addEventListener('click', publishToFloor);
     ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric'].forEach((id) => {
       const field = {
         'inp-buyer': 'buyer', 'inp-style': 'style_code', 'inp-po': 'po_number',
