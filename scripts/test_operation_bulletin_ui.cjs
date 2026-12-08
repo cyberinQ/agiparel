@@ -73,4 +73,122 @@ assert.ok(csv.includes('MACHINERY REQUIREMENT'));
 assert.ok(csv.includes('MANUAL WORK'));
 assert.ok(csv.includes('PB199,Back Panel Serging'));
 
-console.log('PASS: test_operation_bulletin_ui (IE formulas, 21-type machinery rollup, manual summary, CSV export)');
+// Regression test: Ch 02 "Save & Open Operation Bulletin" button opens tab synchronously
+// before await fetch() and posts to /api/v1/operation-bulletin without throwing ReferenceError.
+(async () => {
+  const fs = require('fs');
+  const vm = require('vm');
+  const buyerSrc = fs.readFileSync(
+    path.join(__dirname, '..', 'services/edge-daemon/internal/web/static/buyer_review.js'),
+    'utf8'
+  );
+  class El {
+    constructor(tag = 'div') {
+      this.tagName = tag.toLowerCase(); this.children = []; this.dataset = {};
+      this.listeners = {}; this.style = {}; this.attributes = {};
+      this.hidden = false; this.value = ''; this.checked = false; this.disabled = false; this._text = '';
+    }
+    set value(v) { this._value = String(v); }
+    get value() { return this._value; }
+    set textContent(v) { this.replaceChildren(); this._text = String(v); }
+    get textContent() { return this._text + this.children.map((x) => x.textContent).join(''); }
+    set className(v) { this._className = v; }
+    get className() { return this._className || ''; }
+    append(...items) { for (const c of items) { this.children.push(c); c.parentElement = this; } }
+    appendChild(c) { this.append(c); return c; }
+    replaceChildren(...items) { this.children = []; this._text = ''; this.append(...items); }
+    remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    removeAttribute(k) { delete this.attributes[k]; }
+    focus() {} scrollIntoView() {}
+    addEventListener(n, fn) { (this.listeners[n] ??= []).push(fn); }
+    dispatch(n, target = this) { return Promise.all((this.listeners[n] || []).map((fn) => fn({ target }))); }
+    closest(sel) { let e = this; while (e) { if (e.matches(sel)) return e; e = e.parentElement; } return null; }
+    matches(sel) {
+      if (sel === '[data-field]') return Object.prototype.hasOwnProperty.call(this.dataset, 'field');
+      const m = /^\[data-field="([^"]+)"\]$/.exec(sel);
+      if (m) return this.dataset.field === m[1];
+      if (sel.startsWith('.')) return (this.className || '').split(/\s+/).includes(sel.slice(1));
+      return this.tagName === sel;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (x) => { for (const c of x.children) { if (c.matches(sel)) out.push(c); walk(c); } };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  }
+  const ids = ['wip-progress-bar','wip-progress-fill','wip-progress-text','wip-resume-btn','bom-color-bar','wip-save-status','save-wip-btn','mod02-step-bar','po-source','bom-source','load-message','analyze','review','result','po-choice','multiple-po','po-number','style-code','sku-rows','bom-rows','review-note','acknowledged','coverage','order-summary','order-checks','issues','techpack-workbench','techpack-candidates','techpack-summary','po-evidence','bom-evidence','po-evidence-title','bom-evidence-title','stage-message','stage','result-title','result-message','add-sku','add-material','confirm-all-codes'];
+  const nodes = Object.fromEntries(ids.map((id) => [id, new El()]));
+  const doc = {
+    getElementById: (id) => nodes[id] || null,
+    createElement: (tag) => new El(tag),
+    createTextNode: (t) => ({ textContent: String(t), children: [], matches: () => false })
+  };
+  let openedSyncBeforeFetch = false;
+  let obPostCalled = false;
+  let replacedUrl = '';
+  const popupStub = {
+    closed: false,
+    document: { title: '', body: { innerHTML: '' } },
+    location: { replace: (u) => { replacedUrl = u; } }
+  };
+  const winStub = {
+    open: (url, target) => {
+      if (!obPostCalled) openedSyncBeforeFetch = true;
+      assert.strictEqual(url, 'about:blank');
+      assert.strictEqual(target, '_blank');
+      return popupStub;
+    },
+    location: { assign: () => {} },
+    localStorage: { getItem: () => null, setItem: () => {} }
+  };
+  const fetchStub = async (url, opts = {}) => {
+    if (url.startsWith('/api/v1/documents')) {
+      return { ok: true, json: async () => ({ items: [{ id: 'DOC-A', filename: 'po.pdf', status: 'EXTRACTED' }, { id: 'DOC-B', filename: 'tp.pdf', status: 'EXTRACTED' }] }) };
+    }
+    if (url.startsWith('/api/v1/buyer-review') && !opts.method) {
+      return {
+        ok: true,
+        json: async () => ({
+          po_source: { id: 'DOC-A', filename: 'po.pdf', segments: [] },
+          bom_source: { id: 'DOC-B', filename: 'tp.pdf', segments: [] },
+          po_options: [{
+            po_number: '02-BC-3853', style_code: 'SWBS9064',
+            skus: [{ color: 'BLACK', size: '30', quantity: 100, source_ordinal: 1 }],
+            details: { customer: 'PERRY ELLIS', fabric_content: '100% POLYESTER', fabric_weight_gsm: '189', accessories: { LABEL: 'SAVANE' } }
+          }],
+          materials: [], issues: [], techpack_material_hints: [],
+          pre_ob_hints: [{ section: 'Back Section', operation_code: 'OP-WELT', operation_name: 'Back Welt Pocket', machine_class: 'SINGLE_NEEDLE_LOCKSTITCH', machine_type: 'APW', skill_grade: 'A', default_sam: '1.45', source_note: 'Test' }]
+        })
+      };
+    }
+    if (url === '/api/v1/operation-bulletin' && opts.method === 'POST') {
+      obPostCalled = true;
+      const body = JSON.parse(opts.body);
+      assert.strictEqual(body.style_code, 'SWBS9064');
+      assert.strictEqual(body.po_number, '02-BC-3853');
+      assert.strictEqual(body.buyer, 'PERRY ELLIS');
+      assert.strictEqual(body.operations.length, 1);
+      return { ok: true, json: async () => ({ bulletin: { id: '11111111-2222-3333-4444-555555555555' } }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  vm.runInNewContext(buyerSrc, { document: doc, window: winStub, fetch: fetchStub, URLSearchParams, encodeURIComponent, console, BigInt, Number, Array, String, Set, Map, Error }, { filename: 'buyer_review.js' });
+  const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  await tick();
+  nodes['po-source'].value = 'DOC-A';
+  nodes['bom-source'].value = 'DOC-B';
+  await nodes.analyze.dispatch('click');
+  await tick();
+  const buttons = nodes['multiple-po'].querySelectorAll('button');
+  const openBtn = buttons.find((b) => b.textContent.includes('Save & Open Operation Bulletin'));
+  assert.ok(openBtn, 'Save & Open Operation Bulletin button must be rendered');
+  await openBtn.dispatch('click');
+  await tick();
+  assert.ok(openedSyncBeforeFetch, 'window.open must be invoked synchronously before fetch resolves to avoid popup blocking');
+  assert.ok(obPostCalled, 'POST /api/v1/operation-bulletin must be called');
+  assert.strictEqual(replacedUrl, '/operation-bulletin?id=11111111-2222-3333-4444-555555555555');
+  console.log('PASS: test_operation_bulletin_ui (IE formulas, 21-type machinery rollup, manual summary, CSV export, Ch 02 Save & Open button)');
+})().catch((err) => { console.error(err); process.exit(1); });

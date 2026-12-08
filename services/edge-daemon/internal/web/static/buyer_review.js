@@ -1160,20 +1160,36 @@ function renderPreOBCard(){
  });
  const openBtn=elt('button','primary','Save & Open Operation Bulletin ↗',btnWrap);
  openBtn.type='button';
+ const obActionMsg=elt('span','message','',bar);
+ obActionMsg.style.width='100%';
  openBtn.addEventListener('click',async()=>{
-  const style=($('style-code').value.trim()||poOptions[0]?.style_code||'').toUpperCase();
-  const po=$('po-number').value.trim()||poOptions[0]?.po_number||'';
+  const activeOpt=selectedOption>=0?poOptions[selectedOption]:poOptions[0];
+  const det=activeOpt?.details||{};
+  const style=($('style-code').value.trim()||activeOpt?.style_code||'').toUpperCase();
+  const po=$('po-number').value.trim()||activeOpt?.po_number||'';
   persistDraftOBCache();
-  const det=selectedPODetails()||{};
-  const sizes=Array.from(new Set((poOptions[0]?.skus||[]).map(s=>String(s.size||'').trim()).filter(Boolean)));
+  const sizes=Array.from(new Set((activeOpt?.skus||[]).map(s=>String(s.size||'').trim()).filter(Boolean)));
   const sizeRange=sizes.length>=2?`${sizes[0]}-${sizes[sizes.length-1]}`:(sizes[0]||'');
   const buyer=det.customer||det.buyer||'';
   const refNo=(det.accessories&&(det.accessories.LABEL||det.accessories.BODY_NO))||det.program_no||'';
   const fabric=[det.fabric_content,det.fabric_weight_gsm?`${det.fabric_weight_gsm} GSM`:''].filter(Boolean).join(' · ');
   const desc=det.item_desc||'';
+  // Open target tab synchronously inside click gesture so browsers never block it after await fetch()
+  let popup=null;
+  if(typeof window!=='undefined'&&typeof window.open==='function'){
+   popup=window.open('about:blank','_blank');
+   if(popup&&popup.document){
+    try{popup.document.title='Opening Operation Bulletin…';popup.document.body.innerHTML='<p style="font-family:sans-serif;padding:24px;color:#0f172a;">Saving draft and opening Operation Breakdown Bulletin…</p>';}catch{}
+   }
+  }
+  openBtn.disabled=true;
+  openBtn.textContent='Saving & Opening…';
+  obActionMsg.textContent='Saving draft to Operation Breakdown Bulletin…';
+  let savedID='';
+  let saveErr='';
   if(style&&preOBHints.length&&typeof fetch==='function'){
    try{
-    await fetch('/api/v1/operation-bulletin',{
+    const res=await fetch('/api/v1/operation-bulletin',{
      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({
       action:'save_draft',style_code:style,po_number:po,buyer,ref_no:refNo,size_range:sizeRange,description:desc,fabric,
@@ -1192,18 +1208,42 @@ function renderPreOBCard(){
       }))
      })
     });
-   }catch{}
+    if(res&&res.ok){
+     const data=await res.json().catch(()=>null);
+     if(data&&data.bulletin&&data.bulletin.id)savedID=String(data.bulletin.id);
+    }else if(res){
+     saveErr=`HTTP ${res.status}`;
+    }
+   }catch(e){saveErr=e?.message||'network error';}
   }
   const qs=new URLSearchParams();
-  if(style)qs.set('style',style);
-  if(po)qs.set('po',po);
-  if(buyer)qs.set('buyer',buyer);
-  if(refNo)qs.set('ref',refNo);
-  if(fabric)qs.set('fabric',fabric);
-  if(desc)qs.set('desc',desc);
-  if(sizeRange)qs.set('size_range',sizeRange);
+  if(savedID){
+   qs.set('id',savedID);
+  }else{
+   if(style)qs.set('style',style);
+   if(po)qs.set('po',po);
+   if(buyer)qs.set('buyer',buyer);
+   if(refNo)qs.set('ref',refNo);
+   if(fabric)qs.set('fabric',fabric);
+   if(desc)qs.set('desc',desc);
+   if(sizeRange)qs.set('size_range',sizeRange);
+  }
   const url='/operation-bulletin'+(qs.toString()?'?'+qs.toString():'');
-  if(typeof window!=='undefined'&&window.open){window.open(url,'_blank','noopener');}
+  openBtn.disabled=false;
+  openBtn.textContent='Save & Open Operation Bulletin ↗';
+  if(popup&&!popup.closed){
+   try{popup.opener=null;}catch{}
+   popup.location.replace(url);
+   obActionMsg.textContent=saveErr?`Opened Operation Bulletin (${saveErr}; loaded from local draft).`:'Saved & opened Operation Breakdown Bulletin in a new tab.';
+  }else{
+   obActionMsg.replaceChildren();
+   obActionMsg.appendChild(document.createTextNode('Popup blocked by browser — '));
+   const a=elt('a','', 'Open Operation Breakdown Bulletin ↗',obActionMsg);
+   a.href=url;a.target='_blank';a.rel='noopener';a.style.fontWeight='700';
+   if(typeof window!=='undefined'&&window.location&&typeof window.location.assign==='function'){
+    window.location.assign(url);
+   }
+  }
  });
  const wrap=elt('div','scroll',undefined,box);
  const tbl=elt('table','po-pivot-table',undefined,wrap);
