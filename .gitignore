@@ -26,6 +26,7 @@ env/
 *.tar
 *.tgz
 *.gz
+*.txt
 
 # Go Build, test, and local caches
 bin/
