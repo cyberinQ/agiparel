@@ -171,10 +171,94 @@ body[data-ag-phase="ob"] [hidden] { display: none !important; }
 .ob-btn.approve:hover { background: #166534; }
 .ob-btn.floor { background: #0f766e; border-color: #0f766e; color: #fff; }
 .ob-btn.floor:hover:not(:disabled) { background: #115e59; }
+.ob-btn.accent { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.ob-btn.accent:hover:not(:disabled) { background: #6d28d9; }
 .ob-btn.dark { background: var(--ob-navy); color: #fff; }
 .ob-btn.secondary { background: #fff; color: var(--ob-navy); border-color: var(--ob-border-strong); }
 .ob-btn.secondary:hover { background: #f8fafc; }
 .ob-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.ob-balancer-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  border-radius: 7px;
+}
+.ob-balancer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ob-mini-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #5b21b6;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.ob-mini-ctrl input, .ob-mini-ctrl select {
+  padding: 4px 6px;
+  border: 1px solid #c4b5fd;
+  border-radius: 5px;
+  font-size: 12px;
+  background: #fff;
+  color: var(--ob-navy);
+  min-height: 29px;
+}
+.ob-mini-ctrl input { width: 92px; }
+.ob-mini-xs input { width: 68px; }
+.ob-feasibility-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: #4c1d95;
+}
+.ob-feasibility-summary.status-ON_TRACK { color: #166534; }
+.ob-feasibility-summary.status-TIGHT { color: #92400e; }
+.ob-feasibility-summary.status-LATE_RISK { color: #991b1b; }
+
+.ob-advisories-bar {
+  padding: 8px 10px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #92400e;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ob-advisories-bar.has-critical {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+.ob-ctq-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: #075985;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.ob-club-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #ede9fe;
+  color: #5b21b6;
+  border: 1px solid #c4b5fd;
+  font-size: 9px;
+  font-weight: 800;
+}
+.ob-print-val { display: none; }
 
 .ob-floor-strip {
   display: flex;
@@ -658,12 +742,14 @@ tr.ob-row-helper .ob-mc-tag { background: #a16207; color: #fff; }
   .ob-ops-table tfoot { display: table-row-group; }
   .ob-ops-table tr { break-inside: avoid; page-break-inside: avoid; }
   .ob-ops-table td input, .ob-ops-table td select, .ob-cell-inp {
-    border: 0 !important;
-    padding: 0 !important;
-    background: transparent !important;
-    appearance: none !important;
-    -webkit-appearance: none !important;
+    display: none !important;
   }
+  .ob-print-val {
+    display: inline !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+  }
+  .ob-print-y { display: inline !important; }
   .ob-trk-chk { display: none !important; }
   .ob-summary-grid {
     grid-template-columns: 1.25fr 1fr !important;

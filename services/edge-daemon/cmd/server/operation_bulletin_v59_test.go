@@ -2,6 +2,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -135,5 +136,202 @@ func TestBulletinApprovalDigestDeterministic(t *testing.T) {
 	d3 := computeBulletinApprovalDigest(rec)
 	if d3 == d1 {
 		t.Fatalf("digest did not change after SAM edit")
+	}
+}
+
+func TestExactMachineRosterNoDoubleCountingAndCanonicalFlow(t *testing.T) {
+	// Intentionally supply inverted sections (Assembly first, Prep last) and distinct machines
+	ops := []operationBulletinOp{
+		{Section: "Assembly", OperationID: "A1", Description: "Outseam CS", MachineType: "SNCS", SAM: 1.40, NoOfWS: 1},
+		{Section: "Finishing & Packing", OperationID: "F1", Description: "Pack", MachineType: "HELPER", SAM: 0.90, NoOfWS: 1},
+		{Section: "Back Section", OperationID: "B1", Description: "Welt APW", MachineType: "APW", SAM: 1.50, NoOfWS: 1},
+		{Section: "Prep & Fusing", OperationID: "P1", Description: "Fuse", MachineType: "FUSING", SAM: 0.50, NoOfWS: 1},
+	}
+	// Factory owns 5 SNLS only — must NOT credit SNCS or APW!
+	owned := map[string]int{"SINGLE_NEEDLE_LOCKSTITCH": 5}
+	computed, sum := computeOperationBulletin(ops, 480, 70, 0, owned)
+
+	// Canonical 5-stage section order must be enforced: Prep -> Back -> Assembly -> Finishing
+	wantOrder := []string{"Prep & Fusing", "Back Section", "Assembly", "Finishing & Packing"}
+	for i, want := range wantOrder {
+		if computed[i].Section != want {
+			t.Fatalf("op[%d].Section = %q, want %q", i, computed[i].Section, want)
+		}
+	}
+
+	// Verify zero double-counting across SNLS vs SNCS vs APW
+	for _, m := range sum.MachinerySummary {
+		switch m.MachineType {
+		case "SNLS":
+			if m.OwnedCount != 5 {
+				t.Fatalf("SNLS OwnedCount = %d, want 5", m.OwnedCount)
+			}
+		case "SNCS", "APW", "SNEC":
+			if m.OwnedCount != 0 {
+				t.Fatalf("%s falsely inherited OwnedCount = %d (double-counting bug)", m.MachineType, m.OwnedCount)
+			}
+		}
+	}
+	if sum.MachineShortageCount < 2 {
+		t.Fatalf("expected shortages for APW and SNCS, got %d (%v)", sum.MachineShortageCount, sum.MachineShortages)
+	}
+	// Honest bottleneck capacity vs theoretical peak
+	// effShift = 480 * 0.70 = 336; maxCycle = 1.50 -> AchievableTarget = floor(336 / 1.50) = 224
+	if sum.AchievableTarget != 224 {
+		t.Fatalf("AchievableTarget = %d, want 224", sum.AchievableTarget)
+	}
+	if sum.AchievableTarget >= sum.PeakTarget {
+		t.Fatalf("expected AchievableTarget (%d) < PeakTarget (%d) on unbalanced line", sum.AchievableTarget, sum.PeakTarget)
+	}
+	// Fabric sanitizer must remove duplicate GSM
+	if got := sanitizeFabricLabel("100% POLYESTER · 189 GSM GSM"); got != "100% POLYESTER · 189 GSM" {
+		t.Fatalf("sanitizeFabricLabel = %q", got)
+	}
+}
+
+func TestAutoBalanceLiftsEfficiencyAndClubsWorkstations(t *testing.T) {
+	// Deliberately unbalanced flat 1.0 W/S line (~55% balance eff)
+	ops := []operationBulletinOp{
+		{Section: "Back Section", OperationID: "B1", Description: "Back Dart", MachineType: "SNLS", SAM: 0.30, NoOfWS: 1},
+		{Section: "Back Section", OperationID: "B2", Description: "Back Tack", MachineType: "SNLS", SAM: 0.35, NoOfWS: 1},
+		{Section: "Back Section", OperationID: "B3", Description: "Welt Pocket", MachineType: "APW", SAM: 1.50, NoOfWS: 1},
+		{Section: "Assembly", OperationID: "A1", Description: "Side Seam", MachineType: "SNCS", SAM: 1.40, NoOfWS: 1},
+		{Section: "Assembly", OperationID: "A2", Description: "Button Sew", MachineType: "BUTTON STITCH", SAM: 0.35, NoOfWS: 1},
+		{Section: "Assembly", OperationID: "A3", Description: "Label Sew", MachineType: "SNLS", SAM: 0.30, NoOfWS: 1},
+		{Section: "Quality & Pressing", OperationID: "Q1", Description: "Endline QC", MachineType: "CHECKER", SAM: 0.00, NoOfWS: 1},
+	}
+	rep := autoBalanceOperationBulletin(obBalanceRequest{
+		Operations:          ops,
+		ShiftMinutes:        480,
+		TargetEfficiencyPct: 70,
+		Mode:                "target",
+		OrderQty:            16800,
+		AvailableDays:       30,
+		LineCount:           2,
+		MinuteCost:          0.08,
+		FOBPrice:            6.90,
+	}, nil)
+
+	if rep.AfterBalanceEffPct <= rep.BeforeBalanceEffPct {
+		t.Fatalf("expected balance efficiency lift: before=%.1f%% after=%.1f%%", rep.BeforeBalanceEffPct, rep.AfterBalanceEffPct)
+	}
+	if rep.AfterBalanceEffPct < 75.0 {
+		t.Fatalf("expected balanced efficiency >= 75%%, got %.1f%%", rep.AfterBalanceEffPct)
+	}
+	if rep.ClubbedWorkstations < 1 {
+		t.Fatalf("expected at least 1 clubbed workstation (B1+B2), got %d", rep.ClubbedWorkstations)
+	}
+	if rep.DeliveryPlan == nil || rep.DeliveryPlan.EstimatedSewingDays <= 0 || rep.DeliveryPlan.CMCostPerPiece <= 0 {
+		t.Fatalf("expected delivery feasibility + CM calculation, got %+v", rep.DeliveryPlan)
+	}
+	// Verify RFID auto-assigned NFC in sub-assembly and UHF in Assembly/QC
+	if rep.Operations[0].ReaderID != "NFC-1" {
+		t.Fatalf("expected NFC-1 in Back Section, got %q", rep.Operations[0].ReaderID)
+	}
+	last := rep.Operations[len(rep.Operations)-1]
+	if !last.TrackValidate || last.ReaderID == "" {
+		t.Fatalf("expected QC gate TrackValidate=true & UHF reader, got %+v", last)
+	}
+}
+
+func TestPhase3MultiGarmentGenericOBSynthesis(t *testing.T) {
+	catalog := defaultMasterOperationCatalog()
+
+	// 1) Tailored Stretch Trouser (validates zero denim/duplicate collisions, French seam, open-seam CS, 4 buttons, 7 loops, CTQ)
+	trouserPO := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Content: "ITEM DESCRIPTION: SLIM FF SOLID STRETCH TWILL PANT\nFABRIC CONTENT: 100% POLYESTER / 189 GSM\nNO BROKEN PREPACKS ALLOW\n24 PCS PER MASTER CARTON"}}}
+	trouserTP := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Content: "SAVANE FLAT FRONT STRETCH TWILL PANT\nBACK DARTS 2 1/2 x 3/8\nBACK WELT POCKET\nFRONT POCKET BAG CLEAN FINISH FRENCH SEAM\nFRENCH FLY EXTENSION WITH PIPING\nINSEAM & OUTSEAM SERGE + CHAINSTITCH OPEN SEAM PRESS OPEN\nBLINDSTITCH BOTTOM HEM\n7 BELT LOOPS REGULAR, 9 BELT LOOPS EXTENDED WAIST 48+\n4-HOLE POLY HORN BUTTON (4 PCS)\n1ST PP APPROVED WITH CORRECTIONS: TRIM ALL THREADS, WAIST & THIGH OUT OF TOLERANCE"}}}
+	trouserOpts := []buyerOrderOption{{
+		PONumber: "PO-TR-1", StyleCode: "TR-01",
+		SKUs:    []buyerSKU{{Color: "BLK", Size: "30", Quantity: 500}, {Color: "BLK", Size: "38", Quantity: 500}},
+		Details: &buyerOrderDetails{ItemDesc: "SLIM FF SOLID STRETCH TWILL PANT", FabricContent: "100% POLYESTER", FabricWeightGSM: "189 GSM", PackingMode: "ASSORTED_PREPACK", PcsPerCarton: 24},
+	}}
+	trProfile := extractGarmentSpecProfile(trouserOpts, nil, trouserPO, trouserTP)
+	trHints := synthesizeOBFromSpecProfile(catalog, &trProfile)
+
+	if trProfile.GarmentFamily != "TROUSER_TAILORED" {
+		t.Fatalf("expected TROUSER_TAILORED, got %q", trProfile.GarmentFamily)
+	}
+	if trProfile.BeltLoopCount != 7 {
+		t.Fatalf("max waist 38 (<48) must resolve 7 belt loops, got %d", trProfile.BeltLoopCount)
+	}
+	if trProfile.BOMComponentCounts["buttons"] != 4 {
+		t.Fatalf("expected 4 buttons, got %d", trProfile.BOMComponentCounts["buttons"])
+	}
+	if trProfile.FabricHandlingFactor <= 1.00 {
+		t.Fatalf("stretch fabric should apply handling multiplier > 1.00, got %.2f", trProfile.FabricHandlingFactor)
+	}
+	seenCodes := map[string]bool{}
+	var hasDart, hasYoke, hasShank, has4Hole, hasFrenchSeam, hasOpenCS, hasCTQ bool
+	var totalSAM float64
+	for _, h := range trHints {
+		if seenCodes[h.OperationCode] {
+			t.Fatalf("duplicate op code %q in synthesized trouser OB", h.OperationCode)
+		}
+		seenCodes[h.OperationCode] = true
+		if h.OperationCode == "BK-DART" {
+			hasDart = true
+		}
+		if h.OperationCode == "BK-YOKE" {
+			hasYoke = true
+		}
+		if h.OperationCode == "AS-BTN-SHANK" {
+			hasShank = true
+		}
+		if h.OperationCode == "AS-BTN-4H" {
+			has4Hole = true
+			if h.Frequency != 4 {
+				t.Fatalf("AS-BTN-4H frequency = %d, want 4", h.Frequency)
+			}
+		}
+		if h.OperationCode == "FR-PKT-FRENCH" {
+			hasFrenchSeam = true
+		}
+		if h.OperationCode == "AS-OUT-CS" {
+			hasOpenCS = true
+		}
+		if h.CTQNote != "" {
+			hasCTQ = true
+		}
+		var v float64
+		_, _ = fmt.Sscanf(h.DefaultSAM, "%f", &v)
+		totalSAM += v
+	}
+	if !hasDart || hasYoke || hasShank || !has4Hole || !hasFrenchSeam || !hasOpenCS || !hasCTQ {
+		t.Fatalf("trouser slot assertions failed: dart=%v yoke=%v shank=%v 4hole=%v french=%v openCS=%v ctq=%v",
+			hasDart, hasYoke, hasShank, has4Hole, hasFrenchSeam, hasOpenCS, hasCTQ)
+	}
+	if totalSAM < 28.0 || totalSAM > 44.0 {
+		t.Fatalf("realistic tailored trouser SAM should be ~30-40 min, got %.2f", totalSAM)
+	}
+
+	// 2) 5-Pocket Denim Jean (proves generic engine switches slots cleanly to Back Yoke, Patch Pocket, Shank Button, Lap-Fell!)
+	denimTP := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Content: "5-POCKET INDIGO DENIM JEANS 360 GSM\nBACK YOKE, PATCH POCKETS, COIN POCKET, RIVETS, SHANK BUTTON, LAP FELL INSEAM"}}}
+	denimProfile := extractGarmentSpecProfile(nil, nil, buyerSource{}, denimTP)
+	denimHints := synthesizeOBFromSpecProfile(catalog, &denimProfile)
+	if denimProfile.GarmentFamily != "DENIM_5POCKET" {
+		t.Fatalf("expected DENIM_5POCKET, got %q", denimProfile.GarmentFamily)
+	}
+	denimCodes := map[string]bool{}
+	for _, h := range denimHints {
+		denimCodes[h.OperationCode] = true
+	}
+	if !denimCodes["BK-YOKE"] || denimCodes["BK-DART"] || !denimCodes["BK-PATCH-MK"] || denimCodes["BK-WELT-APW"] || !denimCodes["AS-BTN-SHANK"] {
+		t.Fatalf("denim slot resolution failed: %+v", denimProfile.FeatureSlots)
+	}
+
+	// 3) Knit Crew-Neck Tee (proves generic scalability to completely different garment family!)
+	knitTP := buyerSource{Segments: []buyerEvidence{{Ordinal: 1, Content: "SINGLE JERSEY KNIT T-SHIRT 180 GSM\nCREW NECK RIB NECKBAND, COVERSTITCH HEM"}}}
+	knitProfile := extractGarmentSpecProfile(nil, nil, buyerSource{}, knitTP)
+	knitHints := synthesizeOBFromSpecProfile(catalog, &knitProfile)
+	if knitProfile.GarmentFamily != "KNIT_TOP" {
+		t.Fatalf("expected KNIT_TOP, got %q", knitProfile.GarmentFamily)
+	}
+	if len(knitHints) < 6 {
+		t.Fatalf("expected knit tee ops, got %d", len(knitHints))
+	}
+	for _, h := range knitHints {
+		if h.OperationCode == "BK-YOKE" || h.OperationCode == "BK-WELT-APW" || h.OperationCode == "WB-CURTAIN" {
+			t.Fatalf("trouser/denim op %q leaked into KNIT_TOP OB!", h.OperationCode)
+		}
 	}
 }

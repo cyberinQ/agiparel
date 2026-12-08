@@ -1146,6 +1146,16 @@ function renderPreOBCard(){
   if(isMan(o.machine_type||o.machine_class))manSAM+=v; else mcSAM+=v;
  }
  elt('summary','',`Draft Operation Bulletin (Pre-OB) — ${preOBHints.length} ops · ${estSAM.toFixed(2)} SAM (Mc ${mcSAM.toFixed(2)} · Man ${manSAM.toFixed(2)}; no costs shown)`,box);
+ const prof=preview?.ob_spec_profile||null;
+ if(prof&&prof.garment_family){
+  const parts=[`Family: ${prof.garment_family}`,`Fabric Factor: ${Number(prof.fabric_handling_factor||1).toFixed(2)}× (${prof.fabric_handling_reason||'standard'})`];
+  if(prof.bom_component_counts&&prof.bom_component_counts.buttons>0)parts.push(`Buttons: ${prof.bom_component_counts.buttons}`);
+  if(prof.belt_loop_count>0)parts.push(`Belt Loops: ${prof.belt_loop_count}${prof.max_numeric_size?` (max sz ${prof.max_numeric_size})`:''}`);
+  if(Array.isArray(prof.ctq_quality_points)&&prof.ctq_quality_points.length)parts.push(`CTQ Gates: ${prof.ctq_quality_points.length}`);
+  if(Array.isArray(prof.unmapped_features)&&prof.unmapped_features.length)parts.push(`⚠ Unmapped: ${prof.unmapped_features.join(', ')}`);
+  const profDiv=elt('div','message',parts.join(' · '),box);
+  profDiv.style.cssText='margin:4px 0 6px;padding:6px 8px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;color:#4c1d95;font-weight:600;font-size:12px;';
+ }
  const bar=elt('div','actions',undefined,box);
  bar.style.cssText='margin:6px 0 8px;justify-content:space-between;flex-wrap:wrap;gap:8px;';
  elt('span','message','Confirm section, machine type, skill grade, and SAM — or open the full IE Operation Breakdown Bulletin (with RFID layout, machinery summary, PDF print & CEO sign-off).',bar);
@@ -1172,8 +1182,13 @@ function renderPreOBCard(){
   const sizeRange=sizes.length>=2?`${sizes[0]}-${sizes[sizes.length-1]}`:(sizes[0]||'');
   const buyer=det.customer||det.buyer||'';
   const refNo=(det.accessories&&(det.accessories.LABEL||det.accessories.BODY_NO))||det.program_no||'';
-  const fabric=[det.fabric_content,det.fabric_weight_gsm?`${det.fabric_weight_gsm} GSM`:''].filter(Boolean).join(' · ');
+  const gsmRaw=String(det.fabric_weight_gsm||'').trim();
+  const gsmLbl=gsmRaw?(/\b(?:GSM|OZ|G\/M2)\b/i.test(gsmRaw)?gsmRaw:`${gsmRaw} GSM`):'';
+  const fabric=[det.fabric_content,gsmLbl].filter(Boolean).join(' · ');
   const desc=det.item_desc||'';
+  const totalOrderQty=(activeOpt?.skus||[]).reduce((a,s)=>a+(Number(s.quantity)||0),0);
+  const fobPrice=Number(String(det.unit_cost||'').replace(/[^0-9.]/g,''))||0;
+  const shipDate=String(det.ex_factory_date||'').trim();
   // Open target tab synchronously inside click gesture so browsers never block it after await fetch()
   let popup=null;
   if(typeof window!=='undefined'&&typeof window.open==='function'){
@@ -1193,18 +1208,22 @@ function renderPreOBCard(){
      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
      body:JSON.stringify({
       action:'save_draft',style_code:style,po_number:po,buyer,ref_no:refNo,size_range:sizeRange,description:desc,fabric,
-      shift_minutes:480,target_efficiency_pct:100,
+      shift_minutes:480,target_efficiency_pct:70,
       operations:preOBHints.map((o,i)=>({
        section:o.section||'Assembly',
        operation_id:o.operation_code||`OP-${i+1}`,
        description:o.operation_name||o.operation_code||'Operation',
        frequency:Number(o.frequency)||1,
+       reader_id:o.reader_id||'',
        machine_type:o.machine_type||o.machine_class||'SNLS',
        skill_grade:o.skill_grade||'B',
        sam:Number(o.default_sam)||0,
        no_of_ws:Number(o.no_of_ws)>0?Number(o.no_of_ws):1,
-       track_bundle_alone:(o.section||'Assembly')!=='Assembly',
-       track_single_pc:(o.section||'Assembly')==='Assembly'
+       track_bundle_alone:typeof o.track_bundle_alone==='boolean'?o.track_bundle_alone:(o.section||'Assembly')!=='Assembly',
+       track_bundle_with_bundle:!!o.track_bundle_with_bundle,
+       track_single_pc:typeof o.track_single_pc==='boolean'?o.track_single_pc:(o.section||'Assembly')==='Assembly',
+       track_validate:typeof o.track_validate==='boolean'?o.track_validate:/^CHECKER$/i.test(String(o.machine_type||'')),
+       notes:o.ctq_note||o.source_note||''
       }))
      })
     });
@@ -1228,6 +1247,9 @@ function renderPreOBCard(){
    if(desc)qs.set('desc',desc);
    if(sizeRange)qs.set('size_range',sizeRange);
   }
+  if(totalOrderQty>0)qs.set('order_qty',String(totalOrderQty));
+  if(fobPrice>0)qs.set('fob',fobPrice.toFixed(2));
+  if(shipDate)qs.set('ship_date',shipDate);
   const url='/operation-bulletin'+(qs.toString()?'?'+qs.toString():'');
   openBtn.disabled=false;
   openBtn.textContent='Save & Open Operation Bulletin ↗';

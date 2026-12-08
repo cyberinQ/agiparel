@@ -286,6 +286,8 @@ func main() {
 	mux.HandleFunc("/api/v1/buyer-review", server.handleBuyerReview)
 	mux.HandleFunc("/api/v1/buyer-review/work-draft", server.handleBuyerWorkDraft)
 	mux.HandleFunc("/api/v1/operation-bulletin", server.handleOperationBulletinV59)
+	mux.HandleFunc("/api/v1/operation-bulletin/balance", server.handleOperationBulletinBalanceV59)
+	mux.HandleFunc("/api/v1/ob-master-library", server.handleOBMasterLibraryV61)
 	mux.HandleFunc("/api/v1/rfid/ledger", server.handleRFIDLedgerV60)
 	mux.HandleFunc("/operation-bulletin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

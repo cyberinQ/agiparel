@@ -4,12 +4,48 @@
   'use strict';
 
   const STANDARD_SECTIONS = [
+    'Prep & Fusing',
     'Back Section',
     'Front Section',
+    'Collar & Cuff',
+    'Sleeve Section',
+    'Pocket Section',
     'Waist Band Section',
     'Assembly',
+    'Quality & Pressing',
     'Finishing & Packing'
   ];
+
+  function sectionStageRank(section) {
+    const low = String(section || '').trim().toLowerCase();
+    if (/prep|fus|cut|interlin/.test(low)) return 10;
+    if (low.includes('back')) return 21;
+    if (low.includes('front')) return 22;
+    if (/collar|cuff|neck|placket/.test(low)) return 23;
+    if (low.includes('sleeve')) return 24;
+    if (low.includes('pocket')) return 25;
+    if (/hood|lining/.test(low)) return 26;
+    if (/waist|belt/.test(low)) return 27;
+    if (low.includes('sub')) return 28;
+    if (/assem|join|body/.test(low)) return 30;
+    if (/qual|press|iron|wash/.test(low)) return 40;
+    if (/finish|pack|tag|trim/.test(low)) return 50;
+    return 29;
+  }
+
+  function sanitizeFabricLabel(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const parts = s.split(/\s+/);
+    const out = [];
+    for (const p of parts) {
+      if (out.length && out[out.length - 1].toUpperCase() === p.toUpperCase() && /^(GSM|OZ|G\/M2)$/i.test(p)) {
+        continue;
+      }
+      out.push(p);
+    }
+    return out.join(' ');
+  }
 
   const STANDARD_MACHINES = [
     'SNLS', 'SNCS', 'SNEC', 'DNCS', 'DNLS',
@@ -43,13 +79,21 @@
       '5T OL': '5T O/L',
       'OVERLOCK 5 THREAD': '5T O/L',
       'FLATLOCK INTERLOCK': '4T F/L',
+      'FLATLOCK 2 THREAD': '2T F/L',
+      'FLATLOCK 3 THREAD': '3T F/L',
+      'FLATLOCK 4 THREAD': '4T F/L',
+      'FLATLOCK 5 THREAD': '5T F/L',
       'FLATLOCK': '4T F/L',
+      'KANSAI MULTI NEEDLE': 'KANSAI',
       'BAR TACK': 'BARTACK',
       'BUTTONHOLE': 'BUTTON HOLE',
+      'BUTTONHOLE STRAIGHT': 'BUTTON HOLE',
       'BUTTONHOLE INDEXER': 'KEY HOLE',
       'KEYHOLE': 'KEY HOLE',
       'BUTTON SEWER': 'BUTTON STITCH',
+      'AUTO POCKET WELT': 'APW',
       'BLINDSTITCH': 'BLIND STITCH',
+      'SNAP ATTACHER': 'SNAP',
       'FUSING PRESS': 'FUSING',
       'GRAVITY STEAM PRESS': 'I-TABLE',
       'STEAM PRESS': 'I-TABLE',
@@ -64,22 +108,48 @@
     return map[u] || u;
   }
 
+  // Exact 1:1 canonical mapping — eliminates false roster double-counting across machine types.
   function canonicalClassForIE(ie) {
     const m = normalizeIEMachineType(ie);
-    if (['SNLS', 'SNCS', 'SNEC', 'APW'].includes(m)) return 'SINGLE_NEEDLE_LOCKSTITCH';
-    if (['DNLS', 'DNCS', 'KANSAI'].includes(m)) return 'DOUBLE_NEEDLE_LOCKSTITCH';
-    if (m === '3T O/L') return 'OVERLOCK_3_THREAD';
-    if (m === '4T O/L') return 'OVERLOCK_4_THREAD';
-    if (m === '5T O/L') return 'OVERLOCK_5_THREAD';
-    if (['2T F/L', '3T F/L', '4T F/L', '5T F/L', 'BLIND STITCH'].includes(m)) return 'FLATLOCK_INTERLOCK';
-    if (['BARTACK', 'SPOT TACK'].includes(m)) return 'BARTACK';
-    if (['BUTTON HOLE', 'KEY HOLE'].includes(m)) return 'BUTTONHOLE_INDEXER';
-    if (['BUTTON STITCH', 'SNAP'].includes(m)) return 'BUTTON_SEWER';
-    if (m === 'FUSING') return 'FUSING_PRESS';
-    if (m === 'I-TABLE') return 'GRAVITY_STEAM_PRESS';
-    if (m === 'HELPER') return 'MANUAL_HELPER';
-    if (m === 'CHECKER') return 'QC_CHECKER';
-    return m.replace(/\s+/g, '_');
+    const exact = {
+      'SNLS': 'SINGLE_NEEDLE_LOCKSTITCH',
+      'SNCS': 'SINGLE_NEEDLE_CHAINSTITCH',
+      'SNEC': 'SINGLE_NEEDLE_EDGE_CUTTER',
+      'APW': 'AUTO_POCKET_WELT',
+      'DNLS': 'DOUBLE_NEEDLE_LOCKSTITCH',
+      'DNCS': 'DOUBLE_NEEDLE_CHAINSTITCH',
+      'KANSAI': 'KANSAI_MULTI_NEEDLE',
+      '3T O/L': 'OVERLOCK_3_THREAD',
+      '4T O/L': 'OVERLOCK_4_THREAD',
+      '5T O/L': 'OVERLOCK_5_THREAD',
+      '2T F/L': 'FLATLOCK_2_THREAD',
+      '3T F/L': 'FLATLOCK_3_THREAD',
+      '4T F/L': 'FLATLOCK_4_THREAD',
+      '5T F/L': 'FLATLOCK_5_THREAD',
+      'BLIND STITCH': 'BLIND_STITCH',
+      'BARTACK': 'BARTACK',
+      'SPOT TACK': 'SPOT_TACK',
+      'BUTTON HOLE': 'BUTTONHOLE_STRAIGHT',
+      'KEY HOLE': 'BUTTONHOLE_INDEXER',
+      'BUTTON STITCH': 'BUTTON_SEWER',
+      'SNAP': 'SNAP_ATTACHER',
+      'FUSING': 'FUSING_PRESS',
+      'I-TABLE': 'GRAVITY_STEAM_PRESS',
+      'HELPER': 'MANUAL_HELPER',
+      'CHECKER': 'QC_CHECKER'
+    };
+    return exact[m] || m.replace(/\s+/g, '_');
+  }
+
+  function lookupOwnedMachineCount(mt, ownedByCanonical) {
+    if (!ownedByCanonical || !Object.keys(ownedByCanonical).length) return 0;
+    const canon = canonicalClassForIE(mt);
+    if (Object.prototype.hasOwnProperty.call(ownedByCanonical, mt)) return Number(ownedByCanonical[mt]) || 0;
+    if (Object.prototype.hasOwnProperty.call(ownedByCanonical, canon)) return Number(ownedByCanonical[canon]) || 0;
+    if (mt === '4T F/L' && Object.prototype.hasOwnProperty.call(ownedByCanonical, 'FLATLOCK_INTERLOCK')) {
+      return Number(ownedByCanonical.FLATLOCK_INTERLOCK) || 0;
+    }
+    return 0;
   }
 
   function isManual(mt) {
@@ -89,6 +159,65 @@
   function round2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
   function round1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
 
+  function computeDeliveryFeasibility(opts) {
+    const o = opts || {};
+    const orderQty = Math.max(0, Math.round(Number(o.orderQty) || 0));
+    const availableDays = Math.max(0, Math.round(Number(o.availableDays) || 0));
+    const lineCount = Math.max(1, Math.round(Number(o.lineCount) || 1));
+    const achTarget = Math.max(0, Math.round(Number(o.achievableTargetPerLine) || 0));
+    const totalSAM = Math.max(0, Number(o.totalSAM) || 0);
+    const effPct = Number(o.targetEffPct) > 0 ? Number(o.targetEffPct) : 70;
+    const minuteCost = Math.max(0, Number(o.minuteCost) || 0);
+    const fobPrice = Math.max(0, Number(o.fobPrice) || 0);
+    if (orderQty <= 0 && minuteCost <= 0) return null;
+
+    const ramp = [0.40, 0.55, 0.68, 0.80, 0.90];
+    const simDays = (lines) => {
+      if (orderQty <= 0 || achTarget <= 0 || lines <= 0) return 0;
+      const dailyFull = achTarget * lines;
+      let rem = orderQty;
+      let days = 0;
+      for (const f of ramp) {
+        const out = dailyFull * f;
+        if (rem <= out) return round1(days + rem / out);
+        rem -= out;
+        days += 1;
+      }
+      return round1(days + rem / dailyFull);
+    };
+
+    const estDays = simDays(lineCount);
+    let recLines = lineCount;
+    let status = '';
+    if (orderQty > 0 && availableDays > 0 && achTarget > 0) {
+      recLines = 1;
+      for (let l = 1; l <= 20; l++) {
+        recLines = l;
+        if (simDays(l) <= availableDays) break;
+      }
+      if (estDays <= availableDays * 0.90) status = 'ON_TRACK';
+      else if (estDays <= availableDays) status = 'TIGHT';
+      else status = 'LATE_RISK';
+    }
+    let cmCost = 0, cmShare = 0;
+    if (minuteCost > 0 && totalSAM > 0) {
+      cmCost = round2((totalSAM / (effPct / 100)) * minuteCost);
+      if (fobPrice > 0) cmShare = round1((cmCost / fobPrice) * 100);
+    }
+    return {
+      order_qty: orderQty,
+      available_days: availableDays,
+      line_count: lineCount,
+      achievable_target_per_line: achTarget,
+      combined_daily_target: achTarget * lineCount,
+      estimated_sewing_days: estDays,
+      recommended_lines: recLines,
+      schedule_status: status,
+      cm_cost_per_piece: cmCost,
+      cm_share_of_fob_pct: cmShare
+    };
+  }
+
   // Client-side IE engine — exact formula parity with operation_bulletin_v59.go
   function computeBulletin(ops, shiftMin, effPct, plannedTarget, ownedByCanonical) {
     const sMin = Number(shiftMin) > 0 ? Number(shiftMin) : 480;
@@ -96,12 +225,24 @@
     const effShift = sMin * (ePct / 100);
     const pTarget = Number(plannedTarget) > 0 ? Math.round(Number(plannedTarget)) : 0;
 
+    // Stably sort into canonical 5-stage garment production flow order
+    const firstSeenSec = {};
+    const staged = (ops || []).map((raw, idx) => {
+      const sec = String(raw.section || 'Assembly').trim() || 'Assembly';
+      if (firstSeenSec[sec] === undefined) firstSeenSec[sec] = idx;
+      return { raw, sec, idx, rank: sectionStageRank(sec), secFirst: firstSeenSec[sec] };
+    });
+    staged.sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.secFirst !== b.secFirst) return a.secFirst - b.secFirst;
+      return a.idx - b.idx;
+    });
+
     const secCounts = {};
     let totalSAM = 0, machineSAM = 0, manualSAM = 0;
     let machineWS = 0, helperWS = 0, pressWS = 0, checkerWS = 0, totalWS = 0;
 
-    const cleaned = (ops || []).map((raw, idx) => {
-      const sec = String(raw.section || 'Assembly').trim() || 'Assembly';
+    const cleaned = staged.map(({ raw, sec }, idx) => {
       secCounts[sec] = (secCounts[sec] || 0) + 1;
       const mt = normalizeIEMachineType(raw.machine_type || raw.machine_class || 'SNLS');
       const sam = Math.max(0, round2(Number(raw.sam) || 0));
@@ -131,6 +272,7 @@
         operator_id: String(raw.operator_id || '').trim(),
         workstation_id: String(raw.workstation_id || '').trim(),
         reader_id: String(raw.reader_id || '').trim(),
+        notes: String(raw.notes || '').trim(),
         track_bundle_alone: !!raw.track_bundle_alone,
         track_bundle_with_bundle: !!raw.track_bundle_with_bundle,
         track_single_pc: !!raw.track_single_pc,
@@ -149,6 +291,24 @@
     else if (rawPitch > 0) peakTarget = Math.round(effShift / rawPitch);
 
     const peakPcsPerMc = machineWS > 0 && peakTarget > 0 ? Math.round(peakTarget / machineWS) : 0;
+
+    // Group shared clubbed workstations by non-empty workstation_id
+    const wsGroups = {};
+    let ungroupedWS = 0;
+    for (const op of cleaned) {
+      if (op.workstation_id) {
+        if (!wsGroups[op.workstation_id]) wsGroups[op.workstation_id] = { sam: 0, ws: 0, count: 0 };
+        wsGroups[op.workstation_id].sam += op.sam;
+        wsGroups[op.workstation_id].ws += op.no_of_ws;
+        wsGroups[op.workstation_id].count += 1;
+      } else {
+        ungroupedWS += op.no_of_ws;
+      }
+    }
+    let uniqueWS = Math.round(ungroupedWS);
+    for (const k of Object.keys(wsGroups)) {
+      uniqueWS += Math.max(1, Math.round(wsGroups[k].ws));
+    }
 
     let totalCalcOps = 0;
     let bnIdx = -1;
@@ -169,9 +329,13 @@
       if (op.sam > 0) {
         op.target_per_hr = Math.round(60 / op.sam);
         op.target_per_day = Math.round((effShift / op.sam) * op.no_of_ws);
-        op.cycle_time_per_ws = op.no_of_ws > 0 ? round2(op.sam / op.no_of_ws) : 0;
-        if (op.machine_type !== 'CHECKER' && op.no_of_ws > 0 && (op.sam / op.no_of_ws) > maxCycle) {
-          maxCycle = op.sam / op.no_of_ws;
+        let stationCycle = op.no_of_ws > 0 ? (op.sam / op.no_of_ws) : 0;
+        if (op.workstation_id && wsGroups[op.workstation_id] && wsGroups[op.workstation_id].count > 1 && wsGroups[op.workstation_id].ws > 0) {
+          stationCycle = wsGroups[op.workstation_id].sam / wsGroups[op.workstation_id].ws;
+        }
+        op.cycle_time_per_ws = round2(stationCycle);
+        if (op.machine_type !== 'CHECKER' && op.no_of_ws > 0 && stationCycle > maxCycle) {
+          maxCycle = stationCycle;
           bnIdx = idx;
         }
       } else {
@@ -205,18 +369,27 @@
       bnDesc = cleaned[bnIdx].description;
     }
 
-    const balanceEff = directWS > 0 && maxCycle > 0 && totalSAM > 0
+    const achievableTarget = maxCycle > 0 ? Math.floor(effShift / maxCycle) : peakTarget;
+    const achievablePcsPerMc = machineWS > 0 && achievableTarget > 0 ? Math.round(achievableTarget / machineWS) : 0;
+    const targetLossPct = peakTarget > 0 && achievableTarget < peakTarget
+      ? round1((1 - achievableTarget / peakTarget) * 100)
+      : 0;
+
+    let balanceEff = directWS > 0 && maxCycle > 0 && totalSAM > 0
       ? round1((totalSAM / (directWS * maxCycle)) * 100)
       : 0;
+    if (balanceEff > 100) balanceEff = 100;
 
     const allMach = [...STANDARD_MACHINES, ...Array.from(extraMach).sort()];
     const hasRoster = ownedByCanonical && Object.keys(ownedByCanonical).length > 0;
+    const shortages = [];
     const machinerySummary = allMach.map((mt, i) => {
       const canon = canonicalClassForIE(mt);
-      const owned = hasRoster ? (ownedByCanonical[mt] ?? ownedByCanonical[canon] ?? 0) : 0;
+      const owned = hasRoster ? lookupOwnedMachineCount(mt, ownedByCanonical) : 0;
       const reqWS = round2(machWS[mt] || 0);
       const reqInt = Math.ceil(reqWS - 1e-9);
       const gap = reqInt > 0 && hasRoster ? (owned - reqInt) : 0;
+      if (gap < 0) shortages.push(`${mt} (${reqInt} needed, ${owned} owned, gap ${gap})`);
       return { sl_no: i + 1, machine_type: mt, canonical_type: canon, no_of_machines: reqWS, sam: round2(machSAM[mt] || 0), owned_count: owned, gap };
     });
 
@@ -236,6 +409,20 @@
       };
     });
 
+    const govWarnings = [];
+    if (shortages.length) {
+      govWarnings.push(`Machine capacity shortfall on ${shortages.length} machine class(es): ${shortages.join('; ')}`);
+    }
+    if (balanceEff > 0 && balanceEff < 75 && cleaned.length >= 4) {
+      govWarnings.push(`Low line balance efficiency (${balanceEff.toFixed(1)}% < 75%): bottleneck ${bnOp} caps output at ${achievableTarget}/day vs ${peakTarget} theoretical — run Auto-Balance.`);
+    }
+    if (ePct >= 95 && cleaned.length > 0) {
+      govWarnings.push(`Target efficiency is ${Math.round(ePct)}% (theoretical); typical steady-state sewing floor efficiency is 65–75%.`);
+    }
+    if (cleaned.length >= 6 && checkerWS <= 0) {
+      govWarnings.push('No QC CHECKER / Validate gate assigned in bulletin — add inline/endline inspection before floor release.');
+    }
+
     return {
       operations: cleaned,
       summary: {
@@ -243,13 +430,18 @@
         machine_sam: round2(machineSAM),
         manual_sam: round2(manualSAM),
         basic_pitch_time: round2(rawPitch),
+        effective_pitch_time: round2(maxCycle),
         peak_target: peakTarget,
+        achievable_target: achievableTarget,
+        target_loss_pct: targetLossPct,
         peak_pcs_per_mc: peakPcsPerMc,
+        achievable_pcs_per_mc: achievablePcsPerMc,
         no_of_operators: Math.round(machineWS),
         no_of_helpers: Math.round(helperWS),
         no_of_press_men: Math.round(pressWS),
         no_of_checkers: Math.round(checkerWS),
         total_manpower: Math.round(totalWS),
+        unique_workstations: uniqueWS,
         machine_ws_total: round2(machineWS),
         manual_ws_total: round2(helperWS + pressWS + checkerWS),
         direct_manpower_ws: round2(directWS),
@@ -260,10 +452,199 @@
         bottleneck_operation_id: bnOp,
         bottleneck_description: bnDesc,
         bottleneck_cycle_time: round2(maxCycle),
+        machine_shortage_count: shortages.length,
+        machine_shortages: shortages,
+        governance_warnings: govWarnings,
         machinery_summary: machinerySummary,
         manual_summary: manualSummary,
         section_summary: sectionSummary
       }
+    };
+  }
+
+  function autoAssignOBRFID(ops) {
+    let nfcSeq = 0;
+    let uhfSeq = 0;
+    let sawAssemblyMerge = false;
+    return (ops || []).map((raw) => {
+      const op = { ...raw };
+      const rank = sectionStageRank(op.section);
+      const isChecker = normalizeIEMachineType(op.machine_type) === 'CHECKER';
+      op.track_bundle_alone = false;
+      op.track_bundle_with_bundle = false;
+      op.track_single_pc = false;
+      op.track_validate = isChecker;
+      if (rank < 30) {
+        nfcSeq += 1;
+        op.reader_id = `NFC-${nfcSeq}`;
+        if (!isChecker) op.track_bundle_alone = true;
+      } else {
+        uhfSeq += 1;
+        op.reader_id = `UHF-${uhfSeq}`;
+        if (!isChecker) {
+          if (rank === 30 && !sawAssemblyMerge) {
+            op.track_bundle_with_bundle = true;
+            sawAssemblyMerge = true;
+          } else {
+            op.track_single_pc = true;
+          }
+        }
+      }
+      return op;
+    });
+  }
+
+  function autoBalanceOperations(ops, opts, ownedByCanonical) {
+    const o = opts || {};
+    const shiftMin = Number(o.shift_minutes) > 0 ? Number(o.shift_minutes) : 480;
+    const effPct = Number(o.target_efficiency_pct) > 0 ? Number(o.target_efficiency_pct) : 70;
+    const effShift = shiftMin * (effPct / 100);
+    const mode = String(o.mode || 'target').toLowerCase().trim() || 'target';
+    const clubbing = o.enable_clubbing !== false;
+    const assignRFID = o.auto_assign_rfid !== false;
+
+    const before = computeBulletin(ops, shiftMin, effPct, 0, ownedByCanonical);
+    if (!before.operations.length || before.summary.total_sam <= 0) {
+      return { mode, operations: before.operations, summary: before.summary, clubbed_workstations: 0 };
+    }
+
+    let targetOutput = Number(o.desired_daily_output) > 0 ? Math.round(Number(o.desired_daily_output)) : 0;
+    if (mode === 'manpower') {
+      const mp = Number(o.desired_manpower) > 0 ? Number(o.desired_manpower) : Math.max(1, before.summary.direct_manpower_ws);
+      const takt = before.summary.total_sam / mp;
+      if (takt > 0) targetOutput = Math.round(effShift / takt);
+    } else if (mode === 'roster') {
+      const machSAM = {};
+      for (const op of before.operations) {
+        if (!isManual(op.machine_type) && op.sam > 0) {
+          machSAM[op.machine_type] = (machSAM[op.machine_type] || 0) + op.sam;
+        }
+      }
+      let maxOut = 0;
+      for (const [mt, sam] of Object.entries(machSAM)) {
+        const owned = lookupOwnedMachineCount(mt, ownedByCanonical);
+        if (owned <= 0 || sam <= 0) continue;
+        const capOut = Math.floor((owned * effShift) / sam);
+        if (maxOut === 0 || capOut < maxOut) maxOut = capOut;
+      }
+      if (maxOut > 0) targetOutput = maxOut;
+    } else {
+      const orderQty = Number(o.order_qty) || 0;
+      const availDays = Number(o.available_days) || 0;
+      const lines = Math.max(1, Number(o.line_count) || 1);
+      if (targetOutput <= 0 && orderQty > 0 && availDays > 0) {
+        const effDays = Math.max(1, availDays - 1.67);
+        targetOutput = Math.ceil(orderQty / (effDays * lines));
+      }
+      if (targetOutput <= 0) targetOutput = before.summary.peak_target || 500;
+    }
+    targetOutput = Math.max(10, targetOutput);
+    const takt = Math.max(0.05, effShift / targetOutput);
+
+    const balanced = before.operations.map((op) => ({ ...op }));
+    const assigned = new Array(balanced.length).fill(false);
+    const sectionDirectWS = {};
+    let wsSeq = 0;
+    let clubbedStations = 0;
+
+    for (let i = 0; i < balanced.length; i++) {
+      if (assigned[i]) continue;
+      const op = balanced[i];
+      if (op.machine_type === 'CHECKER' || op.sam <= 0) continue;
+
+      if (clubbing && op.sam < takt * 0.85) {
+        const cluster = [i];
+        let clusterSAM = op.sam;
+        for (let j = i + 1; j < balanced.length; j++) {
+          if (assigned[j]) continue;
+          const cand = balanced[j];
+          if (cand.section !== op.section || cand.machine_type === 'CHECKER') break;
+          if (cand.machine_type === op.machine_type && cand.sam > 0 && cand.sam < takt * 0.85 && (clusterSAM + cand.sam) <= takt * 1.04) {
+            cluster.push(j);
+            clusterSAM += cand.sam;
+          }
+        }
+        if (cluster.length < 2) {
+          const cell = [i];
+          let cellSAM = op.sam;
+          for (let j = i + 1; j < balanced.length; j++) {
+            if (assigned[j]) continue;
+            const cand = balanced[j];
+            if (cand.section !== op.section || cand.machine_type === 'CHECKER') break;
+            if (cand.machine_type === op.machine_type && cand.sam > 0 && cand.sam < takt * 0.85 && (cellSAM + cand.sam) <= takt * 2.04) {
+              cell.push(j);
+              cellSAM += cand.sam;
+            }
+          }
+          if (cell.length >= 3 && Math.ceil(cellSAM / (takt * 1.04)) < cell.length) {
+            cluster.splice(0, cluster.length, ...cell);
+            clusterSAM = cellSAM;
+          }
+        }
+        wsSeq += 1;
+        const wsID = `WS-${String(wsSeq).padStart(2, '0')}`;
+        if (cluster.length >= 2) {
+          clubbedStations += 1;
+          const clusterWS = Math.max(1.0, Math.ceil(clusterSAM / (takt * 1.04)));
+          let sumAlloc = 0;
+          cluster.forEach((idx, ci) => {
+            assigned[idx] = true;
+            balanced[idx].workstation_id = wsID;
+            if (ci === cluster.length - 1) {
+              balanced[idx].no_of_ws = Math.max(0.05, round2(clusterWS - sumAlloc));
+            } else {
+              const share = Math.max(0.05, round2((balanced[idx].sam / clusterSAM) * clusterWS));
+              balanced[idx].no_of_ws = share;
+              sumAlloc += share;
+            }
+            sectionDirectWS[balanced[idx].section] = (sectionDirectWS[balanced[idx].section] || 0) + balanced[idx].no_of_ws;
+          });
+          continue;
+        }
+      }
+
+      assigned[i] = true;
+      wsSeq += 1;
+      op.workstation_id = `WS-${String(wsSeq).padStart(2, '0')}`;
+      const rawWS = op.sam / takt;
+      const allocWS = rawWS <= 0.52 ? 0.5 : Math.max(0.5, Math.ceil((op.sam / (takt * 1.05)) * 2) / 2);
+      op.no_of_ws = round2(allocWS);
+      sectionDirectWS[op.section] = (sectionDirectWS[op.section] || 0) + op.no_of_ws;
+    }
+
+    for (const op of balanced) {
+      if (op.machine_type === 'CHECKER') {
+        wsSeq += 1;
+        op.workstation_id = `QC-${String(wsSeq).padStart(2, '0')}`;
+        op.no_of_ws = round2(Math.max(1.0, Math.round((sectionDirectWS[op.section] || 0) / 12)));
+        op.track_validate = true;
+      }
+    }
+
+    const withRFID = assignRFID ? autoAssignOBRFID(balanced) : balanced;
+    const after = computeBulletin(withRFID, shiftMin, effPct, 0, ownedByCanonical);
+    const plan = computeDeliveryFeasibility({
+      orderQty: o.order_qty,
+      availableDays: o.available_days,
+      lineCount: o.line_count,
+      achievableTargetPerLine: after.summary.achievable_target,
+      totalSAM: after.summary.total_sam,
+      targetEffPct: effPct,
+      minuteCost: o.minute_cost,
+      fobPrice: o.fob_price
+    });
+    return {
+      mode,
+      target_takt_minutes: round2(takt),
+      target_daily_output: targetOutput,
+      before_balance_eff_pct: before.summary.line_balance_eff_pct,
+      after_balance_eff_pct: after.summary.line_balance_eff_pct,
+      before_achievable_target: before.summary.achievable_target,
+      after_achievable_target: after.summary.achievable_target,
+      clubbed_workstations: clubbedStations,
+      delivery_plan: plan,
+      operations: after.operations,
+      summary: after.summary
     };
   }
 
@@ -278,7 +659,7 @@
     const lines = [
       ['OPERATION BREAKDOWN', doc.style_code, doc.po_number, `v${doc.version_no || 1}`, doc.status || 'DRAFT'].map(esc).join(','),
       ['Buyer', doc.buyer, 'Ref #', doc.ref_no, 'Size Range', doc.size_range, 'Fabric', doc.fabric].map(esc).join(','),
-      ['Total SAM', summary.total_sam.toFixed(2), 'Machine SAM', summary.machine_sam.toFixed(2), 'Manual SAM', summary.manual_sam.toFixed(2), 'Basic Pitch', summary.basic_pitch_time.toFixed(2), 'Peak Target', summary.peak_target, 'Total Manpower', summary.total_manpower].map(esc).join(','),
+      ['Total SAM', summary.total_sam.toFixed(2), 'Machine SAM', summary.machine_sam.toFixed(2), 'Manual SAM', summary.manual_sam.toFixed(2), 'Basic Pitch', summary.basic_pitch_time.toFixed(2), 'Achievable Target', summary.achievable_target, 'Peak Target', summary.peak_target, 'Total Manpower', summary.total_manpower].map(esc).join(','),
       '',
       ['Section', 'Sl #', 'Operator ID', 'W/S ID', 'Op ID', 'Operation Description', 'Freq', 'Reader ID', 'Machine Type', 'Skill', 'SAM', 'No. of Ops', 'No. of W/S', 'Target / Hr', 'Target / Day', 'Bundle Alone', 'Bundle + Bundle', 'Single Pc', 'Validate'].map(esc).join(',')
     ];
@@ -367,8 +748,14 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       computeBulletin,
+      computeDeliveryFeasibility,
+      autoAssignOBRFID,
+      autoBalanceOperations,
+      sectionStageRank,
+      sanitizeFabricLabel,
       normalizeIEMachineType,
       canonicalClassForIE,
+      lookupOwnedMachineCount,
       exportToCSV,
       sanitizeCanonicalID,
       buildAssignedOBPayload,
@@ -400,7 +787,7 @@
       description: '',
       fabric: '',
       shift_minutes: 480,
-      target_efficiency_pct: 100,
+      target_efficiency_pct: 70,
       planned_target_per_day: 0,
       operations: [],
       prepared_by: '',
@@ -435,8 +822,21 @@
     return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  function syncHeaderPrintMirrors() {
+    const pairs = [
+      ['inp-buyer', 'pr-buyer'], ['inp-style', 'pr-style'], ['inp-po', 'pr-po'],
+      ['inp-ref', 'pr-ref'], ['inp-size-range', 'pr-size-range'], ['inp-desc', 'pr-desc'], ['inp-fabric', 'pr-fabric']
+    ];
+    for (const [inpID, prID] of pairs) {
+      const pr = $(prID);
+      const inp = $(inpID);
+      if (pr && inp) pr.textContent = inp.value.trim();
+    }
+  }
+
   function syncHeaderInputsFromState() {
     const d = state.doc;
+    d.fabric = sanitizeFabricLabel(d.fabric || '');
     $('inp-buyer').value = d.buyer || '';
     $('inp-style').value = d.style_code || '';
     $('inp-po').value = d.po_number || '';
@@ -445,15 +845,18 @@
     $('inp-desc').value = d.description || '';
     $('inp-fabric').value = d.fabric || '';
     $('inp-shift-min').value = d.shift_minutes || 480;
-    $('inp-eff-pct').value = d.target_efficiency_pct || 100;
+    $('inp-eff-pct').value = d.target_efficiency_pct || 70;
     $('inp-planned-target').value = d.planned_target_per_day || 0;
     $('inp-approval-note').value = d.approval_note || '';
+    syncHeaderPrintMirrors();
 
     const locked = isLocked();
     ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric', 'inp-shift-min', 'inp-eff-pct', 'inp-planned-target']
       .forEach((id) => { const el = $(id); if (el) el.disabled = locked; });
 
     $('btn-add-op').disabled = locked;
+    if ($('btn-auto-balance')) $('btn-auto-balance').disabled = locked;
+    if ($('btn-auto-rfid')) $('btn-auto-rfid').disabled = locked;
     $('btn-import-ch02').disabled = locked;
     $('btn-save-draft').hidden = locked;
     $('btn-mgr-review').hidden = locked;
@@ -512,24 +915,83 @@
       $('ob-stamp-meta').textContent = d.id ? `Draft saved${d.updated_at ? ' · ' + fmtDate(d.updated_at) : ''}` : 'Unsaved draft';
     }
 
-    // KPIs
+    // KPIs (Honest Bottleneck Achievable vs. Theoretical Peak)
     $('kpi-total-sam').textContent = summary.total_sam.toFixed(2);
     $('kpi-machine-sam').textContent = summary.machine_sam.toFixed(2);
     $('kpi-manual-sam').textContent = summary.manual_sam.toFixed(2);
-    $('kpi-pitch').textContent = summary.basic_pitch_time.toFixed(2);
-    $('kpi-shift-eff').textContent = `${d.shift_minutes || 480} min @ ${d.target_efficiency_pct || 100}%`;
+    $('kpi-pitch').textContent = summary.effective_pitch_time > 0 && Math.abs(summary.effective_pitch_time - summary.basic_pitch_time) > 0.01
+      ? `${summary.basic_pitch_time.toFixed(2)} / ${summary.effective_pitch_time.toFixed(2)}`
+      : summary.basic_pitch_time.toFixed(2);
+    $('kpi-shift-eff').textContent = `${d.shift_minutes || 480} min @ ${d.target_efficiency_pct || 70}%`;
     $('kpi-balance-eff').textContent = summary.line_balance_eff_pct > 0 ? `${summary.line_balance_eff_pct.toFixed(1)}%` : '—';
     $('kpi-bottleneck').textContent = summary.bottleneck_operation_id
       ? `${summary.bottleneck_operation_id} (${summary.bottleneck_cycle_time.toFixed(2)} min/ws)`
       : '—';
 
-    $('kpi-peak-target').textContent = summary.peak_target.toLocaleString();
-    $('kpi-peak-mc').textContent = summary.peak_pcs_per_mc.toLocaleString();
+    $('kpi-peak-target').textContent = summary.achievable_target > 0 && summary.achievable_target !== summary.peak_target
+      ? `${summary.achievable_target.toLocaleString()} / day (Peak ${summary.peak_target.toLocaleString()})`
+      : summary.achievable_target.toLocaleString();
+    $('kpi-peak-mc').textContent = summary.achievable_pcs_per_mc !== summary.peak_pcs_per_mc
+      ? `${summary.achievable_pcs_per_mc.toLocaleString()} (Peak ${summary.peak_pcs_per_mc.toLocaleString()})`
+      : summary.peak_pcs_per_mc.toLocaleString();
     $('kpi-operators').textContent = String(summary.no_of_operators);
     $('kpi-helpers').textContent = String(summary.no_of_helpers);
     $('kpi-press').textContent = String(summary.no_of_press_men);
     $('kpi-checkers').textContent = String(summary.no_of_checkers);
-    $('kpi-total-mp').textContent = String(summary.total_manpower);
+    $('kpi-total-mp').textContent = summary.unique_workstations > 0 && summary.unique_workstations !== summary.total_manpower
+      ? `${summary.total_manpower} (${summary.unique_workstations} W/S)`
+      : String(summary.total_manpower);
+
+    // Live Delivery Feasibility & Commercial Readout
+    const feasEl = $('ob-feasibility-summary');
+    if (feasEl) {
+      const plan = computeDeliveryFeasibility({
+        orderQty: $('inp-order-qty')?.value,
+        availableDays: $('inp-avail-days')?.value,
+        lineCount: $('inp-line-count')?.value || 1,
+        achievableTargetPerLine: summary.achievable_target,
+        totalSAM: summary.total_sam,
+        targetEffPct: d.target_efficiency_pct || 70,
+        minuteCost: $('inp-minute-cost')?.value,
+        fobPrice: $('inp-fob-price')?.value
+      });
+      if (!plan) {
+        feasEl.className = 'ob-feasibility-summary';
+        feasEl.textContent = 'Enter Order Qty & Available Days to check learning-curve ramp schedule, recommended lines, and CM / FOB share.';
+      } else {
+        const parts = [];
+        if (plan.order_qty > 0) {
+          parts.push(`${plan.order_qty.toLocaleString()} pcs · ${plan.line_count} line(s) @ ${plan.combined_daily_target.toLocaleString()}/day → ${plan.estimated_sewing_days} sewing days (incl. 5-day ramp)`);
+          if (plan.available_days > 0) {
+            const tag = plan.schedule_status === 'ON_TRACK' ? 'ON TRACK' : plan.schedule_status === 'TIGHT' ? 'TIGHT' : `LATE RISK (need ${plan.recommended_lines} line(s) for ${plan.available_days}d)`;
+            parts.push(tag);
+          }
+        }
+        if (plan.cm_cost_per_piece > 0) {
+          parts.push(`CM $${plan.cm_cost_per_piece.toFixed(2)}/pc${plan.cm_share_of_fob_pct > 0 ? ` (${plan.cm_share_of_fob_pct.toFixed(1)}% of FOB)` : ''}`);
+        }
+        feasEl.className = 'ob-feasibility-summary' + (plan.schedule_status ? ` status-${plan.schedule_status}` : '');
+        feasEl.textContent = parts.join(' · ');
+      }
+    }
+
+    // Governance & Feasibility Advisories Banner
+    const advEl = $('ob-advisories-bar');
+    if (advEl) {
+      const warnings = [...(summary.governance_warnings || [])];
+      if (d.prepared_by && d.reviewed_by && d.prepared_by.toLowerCase() === d.reviewed_by.toLowerCase()) {
+        warnings.push(`Separation-of-duties advisory: Prepared By (${d.prepared_by}) and Manager Review (${d.reviewed_by}) are the same account.`);
+      }
+      if (!warnings.length) {
+        advEl.hidden = true;
+        advEl.replaceChildren();
+      } else {
+        advEl.hidden = false;
+        advEl.className = 'ob-advisories-bar no-print' + (summary.machine_shortage_count > 0 ? ' has-critical' : '');
+        advEl.innerHTML = warnings.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join('');
+      }
+    }
+    syncHeaderPrintMirrors();
 
     renderSectionFilters(summary.section_summary);
 
@@ -565,7 +1027,19 @@
           else if (op.machine_type === 'CHECKER') tr.className = 'ob-row-checker';
           else if (op.machine_type === 'HELPER') tr.className = 'ob-row-helper';
 
-          const mkTextTd = (val, field, cls, placeholder) => {
+          const addPrintSpan = (td, text) => {
+            const sp = document.createElement('span');
+            sp.className = 'ob-print-val';
+            sp.textContent = text || '';
+            td.appendChild(sp);
+          };
+
+          // Detect shared clubbed workstations (2+ ops sharing same WorkstationID)
+          const wsSharedCount = op.workstation_id
+            ? operations.filter((x) => x.workstation_id === op.workstation_id).length
+            : 0;
+
+          const mkTextTd = (val, field, cls, placeholder, showClubBadge) => {
             const td = document.createElement('td');
             if (cls) td.className = cls;
             if (locked) {
@@ -579,6 +1053,14 @@
                 renderSheet();
               });
               td.appendChild(inp);
+              addPrintSpan(td, val || '');
+            }
+            if (showClubBadge && wsSharedCount >= 2) {
+              const cb = document.createElement('span');
+              cb.className = 'ob-club-badge no-print';
+              cb.title = `Shared clubbed workstation (${wsSharedCount} ops combined)`;
+              cb.textContent = `×${wsSharedCount}`;
+              td.appendChild(cb);
             }
             tr.appendChild(td);
           };
@@ -589,11 +1071,11 @@
           slTd.textContent = String(op.sl_no);
           tr.appendChild(slTd);
 
-          mkTextTd(op.operator_id, 'operator_id', 'col-rfid', 'ID');
-          mkTextTd(op.workstation_id, 'workstation_id', 'col-rfid', 'W/S');
-          mkTextTd(op.operation_id, 'operation_id', 'col-opid ob-bold', 'OP');
+          mkTextTd(op.operator_id, 'operator_id', 'col-rfid', 'ID', false);
+          mkTextTd(op.workstation_id, 'workstation_id', 'col-rfid', 'W/S', true);
+          mkTextTd(op.operation_id, 'operation_id', 'col-opid ob-bold', 'OP', false);
 
-          // Description + bottleneck badge
+          // Description + bottleneck badge + CTQ note
           const descTd = document.createElement('td');
           descTd.className = 'col-desc';
           if (locked) {
@@ -607,12 +1089,19 @@
               renderSheet();
             });
             descTd.appendChild(inp);
+            addPrintSpan(descTd, op.description);
           }
           if (op.is_bottleneck) {
             const bn = document.createElement('span');
             bn.className = 'ob-bn-chip';
             bn.textContent = 'BOTTLENECK';
             descTd.appendChild(bn);
+          }
+          if (op.notes && (op.machine_type === 'CHECKER' || op.notes.startsWith('CTQ:'))) {
+            const nt = document.createElement('span');
+            nt.className = 'ob-ctq-note';
+            nt.textContent = op.notes;
+            descTd.appendChild(nt);
           }
           tr.appendChild(descTd);
 
@@ -630,6 +1119,7 @@
               renderSheet();
             });
             freqTd.appendChild(inp);
+            addPrintSpan(freqTd, String(op.frequency));
           }
           tr.appendChild(freqTd);
 
@@ -647,6 +1137,7 @@
               renderSheet();
             });
             rdrTd.appendChild(inp);
+            addPrintSpan(rdrTd, op.reader_id || '');
           }
           const opWip = state.rfidSummary && state.rfidSummary.operation_wip && state.rfidSummary.operation_wip[op.operation_id];
           if (opWip && (opWip.active_tags > 0 || opWip.scan_events > 0)) {
@@ -686,6 +1177,10 @@
               renderSheet();
             });
             mcTd.appendChild(sel);
+            const sp = document.createElement('span');
+            sp.className = 'ob-print-val ob-mc-tag';
+            sp.textContent = op.machine_type;
+            mcTd.appendChild(sp);
           }
           tr.appendChild(mcTd);
 
@@ -708,6 +1203,7 @@
               renderSheet();
             });
             skTd.appendChild(sel);
+            addPrintSpan(skTd, op.skill_grade);
           }
           tr.appendChild(skTd);
 
@@ -724,6 +1220,7 @@
               renderSheet();
             });
             samTd.appendChild(inp);
+            addPrintSpan(samTd, op.sam.toFixed(2));
           }
           tr.appendChild(samTd);
 
@@ -740,12 +1237,13 @@
             wsTd.textContent = op.no_of_ws.toFixed(2);
           } else {
             const inp = document.createElement('input');
-            inp.type = 'number'; inp.min = '0.25'; inp.step = '0.25'; inp.value = op.no_of_ws.toFixed(2);
+            inp.type = 'number'; inp.min = '0.05'; inp.step = '0.25'; inp.value = op.no_of_ws.toFixed(2);
             inp.addEventListener('change', () => {
-              state.doc.operations[gIdx].no_of_ws = Math.max(0.25, Number(inp.value) || 1);
+              state.doc.operations[gIdx].no_of_ws = Math.max(0.05, Number(inp.value) || 1);
               renderSheet();
             });
             wsTd.appendChild(inp);
+            addPrintSpan(wsTd, op.no_of_ws.toFixed(2));
           }
           tr.appendChild(wsTd);
 
@@ -865,7 +1363,7 @@
       <td class="ob-num">${summary.total_calc_operators.toFixed(2)}</td>
       <td class="ob-num">${summary.total_ws_total.toFixed(2)}</td>
       <td class="ob-num">—</td>
-      <td class="ob-num">${summary.peak_target.toLocaleString()}</td>
+      <td class="ob-num">${(summary.achievable_target || summary.peak_target).toLocaleString()}</td>
       <td class="col-rfid" colspan="4"></td>
       <td class="col-act no-print"></td>
     `;
@@ -1284,8 +1782,69 @@
         'inp-buyer': 'buyer', 'inp-style': 'style_code', 'inp-po': 'po_number',
         'inp-ref': 'ref_no', 'inp-size-range': 'size_range', 'inp-desc': 'description', 'inp-fabric': 'fabric'
       }[id];
-      $(id).addEventListener('change', () => { state.doc[field] = $(id).value.trim(); });
+      $(id).addEventListener('change', () => {
+        const v = field === 'fabric' ? sanitizeFabricLabel($(id).value.trim()) : $(id).value.trim();
+        $(id).value = v;
+        state.doc[field] = v;
+        syncHeaderPrintMirrors();
+      });
     });
+
+    ['inp-order-qty', 'inp-avail-days', 'inp-line-count', 'inp-minute-cost', 'inp-fob-price'].forEach((id) => {
+      if ($(id)) $(id).addEventListener('input', () => renderSheet());
+    });
+
+    if ($('btn-auto-balance')) {
+      $('btn-auto-balance').addEventListener('click', async () => {
+        if (!state.doc.operations.length) {
+          setStatus('Add or import operations before running Auto-Balance.', 'err');
+          return;
+        }
+        const payload = {
+          operations: state.doc.operations,
+          shift_minutes: state.doc.shift_minutes || 480,
+          target_efficiency_pct: state.doc.target_efficiency_pct || 70,
+          mode: $('sel-balance-mode')?.value || 'target',
+          desired_daily_output: state.doc.planned_target_per_day || 0,
+          order_qty: Number($('inp-order-qty')?.value) || 0,
+          available_days: Number($('inp-avail-days')?.value) || 0,
+          line_count: Number($('inp-line-count')?.value) || 1,
+          minute_cost: Number($('inp-minute-cost')?.value) || 0,
+          fob_price: Number($('inp-fob-price')?.value) || 0,
+          enable_clubbing: $('chk-enable-clubbing') ? $('chk-enable-clubbing').checked : true,
+          auto_assign_rfid: true
+        };
+        setStatus('Running IE Auto-Balancer & Workstation Clubbing solver…');
+        let report = null;
+        try {
+          const res = await fetch('/api/v1/operation-bulletin/balance', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (res.ok) report = await res.json();
+        } catch {}
+        if (!report) {
+          report = autoBalanceOperations(state.doc.operations, payload, state.ownedMachines);
+        }
+        state.doc.operations = report.operations || state.doc.operations;
+        renderSheet();
+        setStatus(
+          `Balanced (${report.mode}) · Balance Eff: ${Number(report.before_balance_eff_pct || 0).toFixed(1)}% → ${Number(report.after_balance_eff_pct || 0).toFixed(1)}% · Achievable Target: ${report.before_achievable_target || 0} → ${report.after_achievable_target || 0}/day · ${report.clubbed_workstations || 0} clubbed station(s). Click Save Draft to persist.`,
+          'ok'
+        );
+      });
+    }
+
+    if ($('btn-auto-rfid')) {
+      $('btn-auto-rfid').addEventListener('click', () => {
+        if (!state.doc.operations.length) return;
+        state.doc.operations = autoAssignOBRFID(state.doc.operations);
+        renderSheet();
+        setStatus('Assigned stage-driven NFC (Prep/Sub-Assembly) & UHF (Assembly/QC/Packing) reader IDs and tracking modes.', 'ok');
+      });
+    }
 
     $('inp-shift-min').addEventListener('change', () => {
       state.doc.shift_minutes = Math.max(60, Math.min(1440, Number($('inp-shift-min').value) || 480));
@@ -1389,6 +1948,10 @@
     const fabric = (params.get('fabric') || '').trim();
     const desc = (params.get('desc') || '').trim();
     const sizeRange = (params.get('size_range') || '').trim();
+    const orderQty = Number(params.get('order_qty') || 0);
+    const fobPrice = Number(params.get('fob') || 0);
+    if (orderQty > 0 && $('inp-order-qty')) $('inp-order-qty').value = String(orderQty);
+    if (fobPrice > 0 && $('inp-fob-price')) $('inp-fob-price').value = fobPrice.toFixed(2);
 
     let loaded = false;
     if (id) {

@@ -54,6 +54,35 @@ assert.strictEqual(row5T.no_of_machines, 11);
 assert.strictEqual(row5T.owned_count, 10);
 assert.strictEqual(row5T.gap, -1);
 
+// Phase 1: Exact 1:1 machine roster matching (SNLS owned=30 must NOT double-count onto APW or SNCS)
+const rowAPW = summary.machinery_summary.find((r) => r.machine_type === 'APW');
+assert.strictEqual(rowAPW.owned_count, 0, 'APW must not inherit SINGLE_NEEDLE_LOCKSTITCH count');
+const rowSNCS = summary.machinery_summary.find((r) => r.machine_type === 'SNCS');
+assert.strictEqual(rowSNCS.owned_count, 0, 'SNCS must not inherit SINGLE_NEEDLE_LOCKSTITCH count');
+
+// Phase 1: Canonical 5-stage ordering & Fabric GSM deduplication
+assert.strictEqual(ob.sanitizeFabricLabel('100% POLYESTER · 189 GSM GSM'), '100% POLYESTER · 189 GSM');
+const inv = ob.computeBulletin([
+  { section: 'Assembly', operation_id: 'A1', description: 'Join', machine_type: 'SNCS', sam: 1.4, no_of_ws: 1 },
+  { section: 'Prep & Fusing', operation_id: 'P1', description: 'Fuse', machine_type: 'FUSING', sam: 0.5, no_of_ws: 1 },
+  { section: 'Back Section', operation_id: 'B1', description: 'Welt', machine_type: 'APW', sam: 1.5, no_of_ws: 1 }
+], 480, 70, 0, { SINGLE_NEEDLE_LOCKSTITCH: 5 });
+assert.deepStrictEqual(inv.operations.map((o) => o.section), ['Prep & Fusing', 'Back Section', 'Assembly']);
+assert.strictEqual(inv.summary.achievable_target, 224);
+
+// Phase 2: Generic Auto-Balancer & Workstation Clubbing Solver + Delivery Feasibility
+const bal = ob.autoBalanceOperations([
+  { section: 'Back Section', operation_id: 'B1', description: 'Dart', machine_type: 'SNLS', sam: 0.30, no_of_ws: 1 },
+  { section: 'Back Section', operation_id: 'B2', description: 'Tack', machine_type: 'SNLS', sam: 0.35, no_of_ws: 1 },
+  { section: 'Back Section', operation_id: 'B3', description: 'Welt', machine_type: 'APW', sam: 1.50, no_of_ws: 1 },
+  { section: 'Assembly', operation_id: 'A1', description: 'Outseam', machine_type: 'SNCS', sam: 1.40, no_of_ws: 1 },
+  { section: 'Quality & Pressing', operation_id: 'Q1', description: 'QC', machine_type: 'CHECKER', sam: 0.00, no_of_ws: 1 }
+], { shift_minutes: 480, target_efficiency_pct: 70, mode: 'target', order_qty: 16800, available_days: 30, line_count: 2, minute_cost: 0.08, fob_price: 6.90 }, null);
+assert.ok(bal.after_balance_eff_pct > bal.before_balance_eff_pct, 'Auto-balance must lift line balance efficiency');
+assert.ok(bal.after_balance_eff_pct >= 75, `Expected balanced efficiency >= 75%, got ${bal.after_balance_eff_pct}`);
+assert.ok(bal.clubbed_workstations >= 1, 'Expected at least 1 clubbed shared workstation');
+assert.ok(bal.delivery_plan && bal.delivery_plan.estimated_sewing_days > 0 && bal.delivery_plan.cm_cost_per_piece > 0);
+
 const csv = ob.exportToCSV({
   style_code: 'SWBS-9064',
   po_number: '02-BC-3853',
@@ -218,6 +247,7 @@ assert.strictEqual(floorPayload.operations[1].machine_id, 'UHF-37');
   await tick();
   assert.ok(openedSyncBeforeFetch, 'window.open must be invoked synchronously before fetch resolves to avoid popup blocking');
   assert.ok(obPostCalled, 'POST /api/v1/operation-bulletin must be called');
-  assert.strictEqual(replacedUrl, '/operation-bulletin?id=11111111-2222-3333-4444-555555555555');
-  console.log('PASS: test_operation_bulletin_ui (IE formulas, 21-type machinery rollup, manual summary, CSV export, Ch 02 Save & Open button)');
+  assert.ok(replacedUrl.startsWith('/operation-bulletin?id=11111111-2222-3333-4444-555555555555'), `unexpected redirect URL: ${replacedUrl}`);
+  assert.ok(replacedUrl.includes('order_qty=100'), 'order_qty must be forwarded to OB delivery planner');
+  console.log('PASS: test_operation_bulletin_ui (IE formulas, exact 1:1 machinery roster, canonical flow, Auto-Balancer, delivery planner, CSV export, Ch 02 Save & Open)');
 })().catch((err) => { console.error(err); process.exit(1); });

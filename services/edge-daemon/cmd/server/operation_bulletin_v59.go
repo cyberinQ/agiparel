@@ -52,13 +52,71 @@ var standardIEManualTypes = []string{
 	"CHECKER",
 }
 
-// Standard bulletin garment sections in display order.
+// Standard bulletin garment sections in canonical 5-stage production flow order.
+// Supports any garment family (trousers, denim, shirts, knits, outerwear, dresses).
 var standardOBSections = []string{
+	"Prep & Fusing",
 	"Back Section",
 	"Front Section",
+	"Collar & Cuff",
+	"Sleeve Section",
+	"Pocket Section",
 	"Waist Band Section",
 	"Assembly",
+	"Quality & Pressing",
 	"Finishing & Packing",
+}
+
+// sectionStageRank maps any section name (standard or custom) to the universal 5-stage
+// garment flow order so sub-assemblies never print after Main Assembly or Finishing.
+// 10 = Prep/Cutting/Fusing, 20-29 = Sub-Assemblies, 30 = Main Assembly, 40 = QC/Pressing, 50 = Finishing/Packing.
+func sectionStageRank(section string) int {
+	low := strings.ToLower(strings.TrimSpace(section))
+	switch {
+	case strings.Contains(low, "prep") || strings.Contains(low, "fus") || strings.Contains(low, "cut") || strings.Contains(low, "interlin"):
+		return 10
+	case strings.Contains(low, "back"):
+		return 21
+	case strings.Contains(low, "front"):
+		return 22
+	case strings.Contains(low, "collar") || strings.Contains(low, "cuff") || strings.Contains(low, "neck") || strings.Contains(low, "placket"):
+		return 23
+	case strings.Contains(low, "sleeve"):
+		return 24
+	case strings.Contains(low, "pocket"):
+		return 25
+	case strings.Contains(low, "hood") || strings.Contains(low, "lining"):
+		return 26
+	case strings.Contains(low, "waist") || strings.Contains(low, "belt"):
+		return 27
+	case strings.Contains(low, "sub"):
+		return 28
+	case strings.Contains(low, "assem") || strings.Contains(low, "join") || strings.Contains(low, "body"):
+		return 30
+	case strings.Contains(low, "qual") || strings.Contains(low, "press") || strings.Contains(low, "iron") || strings.Contains(low, "wash"):
+		return 40
+	case strings.Contains(low, "finish") || strings.Contains(low, "pack") || strings.Contains(low, "tag") || strings.Contains(low, "trim"):
+		return 50
+	default:
+		return 29
+	}
+}
+
+func sanitizeFabricLabel(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// Eliminate duplicated units such as "189 GSM GSM" or "10 OZ OZ"
+	fields := strings.Fields(s)
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if len(out) > 0 && strings.EqualFold(out[len(out)-1], f) && (strings.EqualFold(f, "GSM") || strings.EqualFold(f, "OZ") || strings.EqualFold(f, "G/M2")) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return strings.Join(out, " ")
 }
 
 type operationBulletinOp struct {
@@ -113,18 +171,36 @@ type obSectionSummaryRow struct {
 	ManualSAM  float64 `json:"manual_sam"`
 }
 
+type obDeliveryFeasibility struct {
+	OrderQty                int     `json:"order_qty,omitempty"`
+	AvailableDays           int     `json:"available_days,omitempty"`
+	LineCount               int     `json:"line_count,omitempty"`
+	AchievableTargetPerLine int     `json:"achievable_target_per_line,omitempty"`
+	CombinedDailyTarget     int     `json:"combined_daily_target,omitempty"`
+	EstimatedSewingDays     float64 `json:"estimated_sewing_days,omitempty"`
+	RecommendedLines        int     `json:"recommended_lines,omitempty"`
+	ScheduleStatus          string  `json:"schedule_status,omitempty"` // ON_TRACK | TIGHT | LATE_RISK
+	CMCostPerPiece          float64 `json:"cm_cost_per_piece,omitempty"`
+	CMShareOfFOBPct         float64 `json:"cm_share_of_fob_pct,omitempty"`
+}
+
 type operationBulletinSummary struct {
 	TotalSAM              float64                 `json:"total_sam"`
 	MachineSAM            float64                 `json:"machine_sam"`
 	ManualSAM             float64                 `json:"manual_sam"`
 	BasicPitchTime        float64                 `json:"basic_pitch_time"`
+	EffectivePitchTime    float64                 `json:"effective_pitch_time"`
 	PeakTarget            int                     `json:"peak_target"`
+	AchievableTarget      int                     `json:"achievable_target"`
+	TargetLossPct         float64                 `json:"target_loss_pct"`
 	PeakPcsPerMc          int                     `json:"peak_pcs_per_mc"`
+	AchievablePcsPerMc    int                     `json:"achievable_pcs_per_mc"`
 	NoOfOperators         int                     `json:"no_of_operators"`
 	NoOfHelpers           int                     `json:"no_of_helpers"`
 	NoOfPressMen          int                     `json:"no_of_press_men"`
 	NoOfCheckers          int                     `json:"no_of_checkers"`
 	TotalManpower         int                     `json:"total_manpower"`
+	UniqueWorkstations    int                     `json:"unique_workstations"`
 	MachineWSTotal        float64                 `json:"machine_ws_total"`
 	ManualWSTotal         float64                 `json:"manual_ws_total"`
 	DirectManpowerWS      float64                 `json:"direct_manpower_ws"`
@@ -135,6 +211,10 @@ type operationBulletinSummary struct {
 	BottleneckOperationID string                  `json:"bottleneck_operation_id,omitempty"`
 	BottleneckDescription string                  `json:"bottleneck_description,omitempty"`
 	BottleneckCycleTime   float64                 `json:"bottleneck_cycle_time"`
+	MachineShortageCount  int                     `json:"machine_shortage_count"`
+	MachineShortages      []string                `json:"machine_shortages,omitempty"`
+	GovernanceWarnings    []string                `json:"governance_warnings,omitempty"`
+	DeliveryPlan          *obDeliveryFeasibility  `json:"delivery_plan,omitempty"`
 	MachinerySummary      []obMachinerySummaryRow `json:"machinery_summary"`
 	ManualSummary         []obManualSummaryRow    `json:"manual_summary"`
 	SectionSummary        []obSectionSummaryRow   `json:"section_summary"`
@@ -235,19 +315,19 @@ func normalizeIEMachineType(raw string) string {
 		return "4T O/L"
 	case "5T O/L", "5T OL", "OVERLOCK 5 THREAD", "5 THREAD OVERLOCK", "5T OVERLOCK":
 		return "5T O/L"
-	case "2T F/L", "2T FL":
+	case "2T F/L", "2T FL", "FLATLOCK 2 THREAD":
 		return "2T F/L"
-	case "3T F/L", "3T FL":
+	case "3T F/L", "3T FL", "FLATLOCK 3 THREAD":
 		return "3T F/L"
-	case "4T F/L", "4T FL", "FLATLOCK INTERLOCK", "FLATLOCK":
+	case "4T F/L", "4T FL", "FLATLOCK INTERLOCK", "FLATLOCK 4 THREAD", "FLATLOCK":
 		return "4T F/L"
-	case "5T F/L", "5T FL":
+	case "5T F/L", "5T FL", "FLATLOCK 5 THREAD":
 		return "5T F/L"
-	case "KANSAI", "MULTI NEEDLE", "WAISTBAND KANSAI":
+	case "KANSAI", "KANSAI MULTI NEEDLE", "MULTI NEEDLE", "WAISTBAND KANSAI":
 		return "KANSAI"
 	case "BARTACK", "BAR TACK":
 		return "BARTACK"
-	case "BUTTON HOLE", "BUTTONHOLE", "STRAIGHT BUTTONHOLE":
+	case "BUTTON HOLE", "BUTTONHOLE", "BUTTONHOLE STRAIGHT", "STRAIGHT BUTTONHOLE":
 		return "BUTTON HOLE"
 	case "KEY HOLE", "KEYHOLE", "BUTTONHOLE INDEXER", "KEYHOLE BUTTONHOLE":
 		return "KEY HOLE"
@@ -259,7 +339,7 @@ func normalizeIEMachineType(raw string) string {
 		return "BLIND STITCH"
 	case "SPOT TACK", "SPOTTACK":
 		return "SPOT TACK"
-	case "SNAP", "HOOK & BAR", "HOOK AND BAR":
+	case "SNAP", "SNAP ATTACHER", "HOOK & BAR", "HOOK AND BAR":
 		return "SNAP"
 	case "FUSING PRESS", "FUSING", "FUSE":
 		return "FUSING"
@@ -274,26 +354,52 @@ func normalizeIEMachineType(raw string) string {
 	}
 }
 
+// Exact 1:1 canonical machine class mapping — eliminates roster double-counting
+// across distinct machine classes (e.g., SNLS vs SNCS vs SNEC vs APW).
 func canonicalMachineClassForIECode(ieCode string) string {
 	switch normalizeIEMachineType(ieCode) {
-	case "SNLS", "SNCS", "SNEC", "APW":
+	case "SNLS":
 		return "SINGLE_NEEDLE_LOCKSTITCH"
-	case "DNLS", "DNCS", "KANSAI":
+	case "SNCS":
+		return "SINGLE_NEEDLE_CHAINSTITCH"
+	case "SNEC":
+		return "SINGLE_NEEDLE_EDGE_CUTTER"
+	case "APW":
+		return "AUTO_POCKET_WELT"
+	case "DNLS":
 		return "DOUBLE_NEEDLE_LOCKSTITCH"
+	case "DNCS":
+		return "DOUBLE_NEEDLE_CHAINSTITCH"
+	case "KANSAI":
+		return "KANSAI_MULTI_NEEDLE"
 	case "3T O/L":
 		return "OVERLOCK_3_THREAD"
 	case "4T O/L":
 		return "OVERLOCK_4_THREAD"
 	case "5T O/L":
 		return "OVERLOCK_5_THREAD"
-	case "2T F/L", "3T F/L", "4T F/L", "5T F/L", "BLIND STITCH":
-		return "FLATLOCK_INTERLOCK"
-	case "BARTACK", "SPOT TACK":
+	case "2T F/L":
+		return "FLATLOCK_2_THREAD"
+	case "3T F/L":
+		return "FLATLOCK_3_THREAD"
+	case "4T F/L":
+		return "FLATLOCK_4_THREAD"
+	case "5T F/L":
+		return "FLATLOCK_5_THREAD"
+	case "BLIND STITCH":
+		return "BLIND_STITCH"
+	case "BARTACK":
 		return "BARTACK"
-	case "BUTTON HOLE", "KEY HOLE":
+	case "SPOT TACK":
+		return "SPOT_TACK"
+	case "BUTTON HOLE":
+		return "BUTTONHOLE_STRAIGHT"
+	case "KEY HOLE":
 		return "BUTTONHOLE_INDEXER"
-	case "BUTTON STITCH", "SNAP":
+	case "BUTTON STITCH":
 		return "BUTTON_SEWER"
+	case "SNAP":
+		return "SNAP_ATTACHER"
 	case "FUSING":
 		return "FUSING_PRESS"
 	case "I-TABLE":
@@ -314,14 +420,22 @@ func normalizeOBSection(raw string) string {
 	}
 	low := strings.ToLower(t)
 	switch {
+	case strings.Contains(low, "prep") || strings.Contains(low, "fus"):
+		return "Prep & Fusing"
 	case strings.Contains(low, "back"):
 		return "Back Section"
 	case strings.Contains(low, "front"):
 		return "Front Section"
+	case strings.Contains(low, "collar") || strings.Contains(low, "cuff"):
+		return "Collar & Cuff"
+	case strings.Contains(low, "sleeve"):
+		return "Sleeve Section"
 	case strings.Contains(low, "waist"):
 		return "Waist Band Section"
 	case strings.Contains(low, "assem"):
 		return "Assembly"
+	case strings.Contains(low, "qual") || strings.Contains(low, "press"):
+		return "Quality & Pressing"
 	case strings.Contains(low, "finish") || strings.Contains(low, "pack"):
 		return "Finishing & Packing"
 	default:
@@ -332,8 +446,114 @@ func normalizeOBSection(raw string) string {
 func roundTo2(v float64) float64 { return math.Round(v*100) / 100 }
 func roundTo1(v float64) float64 { return math.Round(v*10) / 10 }
 
+// lookupOwnedMachineCount performs exact 1:1 canonical matching with a narrow legacy fallback
+// ONLY for 4T F/L -> FLATLOCK_INTERLOCK so no factory machine is ever double-counted across rows.
+func lookupOwnedMachineCount(mt string, ownedByCanonical map[string]int) int {
+	if len(ownedByCanonical) == 0 {
+		return 0
+	}
+	canon := canonicalMachineClassForIECode(mt)
+	if c, ok := ownedByCanonical[mt]; ok {
+		return c
+	}
+	if c, ok := ownedByCanonical[canon]; ok {
+		return c
+	}
+	if mt == "4T F/L" {
+		if c, ok := ownedByCanonical["FLATLOCK_INTERLOCK"]; ok {
+			return c
+		}
+	}
+	return 0
+}
+
+// computeDeliveryFeasibility simulates a generic apparel learning-curve ramp
+// (Day 1: 40%, Day 2: 55%, Day 3: 68%, Day 4: 80%, Day 5: 90%, Day 6+: 100%)
+// to compute realistic sewing days, recommended lines, and optional CM/FOB share.
+func computeDeliveryFeasibility(
+	orderQty int,
+	availableDays int,
+	lineCount int,
+	achievableTargetPerLine int,
+	totalSAM float64,
+	targetEffPct float64,
+	minuteCost float64,
+	fobPrice float64,
+) *obDeliveryFeasibility {
+	if orderQty <= 0 && minuteCost <= 0 {
+		return nil
+	}
+	if lineCount <= 0 {
+		lineCount = 1
+	}
+	if targetEffPct <= 0 {
+		targetEffPct = 70
+	}
+	ramp := []float64{0.40, 0.55, 0.68, 0.80, 0.90}
+	simDays := func(lines int) float64 {
+		if orderQty <= 0 || achievableTargetPerLine <= 0 || lines <= 0 {
+			return 0
+		}
+		dailyFull := float64(achievableTargetPerLine * lines)
+		rem := float64(orderQty)
+		days := 0.0
+		for _, f := range ramp {
+			out := dailyFull * f
+			if rem <= out {
+				return roundTo1(days + rem/out)
+			}
+			rem -= out
+			days += 1.0
+		}
+		return roundTo1(days + rem/dailyFull)
+	}
+
+	estDays := simDays(lineCount)
+	recLines := lineCount
+	status := ""
+	if orderQty > 0 && availableDays > 0 && achievableTargetPerLine > 0 {
+		recLines = 1
+		for l := 1; l <= 20; l++ {
+			if simDays(l) <= float64(availableDays) {
+				recLines = l
+				break
+			}
+			recLines = l
+		}
+		switch {
+		case estDays <= float64(availableDays)*0.90:
+			status = "ON_TRACK"
+		case estDays <= float64(availableDays):
+			status = "TIGHT"
+		default:
+			status = "LATE_RISK"
+		}
+	}
+
+	var cmCost, cmShare float64
+	if minuteCost > 0 && totalSAM > 0 {
+		cmCost = roundTo2((totalSAM / (targetEffPct / 100.0)) * minuteCost)
+		if fobPrice > 0 {
+			cmShare = roundTo1((cmCost / fobPrice) * 100.0)
+		}
+	}
+	return &obDeliveryFeasibility{
+		OrderQty:                orderQty,
+		AvailableDays:           availableDays,
+		LineCount:               lineCount,
+		AchievableTargetPerLine: achievableTargetPerLine,
+		CombinedDailyTarget:     achievableTargetPerLine * lineCount,
+		EstimatedSewingDays:     estDays,
+		RecommendedLines:        recLines,
+		ScheduleStatus:          status,
+		CMCostPerPiece:          cmCost,
+		CMShareOfFOBPct:         cmShare,
+	}
+}
+
 // computeOperationBulletin deterministically recalculates every per-operation IE metric,
-// section rollup, 21-type machinery requirement, and 3-category manual work summary.
+// enforces canonical 5-stage garment flow ordering, computes true bottleneck achievable output,
+// exact 1:1 machinery requirements, manual rollups, and governance advisories.
 func computeOperationBulletin(
 	ops []operationBulletinOp,
 	shiftMinutes int,
@@ -349,14 +569,46 @@ func computeOperationBulletin(
 	}
 	effShiftMin := float64(shiftMinutes) * (targetEfficiencyPct / 100.0)
 
-	cleaned := make([]operationBulletinOp, 0, len(ops))
+	// Normalize & stably sort into universal 5-stage garment flow order
+	// (Prep/Fusing -> Sub-Assemblies -> Main Assembly -> Quality & Pressing -> Finishing & Packing)
+	type indexedOp struct {
+		op       operationBulletinOp
+		origIdx  int
+		rank     int
+		secFirst int
+	}
+	firstSeenSec := map[string]int{}
+	staged := make([]indexedOp, 0, len(ops))
+	for idx, raw := range ops {
+		op := raw
+		op.Section = normalizeOBSection(op.Section)
+		if _, ok := firstSeenSec[op.Section]; !ok {
+			firstSeenSec[op.Section] = idx
+		}
+		staged = append(staged, indexedOp{
+			op:       op,
+			origIdx:  idx,
+			rank:     sectionStageRank(op.Section),
+			secFirst: firstSeenSec[op.Section],
+		})
+	}
+	sort.SliceStable(staged, func(i, j int) bool {
+		if staged[i].rank != staged[j].rank {
+			return staged[i].rank < staged[j].rank
+		}
+		if staged[i].secFirst != staged[j].secFirst {
+			return staged[i].secFirst < staged[j].secFirst
+		}
+		return staged[i].origIdx < staged[j].origIdx
+	})
+
+	cleaned := make([]operationBulletinOp, 0, len(staged))
 	secCounts := map[string]int{}
 	var totalSAM, machineSAM, manualSAM float64
 	var machineWS, helperWS, pressWS, checkerWS, totalWS float64
 
-	for idx, raw := range ops {
-		op := raw
-		op.Section = normalizeOBSection(op.Section)
+	for idx, item := range staged {
+		op := item.op
 		secCounts[op.Section]++
 		op.SlNo = secCounts[op.Section]
 		op.OperationID = strings.TrimSpace(op.OperationID)
@@ -430,6 +682,37 @@ func computeOperationBulletin(
 		peakPcsPerMc = int(math.Round(float64(peakTarget) / machineWS))
 	}
 
+	// Track shared clubbed workstations (same non-empty WorkstationID) for exact station cycle time
+	type wsGroup struct {
+		sam   float64
+		ws    float64
+		count int
+	}
+	wsGroups := map[string]*wsGroup{}
+	var ungroupedWS float64
+	for _, op := range cleaned {
+		if op.WorkstationID != "" {
+			grp, ok := wsGroups[op.WorkstationID]
+			if !ok {
+				grp = &wsGroup{}
+				wsGroups[op.WorkstationID] = grp
+			}
+			grp.sam += op.SAM
+			grp.ws += op.NoOfWS
+			grp.count++
+		} else {
+			ungroupedWS += op.NoOfWS
+		}
+	}
+	uniqueWS := int(math.Round(ungroupedWS))
+	for _, grp := range wsGroups {
+		w := int(math.Round(grp.ws))
+		if w < 1 {
+			w = 1
+		}
+		uniqueWS += w
+	}
+
 	var totalCalcOps float64
 	bottleneckIdx := -1
 	var maxCycle float64
@@ -457,9 +740,15 @@ func computeOperationBulletin(
 			op.TargetPerHr = int(math.Round(60.0 / op.SAM))
 			op.TargetPerDay = int(math.Round((effShiftMin / op.SAM) * op.NoOfWS))
 			if op.NoOfWS > 0 {
-				op.CycleTimePerWS = roundTo2(op.SAM / op.NoOfWS)
-				if op.MachineType != "CHECKER" && (op.SAM/op.NoOfWS) > maxCycle {
-					maxCycle = op.SAM / op.NoOfWS
+				stationCycle := op.SAM / op.NoOfWS
+				if op.WorkstationID != "" {
+					if grp := wsGroups[op.WorkstationID]; grp != nil && grp.count > 1 && grp.ws > 0 {
+						stationCycle = grp.sam / grp.ws
+					}
+				}
+				op.CycleTimePerWS = roundTo2(stationCycle)
+				if op.MachineType != "CHECKER" && stationCycle > maxCycle {
+					maxCycle = stationCycle
 					bottleneckIdx = i
 				}
 			}
@@ -499,9 +788,27 @@ func computeOperationBulletin(
 		bottleneckDesc = cleaned[bottleneckIdx].Description
 	}
 
+	achievableTarget := 0
+	if maxCycle > 0 {
+		achievableTarget = int(math.Floor(effShiftMin / maxCycle))
+	} else {
+		achievableTarget = peakTarget
+	}
+	achievablePcsPerMc := 0
+	if machineWS > 0 && achievableTarget > 0 {
+		achievablePcsPerMc = int(math.Round(float64(achievableTarget) / machineWS))
+	}
+	targetLossPct := 0.0
+	if peakTarget > 0 && achievableTarget < peakTarget {
+		targetLossPct = roundTo1((1.0 - float64(achievableTarget)/float64(peakTarget)) * 100.0)
+	}
+
 	lineBalanceEff := 0.0
 	if directWS > 0 && maxCycle > 0 && totalSAM > 0 {
 		lineBalanceEff = roundTo1((totalSAM / (directWS * maxCycle)) * 100.0)
+		if lineBalanceEff > 100.0 {
+			lineBalanceEff = 100.0
+		}
 	}
 
 	// Build Machinery Requirement Summary (all 21 standard + any extra non-manual types)
@@ -516,16 +823,10 @@ func computeOperationBulletin(
 	allMachTypes = append(allMachTypes, extraMach...)
 
 	machSummary := make([]obMachinerySummaryRow, 0, len(allMachTypes))
+	shortages := []string{}
 	for idx, mt := range allMachTypes {
 		canon := canonicalMachineClassForIECode(mt)
-		owned := 0
-		if ownedByCanonical != nil {
-			if c, ok := ownedByCanonical[mt]; ok {
-				owned = c
-			} else if c, ok := ownedByCanonical[canon]; ok {
-				owned = c
-			}
-		}
+		owned := lookupOwnedMachineCount(mt, ownedByCanonical)
 		reqWS := roundTo2(machWSMap[mt])
 		reqInt := int(math.Ceil(reqWS - 1e-9))
 		gap := 0
@@ -533,6 +834,9 @@ func computeOperationBulletin(
 			gap = owned - reqInt
 		} else if reqInt > 0 && len(ownedByCanonical) > 0 {
 			gap = -reqInt
+		}
+		if gap < 0 {
+			shortages = append(shortages, fmt.Sprintf("%s (%d needed, %d owned, gap %d)", mt, reqInt, owned, gap))
 		}
 		machSummary = append(machSummary, obMachinerySummaryRow{
 			SlNo:          idx + 1,
@@ -565,18 +869,37 @@ func computeOperationBulletin(
 		secSummary = append(secSummary, *sr)
 	}
 
+	govWarnings := []string{}
+	if len(shortages) > 0 {
+		govWarnings = append(govWarnings, fmt.Sprintf("Machine capacity shortfall on %d machine class(es): %s", len(shortages), strings.Join(shortages, "; ")))
+	}
+	if lineBalanceEff > 0 && lineBalanceEff < 75.0 && len(cleaned) >= 4 {
+		govWarnings = append(govWarnings, fmt.Sprintf("Low line balance efficiency (%.1f%% < 75%%): bottleneck %s caps output at %d/day vs %d theoretical — run Auto-Balance.", lineBalanceEff, bottleneckOpID, achievableTarget, peakTarget))
+	}
+	if targetEfficiencyPct >= 95.0 && len(cleaned) > 0 {
+		govWarnings = append(govWarnings, fmt.Sprintf("Target efficiency is %.0f%% (theoretical); typical steady-state sewing floor efficiency is 65–75%%.", targetEfficiencyPct))
+	}
+	if len(cleaned) >= 6 && checkerWS <= 0 {
+		govWarnings = append(govWarnings, "No QC CHECKER / Validate gate assigned in bulletin — add inline/endline inspection before floor release.")
+	}
+
 	summary := operationBulletinSummary{
 		TotalSAM:              roundTo2(totalSAM),
 		MachineSAM:            roundTo2(machineSAM),
 		ManualSAM:             roundTo2(manualSAM),
 		BasicPitchTime:        roundTo2(rawPitch),
+		EffectivePitchTime:    roundTo2(maxCycle),
 		PeakTarget:            peakTarget,
+		AchievableTarget:      achievableTarget,
+		TargetLossPct:         targetLossPct,
 		PeakPcsPerMc:          peakPcsPerMc,
+		AchievablePcsPerMc:    achievablePcsPerMc,
 		NoOfOperators:         int(math.Round(machineWS)),
 		NoOfHelpers:           int(math.Round(helperWS)),
 		NoOfPressMen:          int(math.Round(pressWS)),
 		NoOfCheckers:          int(math.Round(checkerWS)),
 		TotalManpower:         int(math.Round(totalWS)),
+		UniqueWorkstations:    uniqueWS,
 		MachineWSTotal:        roundTo2(machineWS),
 		ManualWSTotal:         roundTo2(helperWS + pressWS + checkerWS),
 		DirectManpowerWS:      roundTo2(directWS),
@@ -587,11 +910,362 @@ func computeOperationBulletin(
 		BottleneckOperationID: bottleneckOpID,
 		BottleneckDescription: bottleneckDesc,
 		BottleneckCycleTime:   roundTo2(maxCycle),
+		MachineShortageCount:  len(shortages),
+		MachineShortages:      shortages,
+		GovernanceWarnings:    govWarnings,
 		MachinerySummary:      machSummary,
 		ManualSummary:         manualSummary,
 		SectionSummary:        secSummary,
 	}
 	return cleaned, summary
+}
+
+// autoAssignOBRFID applies generic stage-driven RFID tracking modes and sequential
+// NFC (Prep/Sub-Assembly) and UHF (Main Assembly/QC/Packing) reader IDs.
+func autoAssignOBRFID(ops []operationBulletinOp) []operationBulletinOp {
+	out := make([]operationBulletinOp, len(ops))
+	copy(out, ops)
+	nfcSeq := 0
+	uhfSeq := 0
+	sawAssemblyMerge := false
+	for i := range out {
+		op := &out[i]
+		rank := sectionStageRank(op.Section)
+		isChecker := normalizeIEMachineType(op.MachineType) == "CHECKER"
+		op.TrackBundleAlone = false
+		op.TrackBundleWithBundle = false
+		op.TrackSinglePc = false
+		op.TrackValidate = isChecker
+
+		if rank < 30 {
+			nfcSeq++
+			op.ReaderID = fmt.Sprintf("NFC-%d", nfcSeq)
+			if !isChecker {
+				op.TrackBundleAlone = true
+			}
+		} else {
+			uhfSeq++
+			op.ReaderID = fmt.Sprintf("UHF-%d", uhfSeq)
+			if !isChecker {
+				if rank == 30 && !sawAssemblyMerge {
+					op.TrackBundleWithBundle = true
+					sawAssemblyMerge = true
+				} else {
+					op.TrackSinglePc = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+type obBalanceRequest struct {
+	Operations          []operationBulletinOp `json:"operations"`
+	ShiftMinutes        int                   `json:"shift_minutes"`
+	TargetEfficiencyPct float64               `json:"target_efficiency_pct"`
+	Mode                string                `json:"mode"` // target | manpower | roster
+	DesiredDailyOutput  int                   `json:"desired_daily_output"`
+	DesiredManpower     int                   `json:"desired_manpower"`
+	OrderQty            int                   `json:"order_qty"`
+	AvailableDays       int                   `json:"available_days"`
+	LineCount           int                   `json:"line_count"`
+	MinuteCost          float64               `json:"minute_cost"`
+	FOBPrice            float64               `json:"fob_price"`
+	EnableClubbing      *bool                 `json:"enable_clubbing,omitempty"`
+	AutoAssignRFID      *bool                 `json:"auto_assign_rfid,omitempty"`
+}
+
+type obBalanceReport struct {
+	Mode                   string                   `json:"mode"`
+	TargetTaktMinutes      float64                  `json:"target_takt_minutes"`
+	TargetDailyOutput      int                      `json:"target_daily_output"`
+	BeforeBalanceEffPct    float64                  `json:"before_balance_eff_pct"`
+	AfterBalanceEffPct     float64                  `json:"after_balance_eff_pct"`
+	BeforeAchievableTarget int                      `json:"before_achievable_target"`
+	AfterAchievableTarget  int                      `json:"after_achievable_target"`
+	ClubbedWorkstations    int                      `json:"clubbed_workstations"`
+	DeliveryPlan           *obDeliveryFeasibility   `json:"delivery_plan,omitempty"`
+	Operations             []operationBulletinOp    `json:"operations"`
+	Summary                operationBulletinSummary `json:"summary"`
+}
+
+// autoBalanceOperationBulletin is a generic, garment-agnostic IE line-balancing & workstation-clubbing solver.
+// Supports 3 modes: "target" (PO/Target-driven), "manpower" (headcount-driven), and "roster" (machine-inventory-constrained).
+func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[string]int) obBalanceReport {
+	shiftMin := req.ShiftMinutes
+	if shiftMin <= 0 {
+		shiftMin = 480
+	}
+	effPct := req.TargetEfficiencyPct
+	if effPct <= 0 {
+		effPct = 70
+	}
+	effShiftMin := float64(shiftMin) * (effPct / 100.0)
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "target"
+	}
+	clubbing := true
+	if req.EnableClubbing != nil {
+		clubbing = *req.EnableClubbing
+	}
+	assignRFID := true
+	if req.AutoAssignRFID != nil {
+		assignRFID = *req.AutoAssignRFID
+	}
+
+	beforeOps, beforeSum := computeOperationBulletin(req.Operations, shiftMin, effPct, 0, ownedByCanonical)
+	if len(beforeOps) == 0 || beforeSum.TotalSAM <= 0 {
+		return obBalanceReport{
+			Mode:       mode,
+			Operations: beforeOps,
+			Summary:    beforeSum,
+		}
+	}
+
+	// Determine target takt time T (minutes/piece) based on selected mode
+	targetOutput := req.DesiredDailyOutput
+	switch mode {
+	case "manpower":
+		mp := float64(req.DesiredManpower)
+		if mp <= 0 {
+			mp = beforeSum.DirectManpowerWS
+		}
+		if mp < 1 {
+			mp = 1
+		}
+		takt := beforeSum.TotalSAM / mp
+		if takt > 0 {
+			targetOutput = int(math.Round(effShiftMin / takt))
+		}
+	case "roster":
+		// Max daily output achievable without exceeding owned machines on any active machine class
+		machSAM := map[string]float64{}
+		for _, op := range beforeOps {
+			if !isManualMachineType(op.MachineType) && op.SAM > 0 {
+				machSAM[op.MachineType] += op.SAM
+			}
+		}
+		maxOut := 0
+		for mt, sam := range machSAM {
+			owned := lookupOwnedMachineCount(mt, ownedByCanonical)
+			if owned <= 0 || sam <= 0 {
+				continue
+			}
+			capOut := int(math.Floor((float64(owned) * effShiftMin) / sam))
+			if maxOut == 0 || capOut < maxOut {
+				maxOut = capOut
+			}
+		}
+		if maxOut > 0 {
+			targetOutput = maxOut
+		}
+	default: // "target"
+		if targetOutput <= 0 && req.OrderQty > 0 && req.AvailableDays > 0 {
+			lines := req.LineCount
+			if lines <= 0 {
+				lines = 1
+			}
+			// Account for 5-day ramp equivalent loss (1.67 days)
+			effDays := float64(req.AvailableDays) - 1.67
+			if effDays < 1 {
+				effDays = 1
+			}
+			targetOutput = int(math.Ceil(float64(req.OrderQty) / (effDays * float64(lines))))
+		}
+		if targetOutput <= 0 {
+			// Default balanced output matching current total direct manpower
+			if beforeSum.PeakTarget > 0 {
+				targetOutput = beforeSum.PeakTarget
+			} else {
+				targetOutput = 500
+			}
+		}
+	}
+	if targetOutput < 10 {
+		targetOutput = 10
+	}
+	takt := effShiftMin / float64(targetOutput)
+	if takt <= 0.05 {
+		takt = 0.05
+	}
+
+	balanced := make([]operationBulletinOp, len(beforeOps))
+	copy(balanced, beforeOps)
+
+	// Group operations within each section to club compatible sub-takt operations
+	// sharing the same Section + MachineType without crossing CHECKER gates.
+	wsSeq := 0
+	clubbedStations := 0
+	assigned := make([]bool, len(balanced))
+	sectionDirectWS := map[string]float64{}
+
+	for i := 0; i < len(balanced); i++ {
+		if assigned[i] {
+			continue
+		}
+		op := &balanced[i]
+		if op.MachineType == "CHECKER" || op.SAM <= 0 {
+			continue
+		}
+
+		// Try clubbing if enabled and op takes < 85% of takt
+		if clubbing && op.SAM < takt*0.85 {
+			cluster := []int{i}
+			clusterSAM := op.SAM
+			for j := i + 1; j < len(balanced); j++ {
+				if assigned[j] {
+					continue
+				}
+				cand := &balanced[j]
+				if cand.Section != op.Section {
+					break
+				}
+				if cand.MachineType == "CHECKER" {
+					break // never club across a QC inspection gate
+				}
+				if cand.MachineType == op.MachineType && cand.SAM > 0 && cand.SAM < takt*0.85 && (clusterSAM+cand.SAM) <= takt*1.04 {
+					cluster = append(cluster, j)
+					clusterSAM += cand.SAM
+				}
+			}
+			// If single-operator clubbing didn't combine, check if a 2-operator shared cell saves workstations
+			if len(cluster) < 2 {
+				cell := []int{i}
+				cellSAM := op.SAM
+				for j := i + 1; j < len(balanced); j++ {
+					if assigned[j] {
+						continue
+					}
+					cand := &balanced[j]
+					if cand.Section != op.Section || cand.MachineType == "CHECKER" {
+						break
+					}
+					if cand.MachineType == op.MachineType && cand.SAM > 0 && cand.SAM < takt*0.85 && (cellSAM+cand.SAM) <= takt*2.04 {
+						cell = append(cell, j)
+						cellSAM += cand.SAM
+					}
+				}
+				if len(cell) >= 3 && math.Ceil(cellSAM/(takt*1.04)) < float64(len(cell)) {
+					cluster = cell
+					clusterSAM = cellSAM
+				}
+			}
+			wsSeq++
+			wsID := fmt.Sprintf("WS-%02d", wsSeq)
+			if len(cluster) >= 2 {
+				clubbedStations++
+				clusterWS := math.Max(1.0, math.Ceil(clusterSAM/(takt*1.04)))
+				var sumAlloc float64
+				for ci, idx := range cluster {
+					assigned[idx] = true
+					balanced[idx].WorkstationID = wsID
+					if ci == len(cluster)-1 {
+						rem := roundTo2(clusterWS - sumAlloc)
+						if rem < 0.05 {
+							rem = 0.05
+						}
+						balanced[idx].NoOfWS = rem
+					} else {
+						share := roundTo2((balanced[idx].SAM / clusterSAM) * clusterWS)
+						if share < 0.05 {
+							share = 0.05
+						}
+						balanced[idx].NoOfWS = share
+						sumAlloc += share
+					}
+					sectionDirectWS[balanced[idx].Section] += balanced[idx].NoOfWS
+				}
+				continue
+			}
+		}
+
+		// Dedicated workstation allocation (integer or 0.5-step workstations)
+		assigned[i] = true
+		wsSeq++
+		op.WorkstationID = fmt.Sprintf("WS-%02d", wsSeq)
+		rawWS := op.SAM / takt
+		var allocWS float64
+		if rawWS <= 0.52 {
+			allocWS = 0.5
+		} else {
+			// Snap to nearest 0.5 that keeps cycle time <= 1.05 * takt
+			allocWS = math.Ceil((op.SAM/(takt*1.05))*2.0) / 2.0
+			if allocWS < 0.5 {
+				allocWS = 0.5
+			}
+		}
+		op.NoOfWS = roundTo2(allocWS)
+		sectionDirectWS[op.Section] += op.NoOfWS
+	}
+
+	// Allocate proportionate CHECKER stations (1 checker per ~12 direct workstations, min 1.0)
+	for i := range balanced {
+		if balanced[i].MachineType == "CHECKER" {
+			wsSeq++
+			balanced[i].WorkstationID = fmt.Sprintf("QC-%02d", wsSeq)
+			chkWS := math.Max(1.0, math.Round(sectionDirectWS[balanced[i].Section]/12.0))
+			balanced[i].NoOfWS = roundTo2(chkWS)
+			balanced[i].TrackValidate = true
+		}
+	}
+
+	if assignRFID {
+		balanced = autoAssignOBRFID(balanced)
+	}
+
+	afterOps, afterSum := computeOperationBulletin(balanced, shiftMin, effPct, 0, ownedByCanonical)
+	plan := computeDeliveryFeasibility(
+		req.OrderQty, req.AvailableDays, req.LineCount,
+		afterSum.AchievableTarget, afterSum.TotalSAM, effPct,
+		req.MinuteCost, req.FOBPrice,
+	)
+	afterSum.DeliveryPlan = plan
+
+	return obBalanceReport{
+		Mode:                   mode,
+		TargetTaktMinutes:      roundTo2(takt),
+		TargetDailyOutput:      targetOutput,
+		BeforeBalanceEffPct:    beforeSum.LineBalanceEffPct,
+		AfterBalanceEffPct:     afterSum.LineBalanceEffPct,
+		BeforeAchievableTarget: beforeSum.AchievableTarget,
+		AfterAchievableTarget:  afterSum.AchievableTarget,
+		ClubbedWorkstations:    clubbedStations,
+		DeliveryPlan:           plan,
+		Operations:             afterOps,
+		Summary:                afterSum,
+	}
+}
+
+func (s *EdgeServer) handleOperationBulletinBalanceV59(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var req obBalanceRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+		http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	if len(req.Operations) == 0 {
+		http.Error(w, "At least one operation is required to balance", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	owned := map[string]int{}
+	if tx, txErr := s.docTransaction(ctx, tenant); txErr == nil {
+		owned = loadOwnedMachinesRoster(ctx, tx, tenant)
+		_ = tx.Rollback()
+	}
+	report := autoBalanceOperationBulletin(req, owned)
+	docJSON(w, http.StatusOK, report)
 }
 
 func computeBulletinApprovalDigest(rec operationBulletinRecord) string {
@@ -726,6 +1400,10 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				return
 			}
 			ops, sum := computeOperationBulletin(rec.Operations, rec.ShiftMinutes, rec.TargetEfficiencyPct, rec.PlannedTargetPerDay, owned)
+			if rec.PreparedBy != "" && rec.ReviewedBy != "" && strings.EqualFold(rec.PreparedBy, rec.ReviewedBy) {
+				sum.GovernanceWarnings = append(sum.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", rec.PreparedBy, rec.ReviewedBy))
+			}
+			rec.Fabric = sanitizeFabricLabel(rec.Fabric)
 			rec.Operations = ops
 			rec.Summary = sum
 			versions := listOBVersions(ctx, tx, tenant, rec.StyleCode, rec.PONumber)
@@ -792,6 +1470,10 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				return
 			}
 			ops, sum := computeOperationBulletin(rec.Operations, rec.ShiftMinutes, rec.TargetEfficiencyPct, rec.PlannedTargetPerDay, owned)
+			if rec.PreparedBy != "" && rec.ReviewedBy != "" && strings.EqualFold(rec.PreparedBy, rec.ReviewedBy) {
+				sum.GovernanceWarnings = append(sum.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", rec.PreparedBy, rec.ReviewedBy))
+			}
+			rec.Fabric = sanitizeFabricLabel(rec.Fabric)
 			rec.Operations = ops
 			rec.Summary = sum
 			versions := listOBVersions(ctx, tx, tenant, rec.StyleCode, rec.PONumber)
@@ -944,7 +1626,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		return
 	}
 	if req.TargetEfficiencyPct <= 0 {
-		req.TargetEfficiencyPct = 100
+		req.TargetEfficiencyPct = 70
 	}
 	if req.TargetEfficiencyPct > 200 {
 		http.Error(w, "target_efficiency_pct must be between 1 and 200", http.StatusBadRequest)
@@ -953,6 +1635,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	if req.PlannedTargetPerDay < 0 {
 		req.PlannedTargetPerDay = 0
 	}
+	req.Fabric = sanitizeFabricLabel(req.Fabric)
 
 	ops, summary := computeOperationBulletin(req.Operations, req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay, owned)
 	opsJSON, _ := json.Marshal(ops)
@@ -1100,6 +1783,9 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	if qErr != nil {
 		http.Error(w, "Failed to reload saved bulletin", http.StatusServiceUnavailable)
 		return
+	}
+	if saved.PreparedBy != "" && saved.ReviewedBy != "" && strings.EqualFold(saved.PreparedBy, saved.ReviewedBy) {
+		saved.Summary.GovernanceWarnings = append(saved.Summary.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", saved.PreparedBy, saved.ReviewedBy))
 	}
 	versions := listOBVersions(ctx, tx, tenant, saved.StyleCode, saved.PONumber)
 	if err = tx.Commit(); err != nil {

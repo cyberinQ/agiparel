@@ -148,15 +148,22 @@ type buyerReconciliationFlag struct {
 }
 
 type buyerPreOBHint struct {
-	Section       string `json:"section,omitempty"`
-	OperationCode string `json:"operation_code"`
-	OperationName string `json:"operation_name"`
-	MachineClass  string `json:"machine_class"`
-	MachineType   string `json:"machine_type,omitempty"`
-	Frequency     int    `json:"frequency,omitempty"`
-	SkillGrade    string `json:"skill_grade"`
-	DefaultSAM    string `json:"default_sam,omitempty"`
-	SourceNote    string `json:"source_note"`
+	Section               string `json:"section,omitempty"`
+	OperationCode         string `json:"operation_code"`
+	OperationName         string `json:"operation_name"`
+	MachineClass          string `json:"machine_class"`
+	MachineType           string `json:"machine_type,omitempty"`
+	Frequency             int    `json:"frequency,omitempty"`
+	ReaderID              string `json:"reader_id,omitempty"`
+	SkillGrade            string `json:"skill_grade"`
+	DefaultSAM            string `json:"default_sam,omitempty"`
+	TrackBundleAlone      bool   `json:"track_bundle_alone,omitempty"`
+	TrackBundleWithBundle bool   `json:"track_bundle_with_bundle,omitempty"`
+	TrackSinglePc         bool   `json:"track_single_pc,omitempty"`
+	TrackValidate         bool   `json:"track_validate,omitempty"`
+	FeatureSlot           string `json:"feature_slot,omitempty"`
+	CTQNote               string `json:"ctq_note,omitempty"`
+	SourceNote            string `json:"source_note"`
 }
 type buyerOrderOption struct {
 	PONumber    string             `json:"po_number"`
@@ -1255,8 +1262,16 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			issues = append(issues, "A source was only partially extracted; manual verification is essential")
 		}
 		suppliers, supplierBySKU := intake.ListBuyerSuppliers(ctx, tx, tenant)
+		// Generically backfill garment ItemDesc from Tech Pack Summary when PO omits it
+		if bomDesc := extractFirstMatch(joinSegmentText(bom.Segments), `(?im)Description\s*:[ \t]*([^\n]{3,120})`, `(?im)STYLE\s+DESC(?:RIPTION)?\s*:[ \t]*([^\n]{3,120})`); bomDesc != "" {
+			for i := range opts {
+				if opts[i].Details != nil && strings.TrimSpace(opts[i].Details.ItemDesc) == "" {
+					opts[i].Details.ItemDesc = strings.TrimSpace(bomDesc)
+				}
+			}
+		}
 		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
-		preOBHints := buildBuyerPreOBHints(ctx, tx, tenant, bom)
+		preOBHints, obSpecProfile := buildBuyerPreOBHintsWithProfile(ctx, tx, tenant, opts, techHints, po, bom)
 		canViewCosts := isCEOOrApprover(r)
 		if !canViewCosts {
 			redactBuyerReviewCosts(opts, techHints, existingDrafts)
@@ -1286,6 +1301,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			"techpack_bom_coverage":   techCoverage,
 			"reconciliation_flags":    reconcileFlags,
 			"pre_ob_hints":            preOBHints,
+			"ob_spec_profile":         obSpecProfile,
 			"drawings":                drawings,
 			"existing_drafts":         existingDrafts,
 			"issues":                  issues,
@@ -1533,6 +1549,7 @@ func detectPrepackSummaryPDFOrder(segments []buyerEvidence) (*buyerOrderOption, 
 		CustomerPONo:    poNum,
 		ProjectNo:       styleCode,
 		BuyerStyleNo:    styleCode,
+		ItemDesc:        extractFirstMatch(text, `(?im)ITEM\s+DESC(?:RIPTION)?\s*:[ \t]*([^\n]+)`, `(?im)STYLE\s+DESC(?:RIPTION)?\s*:[ \t]*([^\n]+)`, `(?im)Description\s*:[ \t]*([^\n]+)`),
 		MaterialNo:      extractFirstMatch(text, `(?im)FABRIC\s+REFERENCE\s+NO\s*:[ \t]*([A-Za-z0-9_-]+)`),
 		SupplierNo:      extractFirstMatch(text, `(?im)Supplier\s*:[ \t]*([A-Za-z0-9_-]+)`),
 		Customer:        extractFirstMatch(text, `(?im)(?:CUSTOMER|BUYER|BILL\s+TO|SOLD\s+TO)\s*:[ \t]*([A-Z0-9][A-Z0-9 .,'&-]{2,60})`, `(?im)^\s*([A-Z][A-Z0-9 .,'&-]{2,45}(?:LLC|INC\.?|LTD\.?|CORP\.?))(?:\s{2,}|$)`),
@@ -1810,9 +1827,38 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 	return flags
 }
 
+// buildBuyerPreOBHints keeps backward compatibility for callers with only bom source.
 func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom buyerSource) []buyerPreOBHint {
-	hints := []buyerPreOBHint{}
-	if tx != nil {
+	hints, _ := buildBuyerPreOBHintsWithProfile(ctx, tx, tenant, nil, nil, buyerSource{}, bom)
+	return hints
+}
+
+// buildBuyerPreOBHintsWithProfile runs the generic 3-Layer Master Operation Library &
+// Slot-Based Tech Pack -> OB Synthesis Engine (v61):
+//  1. Extracts a style-agnostic GarmentSpecProfile (family, fabric factor, mutually-exclusive slots, BOM counts, size rules, CTQ).
+//  2. Loads the tenant-owned Master Operation Library (ob_master_operations_v61).
+//  3. Deterministically synthesizes zero-duplicate, stage-ordered ops with auto-RFID & CTQ checkpoints.
+//  4. Preserves legacy Ch 01 custom RATE ops ONLY when garment family is GENERIC (unknown),
+//     preventing generic/denim rate-master rows from colliding with classified garments.
+func buildBuyerPreOBHintsWithProfile(
+	ctx context.Context,
+	tx *sql.Tx,
+	tenant string,
+	opts []buyerOrderOption,
+	techHints []buyerBOMHint,
+	po, bom buyerSource,
+) ([]buyerPreOBHint, garmentSpecProfile) {
+	profile := extractGarmentSpecProfile(opts, techHints, po, bom)
+	catalog := loadTenantMasterOperations(ctx, tx, tenant)
+	hints := synthesizeOBFromSpecProfile(catalog, &profile)
+
+	// For unclassified generic styles without a specific garment family match, also include
+	// published Ch 01 OB Rate Master entries that don't duplicate existing codes.
+	if profile.GarmentFamily == "GENERIC" && tx != nil {
+		seenOp := map[string]bool{}
+		for _, h := range hints {
+			seenOp[h.OperationCode] = true
+		}
 		if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_pre_ob_refs`); spErr == nil {
 			rows, err := tx.QueryContext(ctx, `
 				SELECT DISTINCT ON (entity_key) entity_key, attributes
@@ -1827,16 +1873,19 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 						var attrs map[string]string
 						if json.Unmarshal(raw, &attrs) == nil {
 							sam := extractFirstMatch(attrs["unit_note"], `(?i)SAM\s+([0-9]+(?:\.[0-9]+)?)`)
-							if sam != "" {
+							code := strings.SplitN(key, " ", 2)[0]
+							if sam != "" && !seenOp[code] {
+								seenOp[code] = true
 								hints = append(hints, buyerPreOBHint{
 									Section:       "Assembly",
-									OperationCode: strings.SplitN(key, " ", 2)[0],
+									OperationCode: code,
 									OperationName: attrs["cost_type"],
 									MachineClass:  "SINGLE_NEEDLE_LOCKSTITCH",
 									MachineType:   "SNLS",
 									Frequency:     1,
 									SkillGrade:    "B",
 									DefaultSAM:    sam,
+									TrackSinglePc: true,
 									SourceNote:    "Published Ch 01 OB Rate Master",
 								})
 							}
@@ -1851,45 +1900,7 @@ func buildBuyerPreOBHints(ctx context.Context, tx *sql.Tx, tenant string, bom bu
 		}
 	}
 
-	// Machine classes aligned to machine_roster.canonical_class values
-	bomText := strings.ToUpper(joinSegmentText(bom.Segments))
-	rules := []struct {
-		needle, section, code, name, machine, ieType, grade, sam string
-		freq                                                     int
-	}{
-		{"FUSIBLE", "Waist Band Section", "OP-FUSE", "Waistband, Fly & Loop Fusing", "FUSING_PRESS", "FUSING", "B", "0.45", 1},
-		{"WELT", "Back Section", "OP-WELT", "Back Welt Pocket Set & Stitch", "SINGLE_NEEDLE_LOCKSTITCH", "APW", "A", "1.45", 2},
-		{"ZIPPER", "Front Section", "OP-FLY", "J-Stitch Fly & Zipper Attachment", "SINGLE_NEEDLE_LOCKSTITCH", "SNLS", "A", "1.20", 1},
-		{"CHAINSTITCH", "Waist Band Section", "OP-WB", "Stretch Waistband Attach", "SINGLE_NEEDLE_LOCKSTITCH", "DNCS", "A", "1.35", 1},
-		{"OVERLOCK", "Assembly", "OP-OLK", "Side Seam, Inseam & Rise Overlock", "OVERLOCK_4_THREAD", "5T O/L", "B", "1.10", 2},
-		{"SERGE", "Back Section", "OP-SRG", "Seam Serge & Open Press Prep", "OVERLOCK_4_THREAD", "3T O/L", "B", "0.95", 2},
-		{"BLINDSTITCH", "Assembly", "OP-HEM", "Bottom Hem Blindstitch", "FLATLOCK_INTERLOCK", "BLIND STITCH", "B", "0.75", 2},
-		{"BARTACK", "Assembly", "OP-BTK", "Pocket, Fly & Belt Loop Bartacks", "BARTACK", "BARTACK", "B", "0.85", 7},
-		{"BUTTONHOLE", "Assembly", "OP-BH", "Keyhole Buttonhole", "BUTTONHOLE_INDEXER", "KEY HOLE", "B", "0.35", 1},
-		{"BUTTON", "Assembly", "OP-BTN", "X-Lock Button Sew", "BUTTON_SEWER", "BUTTON STITCH", "B", "0.35", 1},
-		{"PRESS", "Finishing & Packing", "OP-PRS", "Final Crease & Steam Press", "GRAVITY_STEAM_PRESS", "I-TABLE", "B", "0.90", 1},
-	}
-	seenOp := map[string]bool{}
-	for _, h := range hints {
-		seenOp[h.OperationCode] = true
-	}
-	for _, r := range rules {
-		if strings.Contains(bomText, r.needle) && !seenOp[r.code] {
-			seenOp[r.code] = true
-			hints = append(hints, buyerPreOBHint{
-				Section:       r.section,
-				OperationCode: r.code,
-				OperationName: r.name,
-				MachineClass:  r.machine,
-				MachineType:   r.ieType,
-				Frequency:     r.freq,
-				SkillGrade:    r.grade,
-				DefaultSAM:    r.sam,
-				SourceNote:    "Detected in Tech Pack construction spec (verify with IE)",
-			})
-		}
-	}
-	return hints
+	return hints, profile
 }
 
 var redactPriceTokenRe = regexp.MustCompile(`(?i)(?:[\$€£]\s*[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?(?:\s*/\s*[A-Za-z]+)?)`)
