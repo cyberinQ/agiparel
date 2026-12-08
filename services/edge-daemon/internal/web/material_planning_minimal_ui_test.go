@@ -16,7 +16,7 @@ func TestMaterialPlanningMinimalEvidenceAwareUI(t *testing.T) {
 		`data-ag-phase="material"`, `data-ag-simple-header="true"`,
 		`src="/static/workspace_nav.js"`, `src="/static/portal.js"`,
 		`id="aggie-open"`, `id="aggie-chat"`,
-		`03 · PLAN MATERIAL`, `Plan your materials.`, `id="intake"`,
+		`MODULE 03 · LEGACY EXCEL SANDBOX`, `Material Scenario Sandbox`, `id="intake"`,
 		`id="need-state"`, `id="have-state"`, `id="short-state"`,
 		`id="material-lines"`, `id="scenario-form"`, `id="stock"`, `id="prices"`,
 		`id="preview"`, `id="stage"`, `id="results"`, `id="candidates"`,

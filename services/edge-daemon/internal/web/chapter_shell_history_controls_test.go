@@ -25,8 +25,8 @@ func TestSharedChapterSequenceNavigation(t *testing.T) {
 	matches := chapterPattern.FindAllStringSubmatch(js, -1)
 	tilePattern := regexp.MustCompile(`class="phase phase-\d\d" href="([^"]+)"`)
 	tiles := tilePattern.FindAllStringSubmatch(string(home), -1)
-	if len(matches) != 10 || len(tiles) != 10 {
-		t.Fatalf("expected ten chapters in both JS and Home, got %d and %d", len(matches), len(tiles))
+	if len(matches) != 9 || len(tiles) != 9 {
+		t.Fatalf("expected nine modules in both JS and Home, got %d and %d", len(matches), len(tiles))
 	}
 	for i := range matches {
 		if matches[i][1] != tiles[i][1] {

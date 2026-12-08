@@ -2,14 +2,16 @@
 // Add one accessible, collapsible worker guide to each protected AGIPAREL chapter.
 (() => {
   'use strict';
-  const chapterByPath = Object.freeze({
-    '/factory-setup': 1, '/buyer-review': 2, '/material-planning': 3,
-    '/stores': 4, '/cutting': 5, '/sewing': 6, '/quality': 7,
-    '/packing': 8, '/intelligence': 9, '/documents': 10,
-    '/order-intake': 2, '/cutting/sop2': 5
+  // Map route -> [displayModuleNumber (01..09), backendManualChapterNumber (1..10)]
+  const moduleByPath = Object.freeze({
+    '/factory-setup': [1, 1], '/buyer-review': [2, 2], '/material-planning': [3, 3],
+    '/stores': [3, 4], '/cutting': [4, 5], '/sewing': [5, 6], '/quality': [6, 7],
+    '/packing': [7, 8], '/intelligence': [8, 9], '/documents': [9, 10],
+    '/order-intake': [2, 2], '/cutting/sop2': [4, 5]
   });
-  const number = chapterByPath[location.pathname];
-  if (!number) return;
+  const entry = moduleByPath[location.pathname];
+  if (!entry) return;
+  const [displayNum, number] = entry;
   // Some older chapters had no chat interface. Create it before portal.js loads.
   // The existing portal.js owns the conversation and uses same-origin requests.
   if (!document.getElementById('aggie-open')) {
@@ -54,7 +56,7 @@
   guide.id = 'ag-worker-help';
   guide.className = 'ag-worker-help';
   const heading = document.createElement('summary');
-  heading.textContent = `Chapter ${String(number).padStart(2, '0')} · Show simple worker instructions`;
+  heading.textContent = `Module ${String(displayNum).padStart(2, '0')} · Show simple worker instructions`;
   const body = document.createElement('div');
   body.className = 'ag-worker-help-body';
   const intro = main.querySelector(':scope > .intro, :scope > .welcome, :scope > section:first-child');
@@ -89,20 +91,20 @@
     const actions = el('div', '', 'ag-worker-help-actions');
     const ask = document.getElementById('aggie-open');
     if (ask) {
-      const helpButton = el('button', 'Ask Aggie about this chapter');
+      const helpButton = el('button', 'Ask Aggie about this module');
       helpButton.type = 'button';
       helpButton.addEventListener('click', () => {
         const input = document.getElementById('aggie-input');
         ask.click();
         if (input && !input.value.trim()) {
-          input.value = `Help me with Chapter ${String(number).padStart(2, '0')} — ${chapter.title}.`;
+          input.value = `Help me with Module ${String(displayNum).padStart(2, '0')} — ${chapter.title}.`;
           input.dispatchEvent(new Event('input', {bubbles:true}));
           input.focus();
         }
       });
       actions.append(helpButton);
     }
-    const all = el('a', 'See the 10 chapters');
+    const all = el('a', 'See all 9 modules');
     all.href = '/';
     actions.append(all);
     body.append(actions);

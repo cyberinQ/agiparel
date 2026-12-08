@@ -3,13 +3,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>Agiparel · Fabric store</title>
+<title>Agiparel · Module 03 · Materials &amp; Stores</title>
 <link rel="stylesheet" href="/static/ux_unified.css">
 
 <link rel="stylesheet" href="/static/stores.css">
 <script src="/static/workspace_nav.js" defer></script>
 <script src="/static/portal.js" defer></script>
 <script src="/static/stores.js" defer></script>
+<script src="/static/stores_control_tower.js" defer></script>
 <script src="/static/stores_roll_sheet.js" defer></script>
 <script src="/static/stores_reconciliation.js" defer></script>
 <script src="/static/stores_admission.js" defer></script>
@@ -22,7 +23,7 @@
 <body data-ag-workflow="simple" data-ag-phase="stores" data-ag-simple-header="true">
 
 <main>
-<section class="intro"><span class="chapter-label">FABRIC STORE</span><h1>Roll Inspection &amp; Pools</h1><p>100% shell roll check, 4-point defect score, and relaxation timer.</p><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></section>
+<section class="intro"><span class="chapter-label">MODULE 03 · MATERIALS &amp; STORES</span><h1>Unified Fabric &amp; Trim Control Tower</h1><p>Live inventory balance across Fabric &amp; all Trims, Buyer-Supplied stock, Awaited ETA orders, real-time OB Soft/Hard locks, and 4-point roll inspection.</p><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></section>
 <section class="store-snapshot" aria-label="Fabric summary">
  <div><span>Rolls shown</span><strong id="observed">—</strong></div>
  <div><span>Reported pass (shown)</span><strong id="passed">—</strong></div>
@@ -30,12 +31,180 @@
 </section>
 <p class="store-count-note" id="roll-count-note" role="status">Loading observed roll coverage…</p>
 <p class="safety-note"><strong>Checks are not stock approval.</strong> A reported PASS does not create available stock. Stock entry requires two separate external-IdP signatures before a new roll enters the stock ledger.</p>
-<nav class="store-tabs" aria-label="Fabric store workspaces" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;">
+<nav class="store-tabs" aria-label="Materials and stores workspaces" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;">
   <button type="button" class="store-tab-btn active" data-store-tab="all">All Workspaces</button>
-  <button type="button" class="store-tab-btn" data-store-tab="inspect">1. Roll Check &amp; Register</button>
-  <button type="button" class="store-tab-btn" data-store-tab="picks">2. Order Pick Proposals</button>
-  <button type="button" class="store-tab-btn" data-store-tab="checks">3. Reconciliation &amp; Stock Book</button>
+  <button type="button" class="store-tab-btn" data-store-tab="control-tower">1. Live Inventory &amp; ETA (Fabric + Trims)</button>
+  <button type="button" class="store-tab-btn" data-store-tab="ob-locks">2. OB Soft/Hard Locks &amp; Capacity</button>
+  <button type="button" class="store-tab-btn" data-store-tab="inspect">3. Fabric Roll Check &amp; 4-Pt QC</button>
+  <button type="button" class="store-tab-btn" data-store-tab="picks">4. Order Pick Proposals</button>
+  <button type="button" class="store-tab-btn" data-store-tab="checks">5. Reconciliation &amp; Stock Book</button>
 </nav>
+
+<!-- UNIFIED CONTROL TOWER TAB 1: LIVE FABRIC + TRIM BALANCE SHEET & AWAITED ETA -->
+<section class="panel ct-panel" id="stores-control-tower-panel" aria-label="Unified Fabric and Trim Inventory Control Tower" style="margin-bottom:18px;">
+  <div class="section-head">
+    <div>
+      <span class="eyebrow">UNIFIED INVENTORY · FABRIC + ALL TRIMS + BUYER-SUPPLIED + ETA</span>
+      <h2>Live Store Balance Sheet (On-Hand · Locked · Free Excess · Awaited)</h2>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <button type="button" id="ct-refresh-btn" class="refresh">Refresh Live Ledger</button>
+      <a href="/operation-bulletin" class="refresh" style="text-decoration:none;">Open OB Bulletin ↗</a>
+      <a href="/rfid-tags" class="refresh" style="text-decoration:none;">RFID Pool ↗</a>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0;">
+    <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;"><small style="color:#64748b;display:block;font-weight:700;">TOTAL SKUS</small><strong id="ct-kpi-skus" style="font-size:18px;">0</strong></div>
+    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;"><small style="color:#166534;display:block;font-weight:700;">ACTIVE OB LOCKS</small><strong id="ct-kpi-locks" style="font-size:18px;">0</strong></div>
+    <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;"><small style="color:#991b1b;display:block;font-weight:700;">SHORTAGES / LATE ETA</small><strong id="ct-kpi-short" style="font-size:18px;">0</strong></div>
+    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;"><small style="color:#1e40af;display:block;font-weight:700;">AWAITED SUPPLIER POS</small><strong id="ct-kpi-pos" style="font-size:18px;">0</strong></div>
+    <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:8px 10px;"><small style="color:#5b21b6;display:block;font-weight:700;">BUYER-SUPPLIED SKUS</small><strong id="ct-kpi-buyer" style="font-size:18px;">0</strong></div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;">
+    <input type="search" id="ct-search" placeholder="Search SKU, name, category, or HS code…" style="flex:1;min-width:190px;margin:0;">
+    <select id="ct-cat-filter" style="width:auto;margin:0;">
+      <option value="ALL">All Categories (Fabric + Trims)</option>
+      <option value="FABRIC">Fabric</option>
+      <option value="INTERLINING">Interlining / Fusible</option>
+      <option value="BUTTON">Buttons</option>
+      <option value="ZIPPER">Zippers</option>
+      <option value="THREAD">Thread</option>
+      <option value="LABEL_TAG">Labels &amp; Tags</option>
+      <option value="ELASTIC_TAPE">Elastic &amp; Tape</option>
+      <option value="HARDWARE">Hardware (Snaps/Rivets)</option>
+      <option value="PACKAGING">Packaging (Cartons/Poly)</option>
+      <option value="OTHER">Other</option>
+    </select>
+    <select id="ct-own-filter" style="width:auto;margin:0;">
+      <option value="ALL">All Ownership</option>
+      <option value="FACTORY_OWNED">Factory Owned</option>
+      <option value="BUYER_SUPPLIED">Buyer-Supplied (FOC / On-Loan)</option>
+    </select>
+  </div>
+  <p id="ct-status-msg" class="message" role="status" aria-live="polite" style="margin:6px 0;"></p>
+  <div style="overflow-x:auto;">
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+      <thead>
+        <tr>
+          <th style="text-align:left;">SKU / Category</th>
+          <th style="text-align:right;">Usable On-Hand</th>
+          <th style="text-align:right;">Hard-Locked</th>
+          <th style="text-align:right;">Soft-Locked</th>
+          <th style="text-align:right;">Free / Excess</th>
+          <th style="text-align:left;">OB Breakdown</th>
+          <th style="text-align:left;">Awaited / ETA</th>
+          <th style="text-align:left;">Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="ct-inv-tbody"></tbody>
+    </table>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:16px;">
+    <form id="ct-lot-form" style="border:1px solid #cbd5e1;border-radius:8px;padding:12px;background:#f8fafc;">
+      <h3 style="margin:0 0 8px;font-size:14px;">+ Receive Fabric / Trim Lot (RFID Optional)</h3>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+        <label style="font-size:11px;">SKU Code<input id="ct-lot-sku" placeholder="FAB-TWILL-BLK / BTN-4H" required></label>
+        <label style="font-size:11px;">Material Name<input id="ct-lot-name" placeholder="Stretch Twill / 4-Hole Horn Button"></label>
+        <label style="font-size:11px;">Category<select id="ct-lot-cat"><option value="FABRIC">Fabric</option><option value="BUTTON">Buttons</option><option value="ZIPPER">Zippers</option><option value="THREAD">Thread</option><option value="INTERLINING">Interlining</option><option value="LABEL_TAG">Labels/Tags</option><option value="ELASTIC_TAPE">Elastic/Tape</option><option value="HARDWARE">Hardware</option><option value="PACKAGING">Packaging</option><option value="OTHER">Other</option></select></label>
+        <label style="font-size:11px;">Lot / Roll / Carton #<input id="ct-lot-code" placeholder="Auto if blank"></label>
+        <label style="font-size:11px;">Vendor / Mill<input id="ct-lot-vendor" placeholder="Vendor Name"></label>
+        <label style="font-size:11px;">Qty Received<input id="ct-lot-qty" type="number" step="0.01" min="0.01" required></label>
+        <label style="font-size:11px;">UOM<input id="ct-lot-uom" value="m" placeholder="m / pcs / cones / cartons"></label>
+        <label style="font-size:11px;">Unit Cost &amp; Currency<div style="display:flex;gap:4px;"><input id="ct-lot-cost" type="number" step="0.001" placeholder="2.10" style="flex:1;"><input id="ct-lot-curr" value="USD" style="width:54px;"></div></label>
+        <label style="font-size:11px;">FX Rate → USD<input id="ct-lot-fx" type="number" step="0.0001" value="1"></label>
+        <label style="font-size:11px;">Ownership<select id="ct-lot-own"><option value="FACTORY_OWNED">Factory Owned</option><option value="BUYER_SUPPLIED_FOC">Buyer-Supplied (FOC / CMT)</option><option value="BUYER_ON_LOAN">Buyer On-Loan</option><option value="CONSIGNMENT">Consignment</option></select></label>
+        <label style="font-size:11px;">Owner Buyer (if FOC/Loan)<input id="ct-lot-buyer" placeholder="e.g. Perry Ellis"></label>
+        <label style="font-size:11px;">Customs Value ($)<input id="ct-lot-customs" type="number" step="0.01" placeholder="0.00"></label>
+        <label style="font-size:11px;">Tracking Mode<select id="ct-lot-track"><option value="MANUAL_COUNT">Manual Count (No RFID)</option><option value="RFID_TAGGED">RFID Tagged (Reusable EPC)</option></select></label>
+        <label style="font-size:11px;">RFID EPC (optional)<input id="ct-lot-epc" placeholder="Leave blank for Manual Count"></label>
+        <label style="font-size:11px;">Shade Band / COO<div style="display:flex;gap:4px;"><input id="ct-lot-shade" placeholder="SHADE-A" style="flex:1;"><input id="ct-lot-coo" placeholder="COO" style="width:68px;"></div></label>
+        <label style="font-size:11px;">QC Status &amp; Bin<div style="display:flex;gap:4px;"><select id="ct-lot-qc" style="flex:1;"><option value="ACCEPTED">ACCEPTED</option><option value="PENDING_QC">PENDING_QC</option><option value="CONDITIONAL_PASS">CONDITIONAL</option><option value="QUARANTINED">QUARANTINED</option></select><input id="ct-lot-bin" value="MAIN-STORE" style="width:82px;"></div></label>
+      </div>
+      <button type="submit" style="margin-top:8px;">Receive Lot into Store</button>
+    </form>
+
+    <form id="ct-po-form" style="border:1px solid #cbd5e1;border-radius:8px;padding:12px;background:#f8fafc;">
+      <h3 style="margin:0 0 8px;font-size:14px;">+ Log Awaited / Ordered Supplier Shipment (ETA)</h3>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+        <label style="font-size:11px;">Supplier PO #<input id="ct-po-no" placeholder="SPO-2026-01" required></label>
+        <label style="font-size:11px;">Supplier / Vendor<input id="ct-po-vendor" placeholder="Mill / Trim Vendor" required></label>
+        <label style="font-size:11px;">SKU Code<input id="ct-po-sku" placeholder="FAB-TWILL-BLK / ZIP-YKK" required></label>
+        <label style="font-size:11px;">Category<select id="ct-po-cat"><option value="FABRIC">Fabric</option><option value="BUTTON">Buttons</option><option value="ZIPPER">Zippers</option><option value="THREAD">Thread</option><option value="INTERLINING">Interlining</option><option value="LABEL_TAG">Labels/Tags</option><option value="PACKAGING">Packaging</option><option value="OTHER">Other</option></select></label>
+        <label style="font-size:11px;">Ordered Qty<input id="ct-po-qty" type="number" step="0.01" min="0.01" required></label>
+        <label style="font-size:11px;">UOM<input id="ct-po-uom" value="m"></label>
+        <label style="font-size:11px;">Unit Cost &amp; Currency<div style="display:flex;gap:4px;"><input id="ct-po-cost" type="number" step="0.001" placeholder="2.10" style="flex:1;"><input id="ct-po-curr" value="USD" style="width:54px;"></div></label>
+        <label style="font-size:11px;">FX Rate → USD<input id="ct-po-fx" type="number" step="0.0001" value="1"></label>
+        <label style="font-size:11px;">ETA Date<input id="ct-po-eta" type="date"></label>
+        <label style="font-size:11px;">Status<select id="ct-po-status"><option value="ORDERED">ORDERED</option><option value="IN_TRANSIT">IN_TRANSIT</option><option value="DELAYED">DELAYED</option></select></label>
+        <label style="font-size:11px;">Ownership<select id="ct-po-own"><option value="FACTORY_OWNED">Factory Owned</option><option value="BUYER_SUPPLIED_FOC">Buyer-Supplied (FOC)</option><option value="BUYER_ON_LOAN">Buyer On-Loan</option></select></label>
+        <label style="font-size:11px;">Linked OB<select id="ct-po-bulletin"><option value="">Optional: Link to OB…</option></select></label>
+      </div>
+      <button type="submit" style="margin-top:8px;">Save Awaited Order (ETA)</button>
+    </form>
+  </div>
+
+  <details style="margin-top:14px;" open>
+    <summary style="font-weight:700;cursor:pointer;">Awaited / In-Transit Supplier Orders (ETA)</summary>
+    <div style="overflow-x:auto;margin-top:8px;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th>Supplier PO</th><th>Supplier</th><th>SKU (Ownership)</th><th style="text-align:right;">Ordered</th><th style="text-align:right;">Received / Pending</th><th>ETA</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody id="ct-po-tbody"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <details style="margin-top:12px;">
+    <summary style="font-weight:700;cursor:pointer;color:#5b21b6;">Buyer-Supplied Material Segregation (FOC / On-Loan / Work Orders)</summary>
+    <div style="overflow-x:auto;margin-top:8px;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th>Ownership</th><th>Buyer</th><th>SKU</th><th style="text-align:right;">Received</th><th style="text-align:right;">Consumed / Remaining</th><th style="text-align:right;">Declared Customs ($)</th></tr></thead>
+        <tbody id="ct-buyer-tbody"></tbody>
+      </table>
+    </div>
+  </details>
+</section>
+
+<!-- UNIFIED CONTROL TOWER TAB 2: OB SOFT/HARD LOCKS & CAPACITY POOLS -->
+<section class="panel ob-locks-panel" id="stores-ob-locks-panel" aria-label="OB Resource Locks and Capacity Pools" style="margin-bottom:18px;">
+  <div class="section-head">
+    <div>
+      <span class="eyebrow">REAL-TIME RESOURCE LOCKING · SOFT-LOCK (PRE-APPROVED OB) → HARD-LOCK (APPROVED OB)</span>
+      <h2>OB Material, Machine &amp; Skill Commitments</h2>
+    </div>
+  </div>
+  <form id="ct-lock-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:12px;">
+    <label style="font-size:11px;min-width:210px;">Operation Bulletin<select id="ct-lock-bulletin" required><option value="">Select Operation Bulletin…</option></select></label>
+    <label style="font-size:11px;">From<input id="ct-lock-from" type="date"></label>
+    <label style="font-size:11px;">To<input id="ct-lock-to" type="date"></label>
+    <label style="font-size:11px;">Lock Material SKU (optional)<input id="ct-lock-sku" placeholder="FAB-TWILL-BLK"></label>
+    <label style="font-size:11px;">Label<input id="ct-lock-label" placeholder="Shell Fabric"></label>
+    <label style="font-size:11px;width:90px;">Net Qty<input id="ct-lock-qty" type="number" step="0.1" placeholder="1200"></label>
+    <label style="font-size:11px;width:62px;">UOM<input id="ct-lock-uom" value="m"></label>
+    <label style="font-size:11px;width:68px;">Waste %<input id="ct-lock-waste" type="number" step="0.5" value="3"></label>
+    <button type="submit">Sync / Lock OB Resources</button>
+  </form>
+
+  <div id="ct-ob-commitments-list"></div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:12px;">
+    <div>
+      <h3 style="margin:0 0 6px;font-size:13px;">Machine Pool (Owned · Hard-Locked · Soft-Locked · Free)</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th>Machine</th><th style="text-align:right;">Owned</th><th style="text-align:right;">Hard</th><th style="text-align:right;">Soft</th><th style="text-align:right;">Free</th><th>OBs</th></tr></thead>
+        <tbody id="ct-mach-pool-tbody"></tbody>
+      </table>
+    </div>
+    <div>
+      <h3 style="margin:0 0 6px;font-size:13px;">Workforce &amp; Skill Pool (Available · Hard-Locked · Soft-Locked · Free)</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th>Skill / Role</th><th style="text-align:right;">Avail.</th><th style="text-align:right;">Hard</th><th style="text-align:right;">Soft</th><th style="text-align:right;">Free</th><th>OBs</th></tr></thead>
+        <tbody id="ct-skill-pool-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
 <div class="work-grid">
 <section class="panel" aria-labelledby="roll-form-title"><div class="section-head"><div><span class="eyebrow">STEP 1</span><h2 id="roll-form-title">Check a fabric roll</h2></div><a href="/documents">Upload roll papers ↗</a></div>
 <p class="sub">Measure the roll and record its details. For a second check, select an existing roll. Changes preserve the earlier observation.</p>

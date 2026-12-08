@@ -48,7 +48,7 @@ func TestPublicHomeShowsWorkAreasNotInventedOrders(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(html)
-	for _, route := range []string{"/factory-setup", "/documents", "/buyer-review", "/material-planning", "/stores", "/cutting", "/sewing", "/quality", "/packing", "/intelligence"} {
+	for _, route := range []string{"/factory-setup", "/documents", "/buyer-review", "/stores", "/cutting", "/sewing", "/quality", "/packing", "/intelligence"} {
 		if !strings.Contains(page, `href="`+route+`"`) {
 			t.Errorf("home missing %s", route)
 		}
@@ -67,7 +67,7 @@ func TestPublicHomeShowsWorkAreasNotInventedOrders(t *testing.T) {
 	if !strings.Contains(page, "ONE FACTORY. ONE CLEAR WORKFLOW.") || !strings.Contains(page, "Every garment<br><em>tells a story.</em>") || !strings.Contains(page, "WORKSPACES &amp; FLOOR STATIONS") || !strings.Contains(page, "Empowered by CyberinQ.") {
 		t.Error("home must contain the requested heading, chapters label and footer")
 	}
-	ordered := []string{"/factory-setup", "/buyer-review", "/material-planning", "/stores", "/cutting", "/sewing", "/quality", "/packing", "/intelligence", "/documents"}
+	ordered := []string{"/factory-setup", "/buyer-review", "/stores", "/cutting", "/sewing", "/quality", "/packing", "/intelligence", "/documents"}
 	previous := -1
 	for _, route := range ordered {
 		pos := strings.Index(page, `href="`+route+`"`)

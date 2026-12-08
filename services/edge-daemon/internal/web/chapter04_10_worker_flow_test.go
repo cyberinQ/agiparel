@@ -13,12 +13,12 @@ func TestRemainingChaptersUseProgressiveWorkerFlow(t *testing.T) {
 		file, phase, chapter string
 		critical             []string
 	}{
-		{"stores.html", "stores", "FABRIC STORE", []string{"passport-form", "roll-list", "pick-form", "reconciliation-form", "admission-queue", "secure-reservations"}},
-		{"cutting_view.html", "cutting", "05 · CUTTING", []string{"cut-form", "cut-register", "cut-bundles", "spread-form", "cut-release-evidence", "cut-source-facts"}},
-		{"sewing_execution.html", "sewing", "06 · SEWING", []string{"lay", "group", "op", "scanButtons", "claim", "complete", "cycles", "feedback"}},
-		{"quality_execution.html", "quality", "07 · QUALITY", []string{"serial", "pass", "fail", "repair", "repass", "refail", "finish", "bind", "units"}},
-		{"packing_execution.html", "packing", "08 · PACKING", []string{"serial", "carton", "manifest", "cartons", "manifests", "feedback"}},
-		{"factory_intelligence.html", "reports", "09 · FACTORY REPORT", []string{"lay", "timezone", "refresh", "capture", "stages", "residuals", "intervals", "alerts", "snapshots"}},
+		{"stores.html", "stores", "MODULE 03 · MATERIALS &amp; STORES", []string{"passport-form", "roll-list", "pick-form", "reconciliation-form", "admission-queue", "secure-reservations"}},
+		{"cutting_view.html", "cutting", "MODULE 04 · CUTTING", []string{"cut-form", "cut-register", "cut-bundles", "spread-form", "cut-release-evidence", "cut-source-facts"}},
+		{"sewing_execution.html", "sewing", "MODULE 05 · SEWING", []string{"lay", "group", "op", "scanButtons", "claim", "complete", "cycles", "feedback"}},
+		{"quality_execution.html", "quality", "MODULE 06 · QUALITY", []string{"serial", "pass", "fail", "repair", "repass", "refail", "finish", "bind", "units"}},
+		{"packing_execution.html", "packing", "MODULE 07 · PACKING", []string{"serial", "carton", "manifest", "cartons", "manifests", "feedback"}},
+		{"factory_intelligence.html", "reports", "MODULE 08 · FACTORY REPORT", []string{"lay", "timezone", "refresh", "capture", "stages", "residuals", "intervals", "alerts", "snapshots"}},
 		{"documents.html", "documents", "Step 1 — Add files", []string{"files", "upload", "doc-list", "review-submit", "review-file", "source-details"}},
 	}
 	for _, p := range pages {

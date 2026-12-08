@@ -255,10 +255,18 @@
       document.querySelectorAll('.store-tab-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       const mode = btn.dataset.storeTab;
+      const ct = document.getElementById('stores-control-tower-panel');
+      const ol = document.getElementById('stores-ob-locks-panel');
       const wg = document.querySelector('.work-grid');
+      const fp = document.getElementById('sop2-store-4pt-panel');
+      const rs = document.getElementById('supplier-roll-sheet-panel');
       const op = document.querySelector('.order-picks');
       const ac = document.querySelector('.additional-checks');
+      if (ct) ct.hidden = (mode !== 'all' && mode !== 'control-tower');
+      if (ol) ol.hidden = (mode !== 'all' && mode !== 'ob-locks');
       if (wg) wg.hidden = (mode !== 'all' && mode !== 'inspect');
+      if (fp) fp.hidden = (mode !== 'all' && mode !== 'inspect');
+      if (rs) rs.hidden = (mode !== 'all' && mode !== 'inspect');
       if (op) op.hidden = (mode !== 'all' && mode !== 'picks');
       if (ac) {
         ac.hidden = (mode !== 'all' && mode !== 'checks');

@@ -1787,6 +1787,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	if saved.PreparedBy != "" && saved.ReviewedBy != "" && strings.EqualFold(saved.PreparedBy, saved.ReviewedBy) {
 		saved.Summary.GovernanceWarnings = append(saved.Summary.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", saved.PreparedBy, saved.ReviewedBy))
 	}
+	// Real-time two-tier OB locking: DRAFT/MANAGER_REVIEWED -> SOFT_LOCK; APPROVED -> HARD_LOCK
+	_ = syncOBLocksForBulletinV62(ctx, tx, tenant, saved, "", "", nil, actor)
 	versions := listOBVersions(ctx, tx, tenant, saved.StyleCode, saved.PONumber)
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)

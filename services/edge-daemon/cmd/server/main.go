@@ -280,6 +280,11 @@ func main() {
 	mux.HandleFunc("/api/v1/stores/admissions", server.handleStoresAdmissions)
 	// Batch 07D: buyer-PO/BOM to surplus-first tentative roll picks; NEVER reserve or issue here.
 	mux.HandleFunc("/api/v1/stores/pick-proposals", server.handleStoresPickProposals)
+	mux.HandleFunc("/api/v1/stores/control-tower", server.handleStoresControlTowerV62)
+	mux.HandleFunc("/api/v1/stores/items", server.handleStoresItemsV62)
+	mux.HandleFunc("/api/v1/stores/lots", server.handleStoresLotsV62)
+	mux.HandleFunc("/api/v1/stores/purchase-orders", server.handleStoresPurchaseOrdersV62)
+	mux.HandleFunc("/api/v1/stores/locks", server.handleStoresLocksV62)
 	mux.HandleFunc("/api/v1/order-intake", server.handleOrderIntake)
 	mux.HandleFunc("/api/v1/order-adjustments", server.handleOrderAdjustmentsV58)
 	mux.HandleFunc("/api/v1/tabular-preview", server.handleTabularPreview)

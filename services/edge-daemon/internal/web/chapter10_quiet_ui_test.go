@@ -14,7 +14,7 @@ func TestChapter10QuietUploadWithoutRemovingControls(t *testing.T) {
 	}
 	body := string(data)
 	for _, needle := range []string{
-		"10 · UPLOAD FILES", "Keep your factory papers together.", "Step 1 — Add files", "Step 2 — Find your files",
+		"MODULE 09 · UPLOAD FILES", "Keep your factory papers together.", "Step 1 — Add files", "Step 2 — Find your files",
 		`class="library-options"`, `Sort files or see earlier versions`,
 		`id="show-history"`, `id="sort-by"`, `id="review-submit"`,
 		`id="review-file"`, `id="source-details"`, `id="doc-list"`,

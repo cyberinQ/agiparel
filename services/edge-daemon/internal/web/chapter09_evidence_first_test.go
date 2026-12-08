@@ -15,7 +15,7 @@ func TestChapter09EvidenceFirstWorkerFlow(t *testing.T) {
 	html := string(page)
 	for _, required := range []string{
 		`data-ag-phase="reports"`, `/static/workspace_nav.js`, `/static/factory_intelligence.css`,
-		`/static/factory_report_metrics.js`, `09 · FACTORY REPORT`, `Step 1 — Choose work`,
+		`/static/factory_report_metrics.js`, `MODULE 08 · FACTORY REPORT`, `Step 1 — Choose work`,
 		`Step 2 — See progress`, `Step 3 — What needs attention?`,
 		`Practice records only`, `not measured`, `Ask Aggie to explain`,
 		`id="lay"`, `id="timezone"`, `id="refresh"`, `id="capture"`,

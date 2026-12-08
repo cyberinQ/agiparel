@@ -46,17 +46,18 @@ function renderChapter(url) {
 }
 
 const names = [
-  '/factory-setup','/buyer-review','/material-planning','/stores','/cutting',
+  '/factory-setup','/buyer-review','/stores','/cutting',
   '/sewing','/quality','/packing','/intelligence','/documents'
 ];
 for (let i=0; i<names.length; i++) {
   const page = renderChapter(names[i]);
   const nav = page.links.filter(item => item.className === 'ag-chapter-history');
-  assert.equal(nav.length, Number(i>0)+Number(i<9), `chapter ${i+1}: only live arrows`);
-  if (i>0) assert.equal(nav[0].href, names[i-1], `chapter ${i+1}: previous`);
-  if (i<9) assert.equal(nav[nav.length-1].href, names[i+1], `chapter ${i+1}: next`);
+  assert.equal(nav.length, Number(i>0)+Number(i<names.length-1), `module ${i+1}: only live arrows`);
+  if (i>0) assert.equal(nav[0].href, names[i-1], `module ${i+1}: previous`);
+  if (i<names.length-1) assert.equal(nav[nav.length-1].href, names[i+1], `module ${i+1}: next`);
   assert.equal(page.links.filter(item=>item.className==='ag-chapter-home').length,1);
 }
-assert.equal(renderChapter('/order-intake').links.find(item=>item.attributes['aria-label'] === 'Next module: Plan material').href, '/material-planning');
+assert.equal(renderChapter('/order-intake').links.find(item=>item.attributes['aria-label'] === 'Next module: Materials & stores').href, '/stores');
+assert.equal(renderChapter('/material-planning').links.find(item=>item.attributes['aria-label'] === 'Next module: Cutting').href, '/cutting');
 assert.equal(renderChapter('/sew01').links.find(item=>item.attributes['aria-label'] === 'Next module: Quality').href, '/quality');
-console.log('PASS: real chapter links for 01–10 and older aliases; unavailable endpoint arrows omitted');
+console.log('PASS: real module links for 01–09 and older aliases; unavailable endpoint arrows omitted');

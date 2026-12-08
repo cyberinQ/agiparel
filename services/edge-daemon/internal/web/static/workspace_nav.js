@@ -3,13 +3,12 @@
 // (OB Bulletin, Costing, RFID Pool, CEO Tower, Cutting SOP-2, Commissioning, Station).
 (() => {
   'use strict';
-  // Canonical chapter order is the same as the ten Home tiles. One source of
-  // truth for both navigation and chapter accents; aliases keep older routes working.
+  // Canonical 9-Module Factory OS workflow order (old Ch 03 Plan material + Ch 04 Fabric store
+  // merged into Module 03 · Materials & stores; legacy aliases keep older routes working).
   const chapters = [
     {href:'/factory-setup', phase:'factory', name:'Factory setup'},
     {href:'/buyer-review', phase:'buyer', name:'Buyer order'},
-    {href:'/material-planning', phase:'material', name:'Plan material'},
-    {href:'/stores', phase:'stores', name:'Fabric store'},
+    {href:'/stores', phase:'stores', name:'Materials & stores'},
     {href:'/cutting', phase:'cutting', name:'Cutting'},
     {href:'/sewing', phase:'sewing', name:'Sewing'},
     {href:'/quality', phase:'quality', name:'Quality'},
@@ -19,7 +18,7 @@
   ];
   const aliases = {
     '/onboarding':'/factory-setup', '/order-intake':'/buyer-review',
-    '/planning':'/material-planning', '/sew01':'/sewing',
+    '/material-planning':'/stores', '/planning':'/stores', '/sew01':'/sewing',
     '/plant':'/intelligence'
   };
   const operationalPages = {
@@ -73,18 +72,18 @@
 
     const jumpSel = document.createElement('select');
     jumpSel.className = 'ag-chapter-jump';
-    jumpSel.setAttribute('aria-label', 'Switch workflow chapter');
+    jumpSel.setAttribute('aria-label', 'Switch workflow module');
     if (currentChapterIndex < 0) {
       const placeholder = document.createElement('option');
       placeholder.value = '';
-      placeholder.textContent = 'Chapters (01–10)…';
+      placeholder.textContent = 'Modules (01–09)…';
       placeholder.selected = true;
       jumpSel.append(placeholder);
     }
     chapters.forEach((ch, idx) => {
       const opt = document.createElement('option');
       opt.value = ch.href;
-      opt.textContent = `${String(idx + 1).padStart(2, '0')} · ${ch.name}`;
+      opt.textContent = `Module ${String(idx + 1).padStart(2, '0')} · ${ch.name}`;
       if (idx === currentChapterIndex) opt.selected = true;
       jumpSel.append(opt);
     });
@@ -98,7 +97,7 @@
     // refresh, and cross-chapter navigation. Endpoints omit unavailable arrows.
     const historyGroup = document.createElement('nav');
     historyGroup.className = 'ag-chapter-history-group';
-    historyGroup.setAttribute('aria-label', 'Chapter navigation');
+    historyGroup.setAttribute('aria-label', 'Module navigation');
     if (currentChapterIndex > 0) {
       const previousChapter = chapters[currentChapterIndex - 1];
       const back = document.createElement('a');
