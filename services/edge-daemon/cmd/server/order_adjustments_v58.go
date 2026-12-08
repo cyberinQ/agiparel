@@ -6,11 +6,13 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,11 +42,24 @@ func alignToCartonMultiple(rawDelta, pcsPerCarton int64) (aligned int64, dropped
 	}
 	boxes := rawDelta / pcsPerCarton
 	aligned = boxes * pcsPerCarton
-	if aligned < pcsPerCarton {
-		aligned = pcsPerCarton
-	}
 	dropped = rawDelta - aligned
 	return aligned, dropped
+}
+
+func queryCutFloorProtectedQty(ctx context.Context, tx *sql.Tx, tenant, intakeID string) int64 {
+	var floorQty int64
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_adj_floor`); spErr != nil {
+		return 0
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(planned_garments), 0)::bigint
+		FROM cut_lay_drafts_v8
+		WHERE tenant_id=$1 AND intake_id=$2`, tenant, intakeID).Scan(&floorQty); err != nil {
+		_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_adj_floor`)
+		floorQty = 0
+	}
+	_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_adj_floor`)
+	return floorQty
 }
 
 func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Request) {
@@ -74,11 +89,16 @@ func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Re
 			http.Error(w, "Order not found", http.StatusNotFound)
 			return
 		}
-		var floorQty int64
-		_ = tx.QueryRowContext(ctx, `
-			SELECT COALESCE(MAX(planned_garments), 0)::bigint
-			FROM cut_lay_drafts_v8
-			WHERE tenant_id=$1 AND intake_id=$2`, tenant, intakeID).Scan(&floorQty)
+		floorQty := queryCutFloorProtectedQty(ctx, tx, tenant, intakeID)
+
+		var deltaSum int64
+		if sumErr := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(SUM(delta_qty), 0)::bigint
+			FROM order_amendments_v58
+			WHERE tenant_id=$1 AND intake_id=$2 AND kind <> 'SUPPLEMENTAL_PO'`, tenant, intakeID).Scan(&deltaSum); sumErr != nil {
+			http.Error(w, "Failed to load adjustments (apply migration 0018)", http.StatusServiceUnavailable)
+			return
+		}
 
 		rows, qErr := tx.QueryContext(ctx, `
 			SELECT id::text, kind, COALESCE(supplemental_intake_id,''), delta_qty, effective_qty,
@@ -92,15 +112,12 @@ func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Re
 		}
 		defer rows.Close()
 		history := []map[string]any{}
-		effectiveQty := baseQty
+		effectiveQty := baseQty + deltaSum
 		for rows.Next() {
 			var id, kind, supID, bomItem, bomQty, bRef, rsn, by string
 			var dQty, effQty, flQty int64
 			var at time.Time
 			if rows.Scan(&id, &kind, &supID, &dQty, &effQty, &flQty, &bomItem, &bomQty, &bRef, &rsn, &by, &at) == nil {
-				if kind != "SUPPLEMENTAL_PO" {
-					effectiveQty += dQty
-				}
 				history = append(history, map[string]any{
 					"id": id, "kind": kind, "supplemental_intake_id": supID,
 					"delta_qty": dQty, "effective_qty": effQty, "floor_protected_qty": flQty,
@@ -109,9 +126,19 @@ func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Re
 				})
 			}
 		}
+		if rErr := rows.Err(); rErr != nil {
+			http.Error(w, "Failed to read adjustments", http.StatusServiceUnavailable)
+			return
+		}
 		var supCount int
-		_ = tx.QueryRowContext(ctx, `SELECT COUNT(*)::int FROM order_intakes_v5 WHERE tenant_id=$1 AND parent_intake_id=$2`, tenant, intakeID).Scan(&supCount)
-		_ = tx.Commit()
+		if cErr := tx.QueryRowContext(ctx, `SELECT COUNT(*)::int FROM order_intakes_v5 WHERE tenant_id=$1 AND parent_intake_id=$2`, tenant, intakeID).Scan(&supCount); cErr != nil {
+			http.Error(w, "Failed to count supplemental POs (apply migration 0018)", http.StatusServiceUnavailable)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
+			return
+		}
 		docJSON(w, http.StatusOK, map[string]any{
 			"intake_id":             intakeID,
 			"po_number":             poNum,
@@ -158,17 +185,16 @@ func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var floorQty int64
-	_ = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(planned_garments), 0)::bigint
-		FROM cut_lay_drafts_v8
-		WHERE tenant_id=$1 AND intake_id=$2`, tenant, parentDetail.ID).Scan(&floorQty)
+	floorQty := queryCutFloorProtectedQty(ctx, tx, tenant, parentDetail.ID)
 
 	var prevDeltaSum int64
-	_ = tx.QueryRowContext(ctx, `
+	if err = tx.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(delta_qty), 0)::bigint
 		FROM order_amendments_v58
-		WHERE tenant_id=$1 AND intake_id=$2 AND kind <> 'SUPPLEMENTAL_PO'`, tenant, parentDetail.ID).Scan(&prevDeltaSum)
+		WHERE tenant_id=$1 AND intake_id=$2 AND kind <> 'SUPPLEMENTAL_PO'`, tenant, parentDetail.ID).Scan(&prevDeltaSum); err != nil {
+		http.Error(w, "Failed to load prior order adjustments (apply migration 0018)", http.StatusServiceUnavailable)
+		return
+	}
 
 	currentEffQty := parentDetail.OrderedQty + prevDeltaSum
 	actor := resolveOperatorID(r, req.ActorID)
@@ -289,7 +315,7 @@ func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Re
 			}
 		}
 		alignedQty, dropped := alignToCartonMultiple(rawDelta, pcsPerCtn)
-		if alignedQty <= 0 || len(parentDetail.SKUs) == 0 || len(parentDetail.Materials) == 0 {
+		if alignedQty <= 0 || parentDetail.OrderedQty <= 0 || len(parentDetail.SKUs) == 0 || len(parentDetail.Materials) == 0 {
 			http.Error(w, "ERR_SUP_PO_INVALID_QTY_OR_PARENT_LINES", http.StatusUnprocessableEntity)
 			return
 		}
@@ -342,7 +368,21 @@ func (s *EdgeServer) handleOrderAdjustmentsV58(w http.ResponseWriter, r *http.Re
 			http.Error(w, "Failed to create supplemental PO: "+e.Error(), 503)
 			return
 		}
-		_, _ = tx.ExecContext(ctx, `UPDATE order_intakes_v5 SET parent_intake_id=$3 WHERE tenant_id=$1 AND id=$2`, tenant, created.ID, parentDetail.ID)
+		for _, m := range parentDetail.Materials {
+			allowVal, _ := strconv.ParseFloat(strings.TrimSpace(m.AllowanceValue), 64)
+			if allowVal < 0 {
+				allowVal = 0
+			}
+			allowMode := strings.ToUpper(strings.TrimSpace(m.AllowanceMode))
+			if allowMode != "FIXED" {
+				allowMode = "PCT"
+			}
+			intake.UpdateOrderIntakeBOMMeta(ctx, tx, tenant, created.ID, strings.TrimSpace(m.ColorCode), strings.TrimSpace(m.SKU), strings.TrimSpace(m.Description), strings.TrimSpace(m.SupplierName), allowVal, allowMode)
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE order_intakes_v5 SET parent_intake_id=$3 WHERE tenant_id=$1 AND id=$2`, tenant, created.ID, parentDetail.ID); err != nil {
+			http.Error(w, "Failed to link supplemental PO to parent (apply migration 0018): "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		var adjID string
 		err = tx.QueryRowContext(ctx, `
 			INSERT INTO order_amendments_v58 (
