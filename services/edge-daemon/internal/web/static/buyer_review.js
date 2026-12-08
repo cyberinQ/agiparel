@@ -17,7 +17,7 @@ const api=async(url,opts={})=>{
  return r.json();
 };
 let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
-let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true, activeBomColor='';
+let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true, activeBomColor='', lastSavedStep='', lastSavedColor='';
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
 function readLastSelection(){
@@ -45,8 +45,11 @@ function saveWorkDraft(){
    po_number:poNum,
    style_code:$('style-code').value.trim(),
    packing_mode:packMode,
+   last_step:activeMod02Step,
+   last_bom_color:activeBomColor,
    skus:readRows('sku-rows'),
    materials:readRows('bom-rows'),
+   draft_ob:preOBHints,
    resolutions:anomalyResolutions,
    review_note:$('review-note').value,
    acknowledged:$('acknowledged').checked,
@@ -523,6 +526,9 @@ function applyOption(i, forceFresh=false){
  selectedOption=i;
  confirmedSupersedeDigest=saved?.supersede_digest??'';
  anomalyResolutions={...(localDraft?.resolutions||{})};
+ if(Array.isArray(localDraft?.draft_ob)&&localDraft.draft_ob.length){preOBHints=localDraft.draft_ob;}
+ lastSavedStep=localDraft?.last_step||'';
+ lastSavedColor=localDraft?.last_bom_color||'';
  if(localDraft?.packing_mode && item.details){item.details.packing_mode=localDraft.packing_mode;}
  if(!saved&&!localDraft&&!dbDraft&&!forceFresh&&analyzedSources){
   const reqEpoch=analysisEpoch;
@@ -823,6 +829,7 @@ function renderOrderSummary(dirty=false){
  renderOrderDetailsCard(details);
  renderSizePivotMatrix(skus, details);
  renderBomColorBar(skus);
+ renderWipProgressBar(skus);
  applyMod02Step(activeMod02Step);
  checkLiveColleagueConflict();
  const flags=[];
@@ -1057,25 +1064,94 @@ function renderOrderAdjustmentCard(intakeId, poNum, baseQty){
   }finally{subBtn.disabled=false;}
  });
 }
+function renderWipProgressBar(skus){
+ const fill=document.getElementById?.('wip-progress-fill');
+ const text=document.getElementById?.('wip-progress-text');
+ const resumeBtn=document.getElementById?.('wip-resume-btn');
+ if(!fill||!text)return;
+ const totalAlerts=reconciliationFlags.length;
+ const resolvedAlerts=reconciliationFlags.filter(f=>anomalyResolutions[`RECON:${f.code}`]?.status==='ACCEPTED').length;
+ const step1Pct=totalAlerts?Math.round((resolvedAlerts/totalAlerts)*100):100;
+ const validSkus=(skus||[]).filter(s=>Number(s.quantity)>0).length;
+ const step2Pct=validSkus>0?100:0;
+ const colorQty=getColorQtyMap(skus);
+ const colors=Array.from(colorQty.keys());
+ const bomRows=Array.from($('bom-rows').querySelectorAll('tr'));
+ let colorsDone=0;
+ for(const c of colors){
+  const cr=bomRows.filter(r=>r.dataset.colorCode===c);
+  if(cr.length>0 && cr.every(r=>Number(r.querySelector('[data-field="per_garment"]')?.value||0)>0 && (r.querySelector('[data-field="uom"]')?.value||'').trim().length>0)){
+   colorsDone++;
+  }
+ }
+ const step3Pct=colors.length?Math.round((colorsDone/colors.length)*100):0;
+ const validOB=(preOBHints||[]).filter(o=>String(o.operation_code||'').trim() && Number(o.default_sam)>0).length;
+ const step4Pct=validOB>0?100:0;
+ const overall=Math.round((step1Pct+step2Pct+step3Pct+step4Pct)/4);
+ fill.style.width=`${overall}%`;
+ fill.style.background=overall===100?'#16a34a':overall>=50?'#2563eb':'#d97706';
+ text.textContent=`WIP Progress: ${overall}% · Step 1 Alerts ${resolvedAlerts}/${totalAlerts} · Step 2 Matrix ${validSkus} SKUs · Step 3 BOM ${colorsDone}/${colors.length} colors · Step 4 Draft OB ${validOB} ops`;
+ if(resumeBtn){
+  const hasResume=Boolean(lastSavedStep && (lastSavedStep!==activeMod02Step || (lastSavedStep==='3'&&lastSavedColor&&lastSavedColor!==activeBomColor)));
+  resumeBtn.hidden=!hasResume;
+  if(hasResume){
+   const colNote=lastSavedStep==='3'&&lastSavedColor?` (${lastSavedColor.replaceAll('_',' ')})`:'';
+   resumeBtn.textContent=`Resume Step ${lastSavedStep}${colNote} →`;
+  }
+ }
+}
+function persistDraftOBCache(){
+ const activeStyle=($('style-code').value.trim()||poOptions[0]?.style_code||'').toUpperCase();
+ if(activeStyle&&typeof window!=='undefined'&&window.localStorage){
+  try{window.localStorage.setItem(`agiparel:buyer-review:preob:v1:${activeStyle}`,JSON.stringify(preOBHints));}catch{}
+ }
+}
 function renderPreOBCard(){
  const host=$('multiple-po');
  if(!host)return;
  let box=host.querySelector('.po-preob-card');
- if(!preOBHints||!preOBHints.length){if(box)box.remove();return;}
  host.hidden=false;
- if(!box){box=elt('details','techpack-panel po-preob-card',undefined,host);box.open=false;}
+ if(!box){box=elt('details','techpack-panel po-preob-card',undefined,host);box.open=true;}
  box.replaceChildren();
- const estSAM=preOBHints.reduce((s,o)=>s+(Number(o.default_sam)||0),0);
- elt('summary','',`Pre-Bulletin (Pre-OB) Construction Hints (${preOBHints.length} ops · est. ${estSAM.toFixed(2)} SAM — IE to verify in Costing)`,box);
+ const estSAM=(preOBHints||[]).reduce((s,o)=>s+(Number(o.default_sam)||0),0);
+ elt('summary','',`Draft Operation Bulletin (Pre-OB) — ${preOBHints.length} ops · est. ${estSAM.toFixed(2)} SAM (editable; no costs shown to managers)`,box);
+ const bar=elt('div','actions',undefined,box);
+ bar.style.cssText='margin:6px 0 8px;justify-content:space-between;';
+ elt('span','message','Confirm machine class, skill grade, and SAM for each operation before saving for CEO costing & approval.',bar);
+ const addBtn=elt('button','secondary','+ Add Operation',bar);
+ addBtn.type='button';
+ addBtn.addEventListener('click',()=>{
+  preOBHints.push({operation_code:`OP-${preOBHints.length+1}`,operation_name:'New Operation',machine_class:'SINGLE_NEEDLE_LOCKSTITCH',skill_grade:'B',default_sam:'0.60',source_note:'Added by manager'});
+  persistDraftOBCache();
+  renderOrderSummary(true);
+ });
  const wrap=elt('div','scroll',undefined,box);
  const tbl=elt('table','po-pivot-table',undefined,wrap);
  const th=elt('thead','',undefined,tbl), hr=elt('tr','',undefined,th);
- for(const h of ['Op Code','Operation','Machine Class','Skill','Est. SAM (min)','Source'])elt('th','',h,hr);
+ for(const h of ['Op Code','Operation','Machine Class','Skill','Est. SAM (min)','Source','Del'])elt('th','',h,hr);
  const tb=elt('tbody','',undefined,tbl);
- for(const o of preOBHints){
+ preOBHints.forEach((o,idx)=>{
   const tr=elt('tr','',undefined,tb);
-  for(const v of [o.operation_code,o.operation_name,o.machine_class,o.skill_grade,o.default_sam||'—',o.source_note])elt('td','',v,tr);
- }
+  const mkInp=(val,field,type='text')=>{
+   const td=elt('td','',undefined,tr);
+   const i=elt('input','',undefined,td);i.type=type;i.value=val??'';
+   if(type==='number'){i.step='0.01';i.min='0.01';i.style.width='76px';}
+   i.addEventListener('change',()=>{o[field]=i.value.trim();persistDraftOBCache();renderOrderSummary(true);});
+  };
+  mkInp(o.operation_code,'operation_code');
+  mkInp(o.operation_name,'operation_name');
+  mkInp(o.machine_class,'machine_class');
+  const gTd=elt('td','',undefined,tr);
+  const gSel=elt('select','',undefined,gTd);
+  for(const g of ['A','B','C'])opt(gSel,g,g);
+  gSel.value=['A','B','C'].includes(String(o.skill_grade||'').toUpperCase())?String(o.skill_grade).toUpperCase():'B';
+  gSel.addEventListener('change',()=>{o.skill_grade=gSel.value;persistDraftOBCache();renderOrderSummary(true);});
+  mkInp(o.default_sam||'0.60','default_sam','number');
+  elt('td','',o.source_note||'—',tr);
+  const dTd=elt('td','',undefined,tr);
+  const rm=elt('button','remove','×',dTd);rm.type='button';
+  rm.addEventListener('click',()=>{preOBHints.splice(idx,1);persistDraftOBCache();renderOrderSummary(true);});
+ });
 }
 function renderDrawingsCard(){
  const host=$('multiple-po');
@@ -1822,13 +1898,18 @@ document.getElementById?.('save-wip-btn')?.addEventListener?.('click',async()=>{
   po_number:poNum,
   style_code:$('style-code').value.trim(),
   packing_mode:packMode,
+  last_step:activeMod02Step,
+  last_bom_color:activeBomColor,
   skus:readRows('sku-rows'),
   materials:readRows('bom-rows'),
+  draft_ob:preOBHints,
   resolutions:anomalyResolutions,
   review_note:$('review-note').value,
   acknowledged:$('acknowledged').checked,
   saved_at:Date.now()
  };
+ lastSavedStep=activeMod02Step;
+ lastSavedColor=activeBomColor;
  try{window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,poNum),JSON.stringify(draftObj));}catch{}
  const res=await syncWorkDraftToServer(analyzedSources.po,analyzedSources.bom,poNum,draftObj,true);
  btn.disabled=false;
@@ -1836,6 +1917,11 @@ document.getElementById?.('save-wip-btn')?.addEventListener?.('click',async()=>{
  const msg=res&&res.saved?`WIP saved to PostgreSQL (${new Date().toLocaleTimeString()})`:'WIP saved in browser (server sync pending)';
  if(st)st.textContent=msg;
  report('stage-message',msg);
+});
+document.getElementById?.('wip-resume-btn')?.addEventListener?.('click',()=>{
+ if(lastSavedColor)activeBomColor=lastSavedColor;
+ if(lastSavedStep)applyMod02Step(lastSavedStep);
+ renderOrderSummary();
 });
 $('stage').addEventListener('click',()=>void stage());void loadSources();
 })();
