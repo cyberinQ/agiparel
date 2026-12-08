@@ -23,6 +23,7 @@ type OrderSKU struct {
 }
 
 type OrderMaterial struct {
+	ColorCode      string `json:"color_code,omitempty"`
 	SKU            string `json:"material_sku"`
 	Category       string `json:"category"`
 	Description    string `json:"description,omitempty"`
@@ -95,9 +96,9 @@ func PersistOrderIntakeTx(ctx context.Context, tx *sql.Tx, tenant, id string, re
 	}
 	for i, line := range report.Materials {
 		if _, err = tx.ExecContext(ctx, `
-			INSERT INTO order_intake_bom_v5(tenant_id, intake_id, line_no, material_sku, category, qty_per_garment, uom)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			tenant, id, i+1, line.SKU, line.Category, line.PerGarment, line.UOM); err != nil {
+			INSERT INTO order_intake_bom_v5(tenant_id, intake_id, line_no, material_sku, category, qty_per_garment, uom, color_code)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+			tenant, id, i+1, line.SKU, line.Category, line.PerGarment, line.UOM, strings.TrimSpace(line.ColorCode)); err != nil {
 			return OrderReport{}, false, err
 		}
 	}
@@ -204,7 +205,7 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 	}
 
 	bomRows, err := tx.QueryContext(ctx, `
-		SELECT material_sku, category, COALESCE(description,''), COALESCE(supplier_name,''),
+		SELECT COALESCE(color_code,''), material_sku, category, COALESCE(description,''), COALESCE(supplier_name,''),
 		       qty_per_garment::text, uom, COALESCE(allowance_value::text,'0'), COALESCE(allowance_mode,'PCT'),
 		       (qty_per_garment*$3)::numeric(24,3)::text
 		FROM order_intake_bom_v5
@@ -214,7 +215,7 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 	}
 	for bomRows.Next() {
 		var m OrderMaterial
-		if err = bomRows.Scan(&m.SKU, &m.Category, &m.Description, &m.SupplierName, &m.PerGarment, &m.UOM, &m.AllowanceValue, &m.AllowanceMode, &m.Required); err != nil {
+		if err = bomRows.Scan(&m.ColorCode, &m.SKU, &m.Category, &m.Description, &m.SupplierName, &m.PerGarment, &m.UOM, &m.AllowanceValue, &m.AllowanceMode, &m.Required); err != nil {
 			break
 		}
 		rep.Materials = append(rep.Materials, m)

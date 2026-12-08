@@ -72,6 +72,7 @@ type buyerSKU struct {
 	SourceOrdinal  int    `json:"source_ordinal"`
 }
 type buyerMaterial struct {
+	ColorCode      string `json:"color_code,omitempty"`
 	StyleCode      string `json:"style_code,omitempty"`
 	SKU            string `json:"material_sku"`
 	Category       string `json:"category"`
@@ -1070,6 +1071,13 @@ func prepareBuyerSubmission(req buyerReviewRequest, po, bom buyerSource) (source
 		}
 		poRows = append(poRows, []string{req.PONumber, req.StyleCode, x.Color, x.Size, strconv.FormatInt(x.Quantity, 10), x.UPC})
 	}
+	colorQty := map[string]int64{}
+	for _, sk := range req.SKUs {
+		colorQty[strings.ToUpper(strings.TrimSpace(sk.Color))] += sk.Quantity
+	}
+	seenColorBOM := map[string]bool{}
+	seenCSVBOM := map[string]bool{}
+	hasColorBOM := false
 	for i, x := range req.Materials {
 		if x.SourceOrdinal < 0 || (x.SourceOrdinal > 0 && !bomOrd[x.SourceOrdinal]) {
 			return sourceSubmission{}, fmt.Errorf("BOM row %d cites an unavailable source segment", i+1)
@@ -1077,7 +1085,20 @@ func prepareBuyerSubmission(req buyerReviewRequest, po, bom buyerSource) (source
 		if x.StyleCode != "" && x.StyleCode != req.StyleCode {
 			return sourceSubmission{}, fmt.Errorf("BOM row %d belongs to a different style", i+1)
 		}
-		bomRows = append(bomRows, []string{req.StyleCode, x.SKU, x.Category, x.PerGarment, x.UOM})
+		colKey := strings.ToUpper(strings.TrimSpace(x.ColorCode))
+		if colKey != "" {
+			hasColorBOM = true
+		}
+		cKey := colKey + "\x00" + strings.TrimSpace(x.SKU) + "\x00" + strings.ToUpper(strings.TrimSpace(x.Category)) + "\x00" + strings.ToUpper(strings.TrimSpace(x.UOM))
+		if seenColorBOM[cKey] {
+			return sourceSubmission{}, fmt.Errorf("BOM row %d: duplicate color/material/category/UOM", i+1)
+		}
+		seenColorBOM[cKey] = true
+		csvKey := strings.TrimSpace(x.SKU) + "\x00" + strings.ToUpper(strings.TrimSpace(x.Category)) + "\x00" + strings.ToUpper(strings.TrimSpace(x.UOM))
+		if !hasColorBOM || !seenCSVBOM[csvKey] {
+			seenCSVBOM[csvKey] = true
+			bomRows = append(bomRows, []string{req.StyleCode, x.SKU, x.Category, x.PerGarment, x.UOM})
+		}
 	}
 	rawPO, err := buyerCSV([]string{"po_number", "style_code", "color_code", "size_code", "ordered_qty", "upc"}, poRows)
 	if err != nil {
@@ -1090,6 +1111,33 @@ func prepareBuyerSubmission(req buyerReviewRequest, po, bom buyerSource) (source
 	sub, err := parseIntake(rawPO, rawBOM, "reviewed-PO-"+po.ID+".csv", "reviewed-BOM-"+bom.ID+".csv")
 	if err != nil {
 		return sourceSubmission{}, err
+	}
+	if hasColorBOM {
+		colorMats := make([]intakeMaterial, 0, len(req.Materials))
+		for _, x := range req.Materials {
+			unit, uErr := canonicalBuyerUOM(x.UOM)
+			if uErr != nil {
+				return sourceSubmission{}, uErr
+			}
+			rateVal, _ := strconv.ParseFloat(strings.TrimSpace(x.PerGarment), 64)
+			q := sub.Report.OrderedQty
+			if cq := colorQty[strings.ToUpper(strings.TrimSpace(x.ColorCode))]; cq > 0 {
+				q = cq
+			}
+			colorMats = append(colorMats, intakeMaterial{
+				ColorCode:      strings.TrimSpace(x.ColorCode),
+				SKU:            strings.TrimSpace(x.SKU),
+				Category:       strings.ToUpper(strings.TrimSpace(x.Category)),
+				Description:    strings.TrimSpace(x.Description),
+				SupplierName:   strings.TrimSpace(x.SupplierName),
+				PerGarment:     fmt.Sprintf("%.3f", rateVal),
+				UOM:            unit,
+				AllowanceValue: strings.TrimSpace(x.AllowanceValue),
+				AllowanceMode:  strings.TrimSpace(x.AllowanceMode),
+				Required:       fmt.Sprintf("%.3f", rateVal*float64(q)),
+			})
+		}
+		sub.Report.Materials = colorMats
 	}
 	h := sha256.New()
 	for _, v := range []string{"AGIPAREL-BUYER-REVIEW-V65C1", po.SHA256, bom.SHA256} {

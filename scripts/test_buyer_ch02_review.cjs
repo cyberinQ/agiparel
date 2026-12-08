@@ -30,7 +30,7 @@ class Element {
 }
 
 async function suite(){
- const ids=['wip-save-status','save-wip-btn','mod02-step-bar','po-source','bom-source','load-message','analyze','review','result','po-choice','multiple-po','po-number','style-code','sku-rows','bom-rows','review-note','acknowledged','coverage','order-summary','order-checks','issues','techpack-workbench','techpack-candidates','techpack-summary','po-evidence','bom-evidence','po-evidence-title','bom-evidence-title','stage-message','stage','result-title','result-message','add-sku','add-material','confirm-all-codes'];
+ const ids=['bom-color-bar','wip-save-status','save-wip-btn','mod02-step-bar','po-source','bom-source','load-message','analyze','review','result','po-choice','multiple-po','po-number','style-code','sku-rows','bom-rows','review-note','acknowledged','coverage','order-summary','order-checks','issues','techpack-workbench','techpack-candidates','techpack-summary','po-evidence','bom-evidence','po-evidence-title','bom-evidence-title','stage-message','stage','result-title','result-message','add-sku','add-material','confirm-all-codes'];
  const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
  nodes.review.hidden=true;nodes.result.hidden=true;
  const doc={getElementById:id=>{assert.ok(nodes[id],`'mod02-step-bar' || id === ''save-wip-btn' || id === ''wip-save-status' || id === 'unknown DOM ID ${id}`);return nodes[id]},createElement:tag=>new Element(tag)};

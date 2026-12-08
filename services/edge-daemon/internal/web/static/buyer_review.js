@@ -17,7 +17,7 @@ const api=async(url,opts={})=>{
  return r.json();
 };
 let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
-let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true;
+let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true, activeBomColor='';
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
 function readLastSelection(){
@@ -197,6 +197,8 @@ function applyMod02Step(step){
  const bomHead=bomSupport?.previousElementSibling;
  setVis(bomHead,showAll||activeMod02Step==='3');
  setVis(bomSupport,showAll||activeMod02Step==='3');
+ const bomColorBar=document.getElementById?.('bom-color-bar');
+ if(bomColorBar && !bomColorBar.hidden)setVis(bomColorBar,showAll||activeMod02Step==='3');
  setVis(bomTbl,showAll||activeMod02Step==='3');
  setVis($('techpack-workbench'),showAll||activeMod02Step==='3');
  const noteEl=$('review-note')?.closest('label');
@@ -397,6 +399,7 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
  else{
   r.dataset.styleCode=item.style_code||'';
   r.dataset.sourceRole=item.source_role||'';
+  r.dataset.colorCode=item.color_code||'';
   field('material_sku',item.material_sku,'Code');
   const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');
   field('description',item.description||'','Brief material description (e.g. 189 GSM twill, 4-hole button)');
@@ -411,6 +414,9 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   allowMode.value=item.allowance_mode||'PCT';
   allowWrap.replaceChildren(allowVal,allowMode);
   cell(r,allowWrap,'Wastage / Buffer');
+  const netSpan=elt('span','bom-net-req','—');
+  netSpan.style.cssText='font-weight:750;font-variant-numeric:tabular-nums;color:#1d488a;white-space:nowrap;';
+  cell(r,netSpan,'Color Net Req');
  }
  const provenance=elt('div','origin-cell');
  const ord=input(item.source_ordinal??0,'ord','0');ord.type='number';ord.min='0';ord.max='5000';ord.dataset.field='source_ordinal';ord.hidden=true;
@@ -816,6 +822,7 @@ function renderOrderSummary(dirty=false){
  renderDrawingsCard();
  renderOrderDetailsCard(details);
  renderSizePivotMatrix(skus, details);
+ renderBomColorBar(skus);
  applyMod02Step(activeMod02Step);
  checkLiveColleagueConflict();
  const flags=[];
@@ -825,6 +832,134 @@ function renderOrderSummary(dirty=false){
  if(!bom.some(m=>m.category==='FABRIC'))flags.push('No fabric requirement entered');
  $('order-checks').textContent=flags.length?`Before saving: ${flags.join(' · ')}.`:'Draft quantities still require buyer confirmation, revision and delivery checks before any commitment.';
  if(dirty)saveWorkDraft();
+}
+function getColorQtyMap(skus){
+ const m=new Map();
+ for(const s of (skus||[])){
+  const c=String(s.color||'').trim();
+  const q=Number(s.quantity)||0;
+  if(!c||q<=0)continue;
+  m.set(c,(m.get(c)||0)+q);
+ }
+ return m;
+}
+function ensurePerColorBomRows(colors){
+ if(!colors.length)return;
+ const rows=Array.from($('bom-rows').querySelectorAll('tr'));
+ if(!rows.length)return;
+ // If all rows currently have no color_code and there are multiple colors, clone template per color
+ const hasAnyColor=rows.some(r=>Boolean(r.dataset.colorCode));
+ if(!hasAnyColor && colors.length>1){
+  const template=readRows('bom-rows');
+  $('bom-rows').replaceChildren();
+  for(const col of colors){
+   for(const item of template){
+    makeRow('material',{...item,color_code:col});
+   }
+  }
+ }else if(!hasAnyColor && colors.length===1){
+  rows.forEach(r=>{r.dataset.colorCode=colors[0];});
+ }
+}
+function copyActiveColorRatesToOthers(colors){
+ if(!activeBomColor||activeBomColor==='__ALL__'||colors.length<2)return;
+ const allRows=Array.from($('bom-rows').querySelectorAll('tr'));
+ const srcBySku=new Map();
+ for(const r of allRows){
+  if(r.dataset.colorCode!==activeBomColor)continue;
+  const sku=(r.querySelector('[data-field="material_sku"]')?.value||'').trim().toUpperCase();
+  if(!sku)continue;
+  srcBySku.set(sku,{
+   per_garment:r.querySelector('[data-field="per_garment"]')?.value||'',
+   uom:r.querySelector('[data-field="uom"]')?.value||'',
+   allowance_value:r.querySelector('[data-field="allowance_value"]')?.value||'0',
+   allowance_mode:r.querySelector('[data-field="allowance_mode"]')?.value||'PCT',
+   supplier_name:r.querySelector('[data-field="supplier_name"]')?.value||''
+  });
+ }
+ let updated=0;
+ for(const r of allRows){
+  if(r.dataset.colorCode===activeBomColor)continue;
+  const sku=(r.querySelector('[data-field="material_sku"]')?.value||'').trim().toUpperCase();
+  const src=srcBySku.get(sku);
+  if(!src)continue;
+  const pg=r.querySelector('[data-field="per_garment"]');
+  const uom=r.querySelector('[data-field="uom"]');
+  const av=r.querySelector('[data-field="allowance_value"]');
+  const am=r.querySelector('[data-field="allowance_mode"]');
+  const sp=r.querySelector('[data-field="supplier_name"]');
+  if(pg&&src.per_garment)pg.value=src.per_garment;
+  if(uom&&src.uom)uom.value=src.uom;
+  if(av)av.value=src.allowance_value;
+  if(am)am.value=src.allowance_mode;
+  if(sp&&src.supplier_name&&!sp.value.trim())sp.value=src.supplier_name;
+  updated++;
+ }
+ renderOrderSummary(true);
+ report('stage-message',`Copied verified consumption rates from ${activeBomColor.replaceAll('_',' ')} to ${updated} row(s) across the other ${colors.length-1} color(s).`);
+}
+function renderBomColorBar(skus){
+ const bar=document.getElementById?.('bom-color-bar');
+ const colorQty=getColorQtyMap(skus);
+ const colors=Array.from(colorQty.keys());
+ ensurePerColorBomRows(colors);
+ if(!activeBomColor || (activeBomColor!=='__ALL__' && !colorQty.has(activeBomColor))){
+  activeBomColor=colors[0]||'__ALL__';
+ }
+ const allRows=Array.from($('bom-rows').querySelectorAll('tr'));
+ const totalOrderQty=Array.from(colorQty.values()).reduce((a,b)=>a+b,0);
+ for(const r of allRows){
+  const rc=r.dataset.colorCode||'';
+  const vis=(activeBomColor==='__ALL__'||!colors.length||rc===activeBomColor||!rc);
+  r.style.display=vis?'':'none';
+  const rate=Number(r.querySelector('[data-field="per_garment"]')?.value||0);
+  const uom=(r.querySelector('[data-field="uom"]')?.value||'').trim();
+  const aVal=Number(r.querySelector('[data-field="allowance_value"]')?.value||0);
+  const aMode=r.querySelector('[data-field="allowance_mode"]')?.value||'PCT';
+  const q=rc&&colorQty.has(rc)?colorQty.get(rc):totalOrderQty;
+  const netCell=r.querySelector('.bom-net-req');
+  if(netCell){
+   if(rate>0 && q>0){
+    const gross=aMode==='FIXED'?(rate*q+aVal):(rate*q*(1+aVal/100));
+    netCell.textContent=`${gross.toLocaleString('en-US',{maximumFractionDigits:2})} ${uom}`.trim();
+   }else{
+    netCell.textContent='—';
+   }
+  }
+ }
+ if(!bar)return;
+ if(!colors.length){bar.hidden=true;return;}
+ bar.hidden=false;
+ bar.replaceChildren();
+ const activeQty=activeBomColor==='__ALL__'?totalOrderQty:(colorQty.get(activeBomColor)||0);
+ const hdr=elt('strong','',activeBomColor==='__ALL__'
+  ?`All Colors (${totalOrderQty.toLocaleString('en-US')} pcs):`
+  :`Active Color: ${activeBomColor.replaceAll('_',' ')} · ${activeQty.toLocaleString('en-US')} pcs`,bar);
+ hdr.style.cssText='font-size:13px;color:#1e3a8a;margin-right:6px;';
+ for(const col of colors){
+  const cRows=allRows.filter(r=>r.dataset.colorCode===col);
+  const done=cRows.filter(r=>{
+   const pg=Number(r.querySelector('[data-field="per_garment"]')?.value||0);
+   const u=(r.querySelector('[data-field="uom"]')?.value||'').trim();
+   return pg>0 && u.length>0;
+  }).length;
+  const btn=elt('button','secondary',`${col.replaceAll('_',' ')} · ${colorQty.get(col).toLocaleString('en-US')} pcs [${done}/${cRows.length}${done===cRows.length&&cRows.length>0?' ✓':''}]`,bar);
+  btn.type='button';
+  btn.style.cssText=`padding:5px 10px;min-height:32px;font-size:12px;${activeBomColor===col?'background:#1e3a8a;color:#fff;border-color:#1e3a8a;':''}`;
+  btn.addEventListener('click',()=>{activeBomColor=col;renderBomColorBar(readRows('sku-rows'));});
+ }
+ if(colors.length>1){
+  const allBtn=elt('button','secondary','All Colors',bar);
+  allBtn.type='button';
+  allBtn.style.cssText=`padding:5px 10px;min-height:32px;font-size:12px;${activeBomColor==='__ALL__'?'background:#1e3a8a;color:#fff;':''}`;
+  allBtn.addEventListener('click',()=>{activeBomColor='__ALL__';renderBomColorBar(readRows('sku-rows'));});
+  if(activeBomColor!=='__ALL__'){
+   const copyBtn=elt('button','primary','Copy Rates to Other Colors →',bar);
+   copyBtn.type='button';
+   copyBtn.style.cssText='padding:5px 10px;min-height:32px;font-size:12px;margin-left:auto;';
+   copyBtn.addEventListener('click',()=>copyActiveColorRatesToOthers(colors));
+  }
+ }
 }
 function renderReconciliationCard(){
  const host=$('multiple-po');
@@ -1507,7 +1642,7 @@ async function analyze(){
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
  finally{if(epoch===analysisEpoch)$('analyze').disabled=false}
 }
-function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'&&tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;return d})}
+function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'){if(tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;if(tr.dataset.colorCode)d.color_code=tr.dataset.colorCode;}return d})}
 const validMaterialSKU=value=>typeof value==='string' && value.length>=1 && value.length<=128 && /^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(value);
 function suggestMaterialCode(raw){
  const simplified=String(raw||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,' AND ').replace(/\+/g,' PLUS ');
@@ -1593,8 +1728,8 @@ function checkReviewedQuantities(req){
   if(!/^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(rate)||Number(rate)<0.001||Number(rate)>1000000||!row.uom){
    report('stage-message',`Material ${i+1}: verify positive per-garment usage (maximum 3 decimals) and unit.`,true);return false;
   }
-  const key=`${row.material_sku}\u0000${row.category}\u0000${row.uom.toUpperCase()}`;
-  if(seenMaterials.has(key)){report('stage-message',`Material ${i+1}: duplicate material/type/unit. Review the BOM.`,true);return false}
+  const key=`${(row.color_code||'').toUpperCase()}\u0000${row.material_sku}\u0000${row.category}\u0000${row.uom.toUpperCase()}`;
+  if(seenMaterials.has(key)){report('stage-message',`Material ${i+1}: duplicate color/material/type/unit. Review the BOM.`,true);return false}
   seenMaterials.add(key);
  }
  return true;
@@ -1660,7 +1795,7 @@ $('review-note').addEventListener('input',saveWorkDraft);
 $('po-number').addEventListener('input',saveWorkDraft);
 $('add-sku').addEventListener('click',()=>{makeRow('sku');renderOrderSummary(true)});
 $('review').addEventListener('click',e=>{if(e.target?.id==='assign-upcs')assignMissingUPCs()});
-$('add-material').addEventListener('click',()=>{makeRow('material');renderOrderSummary(true)});
+$('add-material').addEventListener('click',()=>{makeRow('material',{color_code:activeBomColor&&activeBomColor!=='__ALL__'?activeBomColor:''});renderOrderSummary(true)});
 $('confirm-all-codes')?.addEventListener('click',confirmAllSuggestedCodes);
 $('review').addEventListener('input',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
 $('review').addEventListener('change',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
