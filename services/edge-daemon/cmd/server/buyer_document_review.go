@@ -18,6 +18,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1114,28 +1115,51 @@ func prepareBuyerSubmission(req buyerReviewRequest, po, bom buyerSource) (source
 	}
 	if hasColorBOM {
 		colorMats := make([]intakeMaterial, 0, len(req.Materials))
-		for _, x := range req.Materials {
+		hasFabric := false
+		for i, x := range req.Materials {
+			sku := strings.TrimSpace(x.SKU)
+			if err = checkCode("material SKU", sku, 128); err != nil {
+				return sourceSubmission{}, fmt.Errorf("BOM row %d: %w", i+2, err)
+			}
+			cat := strings.ToUpper(strings.TrimSpace(x.Category))
+			if cat != "FABRIC" && cat != "TRIM" {
+				return sourceSubmission{}, fmt.Errorf("BOM row %d: category must be FABRIC or TRIM", i+2)
+			}
+			if cat == "FABRIC" {
+				hasFabric = true
+			}
 			unit, uErr := canonicalBuyerUOM(x.UOM)
 			if uErr != nil {
-				return sourceSubmission{}, uErr
+				return sourceSubmission{}, fmt.Errorf("BOM row %d: %w", i+2, uErr)
 			}
-			rateVal, _ := strconv.ParseFloat(strings.TrimSpace(x.PerGarment), 64)
+			rateVal, rErr := strconv.ParseFloat(strings.TrimSpace(x.PerGarment), 64)
+			if rErr != nil || math.IsNaN(rateVal) || math.IsInf(rateVal, 0) || rateVal <= 0 || rateVal > 1000000 {
+				return sourceSubmission{}, fmt.Errorf("BOM row %d: invalid positive consumption", i+2)
+			}
+			milli := math.Round(rateVal * 1000)
+			if math.Abs(rateVal*1000-milli) > 0.000001 || milli < 1 {
+				return sourceSubmission{}, fmt.Errorf("BOM row %d: maximum 3 decimal places, minimum 0.001", i+2)
+			}
 			q := sub.Report.OrderedQty
 			if cq := colorQty[strings.ToUpper(strings.TrimSpace(x.ColorCode))]; cq > 0 {
 				q = cq
 			}
+			reqMilli := int64(milli) * q
 			colorMats = append(colorMats, intakeMaterial{
 				ColorCode:      strings.TrimSpace(x.ColorCode),
-				SKU:            strings.TrimSpace(x.SKU),
-				Category:       strings.ToUpper(strings.TrimSpace(x.Category)),
+				SKU:            sku,
+				Category:       cat,
 				Description:    strings.TrimSpace(x.Description),
 				SupplierName:   strings.TrimSpace(x.SupplierName),
-				PerGarment:     fmt.Sprintf("%.3f", rateVal),
+				PerGarment:     fmt.Sprintf("%.3f", float64(milli)/1000),
 				UOM:            unit,
 				AllowanceValue: strings.TrimSpace(x.AllowanceValue),
 				AllowanceMode:  strings.TrimSpace(x.AllowanceMode),
-				Required:       fmt.Sprintf("%.3f", rateVal*float64(q)),
+				Required:       fmt.Sprintf("%d.%03d", reqMilli/1000, reqMilli%1000),
 			})
+		}
+		if !hasFabric {
+			return sourceSubmission{}, errors.New("BOM must contain at least one FABRIC requirement")
 		}
 		sub.Report.Materials = colorMats
 	}
@@ -1306,7 +1330,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		if allowMode != "FIXED" {
 			allowMode = "PCT"
 		}
-		intake.UpdateOrderIntakeBOMMeta(ctx, tx, tenant, rep.ID, strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode)
+		intake.UpdateOrderIntakeBOMMeta(ctx, tx, tenant, rep.ID, strings.TrimSpace(m.ColorCode), strings.TrimSpace(m.SKU), desc, supp, allowVal, allowMode)
 	}
 	mapping, err := json.Marshal(req)
 	if err != nil {

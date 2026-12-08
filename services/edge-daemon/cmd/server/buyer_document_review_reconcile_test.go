@@ -76,3 +76,44 @@ func TestRedactBuyerReviewCostsForNonCEO(t *testing.T) {
 		t.Fatalf("vendor price not redacted: %q", hints[0].MaterialLabel)
 	}
 }
+
+func TestPrepareBuyerSubmissionPerColorBOM(t *testing.T) {
+	po := buyerSource{ID: "DOC-PO-1", SHA256: "aaa", Segments: []buyerEvidence{{Ordinal: 1}}}
+	bom := buyerSource{ID: "DOC-BOM-1", SHA256: "bbb", Segments: []buyerEvidence{{Ordinal: 1}}}
+	baseReq := buyerReviewRequest{
+		PODocumentID:  po.ID,
+		BOMDocumentID: bom.ID,
+		PONumber:      "PO-MULTI-1",
+		StyleCode:     "STY-100",
+		ReviewNote:    "Checked two-color BOM carefully",
+		Acknowledged:  true,
+		SKUs: []buyerSKU{
+			{Color: "BLACK", Size: "M", Quantity: 100, SourceOrdinal: 1},
+			{Color: "NAVY", Size: "M", Quantity: 200, SourceOrdinal: 1},
+		},
+		Materials: []buyerMaterial{
+			{ColorCode: "BLACK", SKU: "SHELL-FAB", Category: "FABRIC", PerGarment: "1.500", UOM: "M", SourceOrdinal: 1},
+			{ColorCode: "NAVY", SKU: "SHELL-FAB", Category: "FABRIC", PerGarment: "1.750", UOM: "M", SourceOrdinal: 1},
+		},
+	}
+	sub, err := prepareBuyerSubmission(baseReq, po, bom)
+	if err != nil {
+		t.Fatalf("expected valid per-color BOM, got err: %v", err)
+	}
+	if len(sub.Report.Materials) != 2 {
+		t.Fatalf("expected 2 per-color materials, got %d", len(sub.Report.Materials))
+	}
+	if sub.Report.Materials[0].Required != "150.000" || sub.Report.Materials[1].Required != "350.000" {
+		t.Fatalf("unexpected per-color required totals: %+v", sub.Report.Materials)
+	}
+
+	// Second color with invalid 0 consumption must be rejected even though first color was valid.
+	badReq := baseReq
+	badReq.Materials = []buyerMaterial{
+		{ColorCode: "BLACK", SKU: "SHELL-FAB", Category: "FABRIC", PerGarment: "1.500", UOM: "M", SourceOrdinal: 1},
+		{ColorCode: "NAVY", SKU: "SHELL-FAB", Category: "FABRIC", PerGarment: "0", UOM: "M", SourceOrdinal: 1},
+	}
+	if _, err := prepareBuyerSubmission(badReq, po, bom); err == nil {
+		t.Fatal("expected error for zero consumption on second color BOM row")
+	}
+}

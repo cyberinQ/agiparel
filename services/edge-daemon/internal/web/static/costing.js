@@ -437,7 +437,62 @@
         }
       }
 
-      const mats = o.materials || [];
+      const rawMats = o.materials || [];
+      const colorQtyLookup = new Map();
+      let skuGrandTotal = 0;
+      for (const s of skus) {
+        const ck = String(s.color ?? s.color_code ?? '').trim().toUpperCase();
+        const q = Number(s.quantity ?? s.ordered_qty ?? 0) || 0;
+        if (ck) colorQtyLookup.set(ck, (colorQtyLookup.get(ck) || 0) + q);
+        skuGrandTotal += q;
+      }
+      const hasColorScopedBOM = rawMats.some(m => String(m.color_code || '').trim() !== '');
+      let mats = rawMats;
+      if (hasColorScopedBOM && skuGrandTotal > 0) {
+        const grouped = new Map();
+        for (const m of rawMats) {
+          const cat = String(m.category || 'FABRIC').toUpperCase() === 'TRIM' ? 'TRIM' : 'FABRIC';
+          const uom = String(m.uom || (cat === 'FABRIC' ? 'M' : 'PCS')).trim().toUpperCase();
+          const key = `${String(m.material_sku || '').trim().toUpperCase()}\u0000${cat}\u0000${uom}`;
+          const colKey = String(m.color_code || '').trim().toUpperCase();
+          const weightQty = (colKey && colorQtyLookup.get(colKey)) || skuGrandTotal;
+          const rateNum = Number(m.qty_per_garment ?? m.per_garment ?? 0) || 0;
+          const allowVal = Number(m.allowance_value);
+          const allowMode = String(m.allowance_mode || 'PCT').toUpperCase();
+          let effWastage = Number.isFinite(allowVal) && allowVal >= 0 ? allowVal : (cat === 'FABRIC' ? 2 : 0);
+          if (allowMode === 'FIXED' && rateNum > 0 && effWastage > 0) {
+            effWastage = (effWastage / rateNum) * 100;
+          }
+          const prev = grouped.get(key) || {
+            material_sku: m.material_sku,
+            category: cat,
+            uom: m.uom || uom,
+            supplier_name: (m.supplier_name || '').trim(),
+            description: (m.description || '').trim(),
+            weightedRateSum: 0,
+            weightedWastageSum: 0,
+            totalWeight: 0,
+            colors: []
+          };
+          prev.weightedRateSum += rateNum * weightQty;
+          prev.weightedWastageSum += effWastage * weightQty;
+          prev.totalWeight += weightQty;
+          if (colKey) prev.colors.push(colKey);
+          if (!prev.supplier_name && m.supplier_name) prev.supplier_name = String(m.supplier_name).trim();
+          if (!prev.description && m.description) prev.description = String(m.description).trim();
+          grouped.set(key, prev);
+        }
+        mats = Array.from(grouped.values()).map(g => ({
+          material_sku: g.material_sku,
+          category: g.category,
+          uom: g.uom,
+          supplier_name: g.supplier_name,
+          description: g.colors.length ? `${g.description ? g.description + ' · ' : ''}Colors: ${g.colors.join(', ')}` : g.description,
+          per_garment: (g.weightedRateSum / skuGrandTotal).toFixed(4),
+          allowance_value: g.totalWeight > 0 ? (g.weightedWastageSum / g.totalWeight).toFixed(2) : '0',
+          allowance_mode: 'PCT'
+        }));
+      }
       if (mats.length) {
         const bb = $('bom-body');
         bb.replaceChildren();

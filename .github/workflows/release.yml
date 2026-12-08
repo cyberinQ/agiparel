@@ -111,3 +111,9 @@ jobs:
         env:
           AGIPAREL_TEST_DB_DISPOSABLE: YES
         run: sh scripts/test_factory_v41_multitenant_load.sh
+      - name: Apply and verify additive migrations (0003-0004, 0006-0020)
+        run: |
+          set -euo pipefail
+          for f in services/core-api/migrations/0003_*.sql services/core-api/migrations/0004_*.sql services/core-api/migrations/000[6-9]_*.sql services/core-api/migrations/00[1-9][0-9]_*.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$f"
+          done

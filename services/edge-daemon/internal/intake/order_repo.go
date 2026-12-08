@@ -8,6 +8,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -204,6 +207,11 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 		return rep, err
 	}
 
+	colorQty := map[string]int64{}
+	for _, sk := range rep.SKUs {
+		colorQty[strings.ToUpper(strings.TrimSpace(sk.Color))] += sk.Quantity
+	}
+
 	bomRows, err := tx.QueryContext(ctx, `
 		SELECT COALESCE(color_code,''), material_sku, category, COALESCE(description,''), COALESCE(supplier_name,''),
 		       qty_per_garment::text, uom, COALESCE(allowance_value::text,'0'), COALESCE(allowance_mode,'PCT'),
@@ -217,6 +225,15 @@ func LoadOrderIntakeDetail(ctx context.Context, tx *sql.Tx, tenant, id string) (
 		var m OrderMaterial
 		if err = bomRows.Scan(&m.ColorCode, &m.SKU, &m.Category, &m.Description, &m.SupplierName, &m.PerGarment, &m.UOM, &m.AllowanceValue, &m.AllowanceMode, &m.Required); err != nil {
 			break
+		}
+		if colKey := strings.ToUpper(strings.TrimSpace(m.ColorCode)); colKey != "" {
+			if cq := colorQty[colKey]; cq > 0 {
+				if rate, pErr := strconv.ParseFloat(strings.TrimSpace(m.PerGarment), 64); pErr == nil && rate > 0 {
+					milli := int64(math.Round(rate * 1000))
+					reqMilli := milli * cq
+					m.Required = fmt.Sprintf("%d.%03d", reqMilli/1000, reqMilli%1000)
+				}
+			}
 		}
 		rep.Materials = append(rep.Materials, m)
 	}

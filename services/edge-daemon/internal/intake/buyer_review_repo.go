@@ -165,13 +165,13 @@ func ListBuyerSuppliers(ctx context.Context, tx *sql.Tx, tenant string) ([]strin
 	return suppliers, supplierBySKU
 }
 
-func UpdateOrderIntakeBOMMeta(ctx context.Context, tx *sql.Tx, tenant, intakeID, sku, desc, supp string, allowVal float64, allowMode string) {
+func UpdateOrderIntakeBOMMeta(ctx context.Context, tx *sql.Tx, tenant, intakeID, colorCode, sku, desc, supp string, allowVal float64, allowMode string) {
 	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_bom_meta`); spErr == nil {
 		if _, uErr := tx.ExecContext(ctx, `
 			UPDATE order_intake_bom_v5
-			SET description = $4, supplier_name = $5, allowance_value = $6, allowance_mode = $7
-			WHERE tenant_id = $1 AND intake_id = $2 AND material_sku = $3`,
-			tenant, intakeID, sku, desc, supp, allowVal, allowMode); uErr != nil {
+			SET description = $5, supplier_name = $6, allowance_value = $7, allowance_mode = $8
+			WHERE tenant_id = $1 AND intake_id = $2 AND color_code = $3 AND material_sku = $4`,
+			tenant, intakeID, colorCode, sku, desc, supp, allowVal, allowMode); uErr != nil {
 			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_bom_meta`)
 		}
 		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_bom_meta`)
@@ -203,6 +203,10 @@ type SharedWorkDraft struct {
 }
 
 func EnsureWorkDraftSchema(ctx context.Context, tx *sql.Tx) error {
+	var reg sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('public.buyer_work_drafts_v56')::text`).Scan(&reg); err == nil && reg.Valid && reg.String != "" {
+		return nil
+	}
 	_, err := tx.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS public.buyer_work_drafts_v56 (
 			tenant_id varchar(64) NOT NULL,
