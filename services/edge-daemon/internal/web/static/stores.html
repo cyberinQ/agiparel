@@ -204,6 +204,46 @@
       </table>
     </div>
   </div>
+
+  <!-- PRAGMATIC EXCEPTIONS, IN-FLIGHT CHANGES, OVER-RUN & INTEGRATIONS (v62/v63) -->
+  <details style="margin-top:16px;" open>
+    <summary style="font-weight:800;cursor:pointer;color:#0f172a;">Pragmatic Floor Exceptions, In-Flight Changes, Extra-Piece Over-Runs &amp; ERP/Finance/Compliance APIs</summary>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
+      <a href="/api/v1/integrations/erp/orders" target="_blank" class="refresh" style="text-decoration:none;font-size:11px;">ERP Sync JSON ↗</a>
+      <a href="/api/v1/integrations/erp/orders?format=csv" class="refresh" style="text-decoration:none;font-size:11px;">ERP Orders CSV ↓</a>
+      <a href="/api/v1/integrations/finance/ledger" target="_blank" class="refresh" style="text-decoration:none;font-size:11px;">Finance GL &amp; Valuation JSON ↗</a>
+      <a href="/api/v1/integrations/finance/ledger?format=csv" class="refresh" style="text-decoration:none;font-size:11px;">Finance Variance CSV ↓</a>
+      <a href="/api/v1/integrations/compliance/trade" target="_blank" class="refresh" style="text-decoration:none;font-size:11px;">Export/Import HTS &amp; COO JSON ↗</a>
+      <a href="/api/v1/provenance/story" target="_blank" class="refresh" style="text-decoration:none;font-size:11px;">Chain of Logs Proof JSON-LD ↗</a>
+    </div>
+    <form id="ct-exc-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:10px;background:#fefce8;border:1px solid #fde047;border-radius:8px;margin-bottom:10px;">
+      <label style="font-size:11px;">Workflow Action
+        <select id="ct-exc-action">
+          <option value="store_qc_reject_rtv">Store QC Reject / RTV (Debit Note)</option>
+          <option value="prod_reject_recut">Catastrophic Production Reject → Recut Lock</option>
+          <option value="bom_eco_swap">In-Flight BOM ECO Swap</option>
+          <option value="po_amendment">In-Flight Buyer PO Amendment</option>
+          <option value="excess_overrun_request">Excess Material → Extra Pcs (Buyer Consent)</option>
+          <option value="cycle_count_adj">Physical Cycle-Count Reconciliation</option>
+        </select>
+      </label>
+      <label style="font-size:11px;">OB (if applicable)<select id="ct-exc-bulletin"><option value="">Optional OB…</option></select></label>
+      <label style="font-size:11px;width:120px;">SKU Code<input id="ct-exc-sku" placeholder="FAB-TWILL-BLK"></label>
+      <label style="font-size:11px;width:120px;">New SKU (ECO)<input id="ct-exc-new-sku" placeholder="Replacement SKU"></label>
+      <label style="font-size:11px;width:120px;">Lot Code<input id="ct-exc-lot" placeholder="LOT-001"></label>
+      <label style="font-size:11px;width:90px;">Qty / Phys.<input id="ct-exc-qty" type="number" step="0.1" placeholder="25"></label>
+      <label style="font-size:11px;width:85px;">Extra Pcs<input id="ct-exc-pcs" type="number" step="1" placeholder="120"></label>
+      <label style="font-size:11px;width:85px;">Price ($)<input id="ct-exc-price" type="number" step="0.01" placeholder="6.90"></label>
+      <label style="font-size:11px;width:140px;">Buyer Ref / Reason<input id="ct-exc-reason" placeholder="Cause / buyer email ref"></label>
+      <button type="submit">Log &amp; Apply</button>
+    </form>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th>Type</th><th>Style / PO</th><th>SKU / Lot</th><th style="text-align:right;">Qty Δ / Extra Pcs</th><th style="text-align:right;">Impact ($)</th><th>Status</th><th>Cause / Buyer Ref</th><th>Action</th></tr></thead>
+        <tbody id="ct-exc-tbody"></tbody>
+      </table>
+    </div>
+  </details>
 </section>
 <div class="work-grid">
 <section class="panel" aria-labelledby="roll-form-title"><div class="section-head"><div><span class="eyebrow">STEP 1</span><h2 id="roll-form-title">Check a fabric roll</h2></div><a href="/documents">Upload roll papers ↗</a></div>

@@ -25,6 +25,8 @@
 
   const state = {
     data: null,
+    exceptions: [],
+    canApprove: false,
     bulletins: [],
     catFilter: 'ALL',
     ownFilter: 'ALL',
@@ -49,14 +51,18 @@
 
   async function refreshControlTower() {
     try {
-      const [ct, obList] = await Promise.all([
+      const [ct, obList, excOut] = await Promise.all([
         apiJSON('/api/v1/stores/control-tower'),
-        apiJSON('/api/v1/operation-bulletin').catch(() => ({ bulletins: [] }))
+        apiJSON('/api/v1/operation-bulletin').catch(() => ({ bulletins: [] })),
+        apiJSON('/api/v1/stores/exceptions').catch(() => ({ exceptions: [] }))
       ]);
       state.data = ct;
+      state.canApprove = !!ct.can_approve;
       state.bulletins = obList.bulletins || [];
+      state.exceptions = excOut.exceptions || [];
       renderControlTower();
       renderOBLocksTab();
+      renderExceptionsTable();
       populateBulletinSelects();
     } catch (e) {
       setCTStatus(`Could not load Control Tower: ${e.message}`, true);
@@ -64,7 +70,7 @@
   }
 
   function populateBulletinSelects() {
-    const sels = ['ct-lock-bulletin', 'ct-po-bulletin'];
+    const sels = ['ct-lock-bulletin', 'ct-po-bulletin', 'ct-exc-bulletin'];
     for (const id of sels) {
       const sel = $(id);
       if (!sel) continue;
@@ -343,6 +349,44 @@
     });
   }
 
+  function renderExceptionsTable() {
+    const tb = $('ct-exc-tbody');
+    if (!tb) return;
+    tb.replaceChildren();
+    if (!state.exceptions.length) {
+      tb.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:10px;color:#64748b;">No exceptions, in-flight changes, or excess over-run requests logged yet.</td></tr>`;
+      return;
+    }
+    for (const e of state.exceptions) {
+      const tr = document.createElement('tr');
+      const canAppOverrun = state.canApprove && e.event_type === 'EXCESS_OVERRUN_REQUEST' && e.status === 'REQUESTED_FROM_BUYER';
+      tr.innerHTML = `
+        <td><strong>${esc(e.event_type)}</strong></td>
+        <td>${esc(e.style_code || '—')}${e.po_number ? ' · ' + esc(e.po_number) : ''}</td>
+        <td>${esc(e.sku_code || '—')}${e.lot_code ? ' / ' + esc(e.lot_code) : ''}</td>
+        <td style="text-align:right;">${e.qty_delta ? Number(e.qty_delta).toFixed(1) : ''}${e.extra_pcs ? ` +${e.extra_pcs} pcs` : ''}</td>
+        <td style="text-align:right;font-weight:700;">$${Number(e.cost_impact_usd || 0).toFixed(2)}</td>
+        <td><strong>${esc(e.status)}</strong></td>
+        <td style="font-size:11px;">${esc(e.root_cause || '')}${e.buyer_consent_ref ? ` (Ref: ${esc(e.buyer_consent_ref)})` : ''}</td>
+        <td>${canAppOverrun ? `<button type="button" class="primary ct-app-overrun-btn" data-id="${esc(e.id)}" style="font-size:11px;padding:2px 7px;">Approve Over-Run</button>` : '—'}</td>
+      `;
+      tb.appendChild(tr);
+    }
+    tb.querySelectorAll('.ct-app-overrun-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ref = window.prompt('Enter Buyer Consent / Email Ref for extra pieces:', 'BUYER-WAIVER-OK') || '';
+        try {
+          await apiJSON('/api/v1/stores/exceptions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'excess_overrun_approve', exception_id: btn.dataset.id, buyer_consent_ref: ref })
+          });
+          setCTStatus('Approved buyer-consented extra-piece over-run and extended OB material locks.');
+          await refreshControlTower();
+        } catch (err) { setCTStatus(err.message, true); }
+      });
+    });
+  }
+
   function bindControlTowerEvents() {
     if ($('ct-refresh-btn')) $('ct-refresh-btn').addEventListener('click', refreshControlTower);
     if ($('ct-cat-filter')) $('ct-cat-filter').addEventListener('change', (e) => { state.catFilter = e.target.value; renderControlTower(); });
@@ -444,6 +488,37 @@
             })
           });
           setCTStatus(`Synced OB locks (${out.lock_tier}) across materials, machines & skills.`);
+          await refreshControlTower();
+        } catch (e) { setCTStatus(e.message, true); }
+      });
+    }
+
+    const excForm = $('ct-exc-form');
+    if (excForm) {
+      excForm.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const action = $('ct-exc-action')?.value || '';
+        const qty = Number($('ct-exc-qty')?.value) || 0;
+        const payload = {
+          action,
+          bulletin_id: $('ct-exc-bulletin')?.value || '',
+          sku_code: ($('ct-exc-sku')?.value || '').trim(),
+          new_sku_code: ($('ct-exc-new-sku')?.value || '').trim(),
+          lot_code: ($('ct-exc-lot')?.value || '').trim(),
+          qty_delta: qty,
+          physical_qty: qty,
+          new_total_qty: qty,
+          extra_pcs: Number($('ct-exc-pcs')?.value) || 0,
+          agreed_unit_price: Number($('ct-exc-price')?.value) || 0,
+          buyer_consent_ref: ($('ct-exc-reason')?.value || '').trim(),
+          root_cause: ($('ct-exc-reason')?.value || '').trim()
+        };
+        try {
+          await apiJSON('/api/v1/stores/exceptions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+          });
+          setCTStatus(`Applied ${action} successfully.`);
+          excForm.reset();
           await refreshControlTower();
         } catch (e) { setCTStatus(e.message, true); }
       });

@@ -31,4 +31,20 @@ button{background:#1f5262;color:#fff;padding:11px 15px;border:1px solid #1f5262;
 <div class="buttons"><button data-action="OPEN_MANIFEST">Make dispatch list</button><button data-action="LOAD_CARTON">Scan sealed carton</button><button data-action="DISPATCH_REHEARSAL">Mark demo dispatch done</button></div>
 <details class="ag-work-extra"><summary>See saved dispatch lists</summary><div class="scroll"><table><thead><tr><th>Dispatch list</th><th>Factory</th><th>Status</th><th>Cartons</th><th>Pieces</th></tr></thead><tbody id="manifests"></tbody></table></div></details>
 <details class="ag-details"><summary>What this demo does not do</summary><p>It does not book a real shipment, reduce stock, make an invoice, or confirm a carrier pickup. Real dispatch needs proper approval.</p></details>
-</section></div></main><script src="/static/packing_execution.js" defer></script></body></html>
+</section>
+<section class="card wide" id="provenance-passport-panel" aria-label="Chain of Logs Shipping Tag Passport">
+  <h2>Step 4 — Proof of &ldquo;Chain of Logs&rdquo; (Every Garment Tells a Story)</h2>
+  <p class="muted">Publish tamper-evident SHA-256 hash-chained metadata (Raw Material Origin, Approved OB, Floor Trail &amp; Shipping Seal) alongside the final shipping tag &amp; carton paper.</p>
+  <div class="fields">
+    <label>Style #<input id="prov-style" placeholder="e.g. SWBS9064"></label>
+    <label>Buyer PO #<input id="prov-po" placeholder="e.g. 02-BC-3853"></label>
+    <label>Carton / SSCC #<input id="prov-carton" placeholder="e.g. CTN-001"></label>
+    <label>RFID EPC (optional)<input id="prov-epc" placeholder="Optional garment/carton EPC"></label>
+  </div>
+  <div class="buttons">
+    <button type="button" id="prov-generate">Generate Chain of Logs Proof</button>
+    <button type="button" id="prov-download" class="secondary" disabled>Download Shipping Tag JSON-LD ↓</button>
+  </div>
+  <div id="prov-output" class="tiny" aria-live="polite">Click <strong>Generate Chain of Logs Proof</strong> to seal shipping-tag provenance metadata.</div>
+</section>
+</div></main><script src="/static/packing_execution.js" defer></script><script src="/static/packing_provenance_v63.js" defer></script></body></html>
