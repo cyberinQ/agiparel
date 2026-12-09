@@ -67,3 +67,31 @@ func TestTechpackBOMReassemblesPageSegmentsAndPreservesExactOrdinal(t *testing.T
 		t.Fatalf("split lost row: %+v %+v", result, cover)
 	}
 }
+
+func TestPEIPLMBOMWrappedCategoryExtractsRealCodeNotApprovalComment(t *testing.T) {
+	page := buyerEvidence{
+		Ordinal: 3,
+		Kind:    "PAGE",
+		Locator: json.RawMessage(`{"page":3}`),
+		Content: strings.Join([]string{
+			"SAVANE   SWBS9064 - BOM [1050801]   SPRING 2019",
+			"Item/Description   Qty   Category/Supplier   Placement",
+			"SVB17_ML                                                   1        LABEL/          SEE PO        SEE ARTWORK",
+			"TRUELY APPROVED 4/17 $0.39/DZ NO MIN LT 2-3 WKS",
+			"SVB19_B_C_FF_SMP_PF                                        1      POCKET            SEE PO        SEE ARTWORK",
+			"TRUELY APPROVED 5/18 $0.076 NO MIN LT 2-3 WKS                     FLASHER/",
+			"SVB19_OFP_SLMF_JTI                                         1     JOKER TAG/      SEE PO- NEW   SEE ARTWORK",
+			"TRUELY APPROVED 4/19 $0.058 MIN 30 PCS/SKU LT 2-3 WKS",
+		}, "\n"),
+	}
+	rows, _, _ := detectTechPackBOM([]buyerEvidence{page})
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 PEI BOM rows, got %d: %+v", len(rows), rows)
+	}
+	if rows[1].SuggestedCode != "SVB19_B_C_FF_SMP_PF" || rows[1].Component != "SVB19_B_C_FF_SMP_PF" || rows[1].RawQuantity != "1" {
+		t.Fatalf("wrapped POCKET/FLASHER row failed to recover real code: %+v", rows[1])
+	}
+	if !strings.Contains(rows[1].MaterialLabel, "TRUELY APPROVED") {
+		t.Fatalf("expected description to preserve approval note, got: %q", rows[1].MaterialLabel)
+	}
+}

@@ -312,15 +312,55 @@ func detectTechPackBOM(segments []buyerEvidence) ([]buyerBOMHint, buyerBOMCovera
 	return hints, coverage, issues
 }
 
-var peiBOMCatRe = regexp.MustCompile(`(?i)\b(FABRIC|BUTTONS|THREAD|ZIPPERS|LABELS?|FLASHER|JOKER\s+TAG|INTERLINING|POCKETING|TRIMS|PACKING)/`)
+var (
+	peiBOMCatRe            = regexp.MustCompile(`(?i)\b(FABRIC|BUTTONS|THREAD|ZIPPERS|LABELS?|FLASHER|JOKER\s+TAG|INTERLINING|POCKETING|TRIMS|PACKING)/`)
+	peiApprovalOrCommentRe = regexp.MustCompile(`(?i)(?:\bAPPROVED\b|\bNO\s+MIN\b|\bLT\s+\d|/\s*DZ\b|\$\s*[0-9]|^\s*\d+\s*\))`)
+	peiFooterOrHeaderRe    = regexp.MustCompile(`(?i)(?:^Printed:|^Copyright|PEI\s+PLM\s+SPECS|Item/Description|Content/Construction)`)
+	peiMultiSpaceRe        = regexp.MustCompile(`\s{2,}`)
+)
+
+func peiLeftCol(line string, catCol int) string {
+	if len(line) == 0 {
+		return ""
+	}
+	cut := len(line)
+	if catCol > 4 && catCol-2 < cut {
+		cut = catCol - 2
+	}
+	raw := strings.TrimRight(line[:cut], " \t")
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	// If multiple wide columns appear inside the slice, take only the left description column
+	parts := peiMultiSpaceRe.Split(strings.TrimSpace(raw), 2)
+	return strings.TrimSpace(parts[0])
+}
 
 func detectPEIPLMBOMPage(page bomSourcePage) []buyerBOMHint {
 	out := []buyerBOMHint{}
 	lines := strings.Split(page.Text, "\n")
-	offset := 0
-	for _, line := range lines {
-		lineStart := offset
-		offset += len(line) + 1
+	// Precompute byte offsets for each line so SourceOrdinal stays exact
+	offsets := make([]int, len(lines))
+	off := 0
+	for i, ln := range lines {
+		offsets[i] = off
+		off += len(ln) + 1
+	}
+
+	// Track which line indices are anchor rows so continuation capture stops cleanly
+	isAnchor := make([]bool, len(lines))
+	type peiMatch struct {
+		lineIdx  int
+		codeIdx  int
+		catCol   int
+		catRaw   string
+		cat      string
+		itemCode string
+		qty      string
+		extra    string
+	}
+	matches := []peiMatch{}
+	for i, line := range lines {
 		loc := peiBOMCatRe.FindStringSubmatchIndex(line)
 		if loc == nil || loc[0] < 3 {
 			continue
@@ -334,22 +374,95 @@ func detectPEIPLMBOMPage(page bomSourcePage) []buyerBOMHint {
 		if left == "" {
 			continue
 		}
+		codeIdx := i
+		itemCode := left
 		qty := ""
-		fields := strings.Fields(left)
-		if len(fields) >= 2 && bomQuantityText.MatchString(fields[len(fields)-1]) {
-			qty = fields[len(fields)-1]
-			left = strings.TrimSpace(strings.Join(fields[:len(fields)-1], " "))
+		extra := ""
+
+		// Generic multi-line wrapped category handling (e.g. "POCKET" on line i-1, "FLASHER/" on line i):
+		// When the "/" category token wrapped onto the comment/approval line, recover the actual item code
+		// and quantity from the immediately preceding line (lines[i-1]).
+		if i > 0 && !isAnchor[i-1] && peiApprovalOrCommentRe.MatchString(left) {
+			prev := strings.TrimSpace(lines[i-1])
+			if prev != "" && !peiFooterOrHeaderRe.MatchString(prev) && !peiApprovalOrCommentRe.MatchString(prev) {
+				cols := peiMultiSpaceRe.Split(prev, -1)
+				if len(cols) >= 1 && strings.TrimSpace(cols[0]) != "" {
+					codeIdx = i - 1
+					itemCode = strings.TrimSpace(cols[0])
+					if len(cols) >= 2 && bomQuantityText.MatchString(strings.TrimSpace(cols[1])) {
+						qty = strings.TrimSpace(cols[1])
+						if len(cols) >= 3 && len(strings.TrimSpace(cols[2])) <= 24 {
+							catRaw = strings.ToUpper(strings.TrimSpace(cols[2])) + " " + catRaw
+						}
+					}
+					extra = left
+				}
+			}
 		}
-		state, hint := bomReason(qty)
+
+		if qty == "" {
+			fields := strings.Fields(itemCode)
+			if len(fields) >= 2 && bomQuantityText.MatchString(fields[len(fields)-1]) {
+				qty = fields[len(fields)-1]
+				itemCode = strings.TrimSpace(strings.Join(fields[:len(fields)-1], " "))
+			}
+		}
+
+		isAnchor[i] = true
+		isAnchor[codeIdx] = true
+		matches = append(matches, peiMatch{
+			lineIdx:  i,
+			codeIdx:  codeIdx,
+			catCol:   loc[0],
+			catRaw:   catRaw,
+			cat:      cat,
+			itemCode: itemCode,
+			qty:      qty,
+			extra:    extra,
+		})
+	}
+
+	for idx, m := range matches {
+		nextStop := len(lines)
+		if idx+1 < len(matches) {
+			nextStop = matches[idx+1].codeIdx
+		}
+		descParts := []string{m.itemCode}
+		if m.extra != "" {
+			descParts = append(descParts, m.extra)
+		}
+		// Gather up to 3 clean left-column spec continuation lines (fabric content, GSM, button/zipper finish, nominated mill)
+		for k := m.lineIdx + 1; k < nextStop && len(descParts) < 4; k++ {
+			ln := lines[k]
+			if strings.TrimSpace(ln) == "" || peiFooterOrHeaderRe.MatchString(strings.TrimSpace(ln)) {
+				continue
+			}
+			col := peiLeftCol(ln, m.catCol)
+			if col == "" || peiFooterOrHeaderRe.MatchString(col) {
+				continue
+			}
+			// Skip long numbered multi-vendor approval matrices ("1) RPAC...", "2) BEIJING...")
+			if regexp.MustCompile(`^\d+\s*\)`).MatchString(col) {
+				break
+			}
+			if !strings.EqualFold(col, m.itemCode) {
+				descParts = append(descParts, col)
+			}
+		}
+		fullDesc := strings.Join(descParts, " · ")
+		if len(fullDesc) > 190 {
+			fullDesc = strings.TrimSpace(fullDesc[:190])
+		}
+		state, hint := bomReason(m.qty)
 		out = append(out, buyerBOMHint{
-			Component:     left,
-			MaterialLabel: left,
-			SuggestedCode: bomSuggestedCode(left, ""),
-			Category:      cat,
-			Section:       "PEI PLM " + catRaw,
-			RawQuantity:   qty,
+			Component:     m.itemCode,
+			MaterialLabel: fullDesc,
+			SuggestedCode: bomSuggestedCode(m.itemCode, ""),
+			Category:      m.cat,
+			Section:       "PEI PLM " + m.catRaw,
+			RawQuantity:   m.qty,
 			QuantityState: state,
-			SourceOrdinal: page.ordinalAt(lineStart),
+			SourceOrdinal: page.ordinalAt(offsets[m.codeIdx]),
 			Page:          page.Page,
 			Hint:          hint,
 		})

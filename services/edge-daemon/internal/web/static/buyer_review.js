@@ -29,7 +29,7 @@ function saveLastSelection(data){
  try{window.localStorage.setItem(LAST_SEL_KEY,JSON.stringify({...data,saved_at:Date.now()}));}catch{}
 }
 function workDraftKey(poDoc,bomDoc,poNum){
- return `agiparel:buyer-review:workdraft:v2:${poDoc||''}:${bomDoc||''}:${String(poNum||'').trim()}`;
+ return `agiparel:buyer-review:workdraft:v3:${poDoc||''}:${bomDoc||''}:${String(poNum||'').trim()}`;
 }
 function readWorkDraft(poDoc,bomDoc,poNum){
  if(typeof window==='undefined'||!window.localStorage)return null;
@@ -444,7 +444,15 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   r.dataset.colorCode=item.color_code||'';
   field('material_sku',item.material_sku,'Code');
   const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');
-  field('description',item.description||'','Brief material description (e.g. 189 GSM twill, 4-hole button)');
+  const descEl=elt('textarea','bom-desc-textarea');
+  descEl.dataset.field='description';
+  descEl.rows=2;
+  descEl.placeholder='Brief material description (e.g. 189 GSM twill, 4-hole button)';
+  descEl.value=item.description||'';
+  const fitDesc=()=>{if(descEl.scrollHeight>44){descEl.style.height='auto';descEl.style.height=Math.min(140,Math.max(44,descEl.scrollHeight))+'px';}};
+  descEl.addEventListener('input',fitDesc);
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(fitDesc);
+  cell(r,descEl,'Description');
   const supp=field('supplier_name',item.supplier_name||'','Supplier (optional)');supp.setAttribute('list','ag-supplier-list');
   field('per_garment',item.per_garment,'e.g. 1.85 or 4');
   const uomInp=field('uom',item.uom,'m / yd / pcs');uomInp.setAttribute('list','ag-uom-list');
@@ -578,6 +586,10 @@ function applyOption(i, forceFresh=false){
   void loadServerWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number).then(srv=>{
    if(!srv||!srv.payload||reqEpoch!==analysisEpoch||selectedOption!==i)return;
    const p=srv.payload;
+   const srvQty=Array.isArray(p.skus)?p.skus.reduce((a,s)=>a+(Number(s.quantity)||0),0):0;
+   const freshQty=(item.skus||[]).reduce((a,s)=>a+(Number(s.quantity)||0),0);
+   // Ignore legacy 5,000-pc placeholder WIP drafts on Tech Pack Inquiry records when fresh PDF is per-piece (1 pc/color)
+   if(String(item.po_number||'').startsWith('INQ-') && srvQty===5000 && freshQty<=12)return;
    if(Array.isArray(p.skus)&&p.skus.length){
     window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,item.po_number),JSON.stringify(p));
     applyOption(i,false);
@@ -997,9 +1009,10 @@ function renderBomColorBar(skus){
  bar.hidden=false;
  bar.replaceChildren();
  const activeQty=activeBomColor==='__ALL__'?totalOrderQty:(colorQty.get(activeBomColor)||0);
+ const fmtQty=q=>(isRFQMode()&&q===1)?'Per-piece (1 pc)':`${q.toLocaleString('en-US')} pcs`;
  const hdr=elt('strong','',activeBomColor==='__ALL__'
-  ?`All Colors (${totalOrderQty.toLocaleString('en-US')} pcs):`
-  :`Active Color: ${activeBomColor.replaceAll('_',' ')} · ${activeQty.toLocaleString('en-US')} pcs`,bar);
+  ?`All Colors (${fmtQty(totalOrderQty)}):`
+  :`Active Color: ${activeBomColor.replaceAll('_',' ')} · ${fmtQty(activeQty)}`,bar);
  hdr.style.cssText='font-size:13px;color:#1e3a8a;margin-right:6px;';
  for(const col of colors){
   const cRows=allRows.filter(r=>r.dataset.colorCode===col);
@@ -1008,7 +1021,7 @@ function renderBomColorBar(skus){
    const u=(r.querySelector('[data-field="uom"]')?.value||'').trim();
    return pg>0 && u.length>0;
   }).length;
-  const btn=elt('button','secondary',`${col.replaceAll('_',' ')} · ${colorQty.get(col).toLocaleString('en-US')} pcs [${done}/${cRows.length}${done===cRows.length&&cRows.length>0?' ✓':''}]`,bar);
+  const btn=elt('button','secondary',`${col.replaceAll('_',' ')} · ${fmtQty(colorQty.get(col))} [${done}/${cRows.length}${done===cRows.length&&cRows.length>0?' ✓':''}]`,bar);
   btn.type='button';
   btn.style.cssText=`padding:5px 10px;min-height:32px;font-size:12px;${activeBomColor===col?'background:#1e3a8a;color:#fff;border-color:#1e3a8a;':''}`;
   btn.addEventListener('click',()=>{activeBomColor=col;renderBomColorBar(readRows('sku-rows'));});
