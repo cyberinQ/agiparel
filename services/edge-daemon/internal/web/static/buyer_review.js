@@ -341,16 +341,26 @@ async function loadSources(){
    return;
   }
 
-  // Honor explicit URL mode (?mode=po vs default Stage 1 Tech Pack Inquiry)
+  // Honor explicit URL mode & return-from-OB query params (?mode=po&po_doc=...&bom_doc=...&po=...&step=4)
   const urlSearch=typeof window!=='undefined'&&window.location?window.location.search:'';
-  const wantsPOMode=/[?&]mode=po\b/i.test(urlSearch);
+  const getQP=(name)=>{
+   const m=new RegExp(`[?&]${name}=([^&]*)`,'i').exec(urlSearch);
+   return m?decodeURIComponent(m[1].replace(/\+/g,' ')).trim():'';
+  };
+  const qpMode=getQP('mode');
+  const qpPoDoc=getQP('po_doc');
+  const qpBomDoc=getQP('bom_doc');
+  const qpPo=getQP('po');
+  const qpStep=getQP('step');
+  const wantsPOMode=qpMode.toLowerCase()==='po'||Boolean(qpPoDoc);
   if(wantsPOMode && optEl('mode-po')){optEl('mode-po').checked=true;}
+  if(qpStep && ['1','2','3','4','all'].includes(qpStep)){activeMod02Step=qpStep;}
   syncIntakeModeUI();
 
   // Stage 1 (DEFAULT): Tech Pack Inquiry (Pre-PO) — list ALL Tech Packs, auto-populate from first Tech Pack!
   if(isRFQMode()){
    const techPacks=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK');
-   const preferredTP=techPacks[0]||otherFiles[0]||sources[0];
+   const preferredTP=(qpBomDoc && sources.find(x=>x.id===qpBomDoc))||techPacks[0]||otherFiles[0]||sources[0];
    if(preferredTP){
     $('bom-source').value=preferredTP.id;
     report('load-message',`Reading Tech Pack ${preferredTP.filename}…`);
@@ -363,9 +373,12 @@ async function loadSources(){
 
   if(sources.length===1){poSel.value=sources[0].id;$('bom-source').value=sources[0].id;}
   
-  // Stage 2 (Buyer PO Arrived): restore PO context if present, otherwise pre-select first detected PO
+  // Stage 2 (Buyer PO Arrived): prioritize explicit return params, then saved PO context
   let restored=null;
-  if(typeof window!=='undefined'&&window.sessionStorage){
+  if(qpPoDoc && sources.some(x=>x.id===qpPoDoc)){
+   restored={po_document_id:qpPoDoc,bom_document_id:qpBomDoc,po_number:qpPo};
+  }
+  if(!restored && typeof window!=='undefined'&&window.sessionStorage){
    try{
     const ctx=JSON.parse(window.sessionStorage.getItem('agiparel:active-po-context:v51')||'null');
     if(ctx&&ctx.po_document_id&&sources.some(x=>x.id===ctx.po_document_id))restored=ctx;
@@ -379,7 +392,7 @@ async function loadSources(){
    poSel.value=restored.po_document_id;
    syncScopedBOMOptions(restored.po_document_id,false);
    if(restored.bom_document_id&&sources.some(x=>x.id===restored.bom_document_id))$('bom-source').value=restored.bom_document_id;
-   preferredPONumber=restored.po_number||'';
+   preferredPONumber=restored.po_number||qpPo||'';
    if($('po-source').value&&$('bom-source').value){void analyze();}
    return;
   }
@@ -1348,6 +1361,10 @@ function renderPreOBCard(){
   if(totalOrderQty>0)qs.set('order_qty',String(totalOrderQty));
   if(fobPrice>0)qs.set('fob',fobPrice.toFixed(2));
   if(shipDate)qs.set('ship_date',shipDate);
+  if(analyzedSources?.po)qs.set('po_doc',analyzedSources.po);
+  if(analyzedSources?.bom)qs.set('bom_doc',analyzedSources.bom);
+  if(po)qs.set('return_po',po);
+  qs.set('return_step','4');
   const url='/operation-bulletin'+(qs.toString()?'?'+qs.toString():'');
   openBtn.disabled=false;
   openBtn.textContent='Save & Open Operation Bulletin ↗';
@@ -1937,7 +1954,7 @@ function syncIntakeModeUI(){
  if(help)help.textContent=rfq
   ?'Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials & draft OB, then quote a price before any PO is issued.'
   :'Stage 2 (Buyer PO Arrived): Match the formal Purchase Order with its Tech Pack to confirm final quantities, lock the Operation Bulletin & reserve store stock.';
- if(an)an.textContent=rfq?'Assess Tech Pack →':'Match PO with Tech Pack →';
+ if(an)an.textContent=rfq?'Assess Tech Pack →':'Access Details →';
  if(rfq && sources.length){
   syncScopedBOMOptions('', true);
   const tp=sources.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||sources[0];

@@ -13,9 +13,11 @@
   <main class="ob-workspace">
     <!-- Controls Toolbar (hidden in print) -->
     <section class="ob-toolbar no-print" aria-label="Bulletin controls">
-      <div class="ob-toolbar-row">
+      <!-- Row 1: Navigation, Bulletin Picker & Primary Lifecycle Actions -->
+      <div class="ob-toolbar-row ob-toolbar-top">
+        <a id="btn-back-to-order" href="/buyer-review?mode=po&step=4" class="ob-btn secondary ob-back-btn" title="Return to Buyer Order &amp; Tech Pack details">← Back to Order</a>
         <label class="ob-ctrl">
-          <span>Saved Bulletins</span>
+          <span>Saved Bulletin</span>
           <select id="ob-bulletin-picker">
             <option value="">New / Current Bulletin…</option>
           </select>
@@ -27,125 +29,129 @@
           </select>
         </label>
         <div class="ob-ctrl">
-          <span>Bulletin View</span>
+          <span>View</span>
           <div class="ob-seg" role="group" aria-label="View mode">
-            <button type="button" id="btn-view-full" class="ob-seg-btn active" data-mode="full">Full Floor RFID (P1–2)</button>
-            <button type="button" id="btn-view-ie" class="ob-seg-btn" data-mode="ie">Standard IE (P3–4)</button>
+            <button type="button" id="btn-view-full" class="ob-seg-btn active" data-mode="full">Floor RFID</button>
+            <button type="button" id="btn-view-ie" class="ob-seg-btn" data-mode="ie">Standard IE</button>
           </div>
         </div>
-        <label class="ob-ctrl ob-ctrl-sm">
-          <span>Shift (min)</span>
-          <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
-        </label>
-        <label class="ob-ctrl ob-ctrl-sm">
-          <span>Line Eff. (%)</span>
-          <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
-        </label>
-        <label class="ob-ctrl ob-ctrl-sm">
-          <span>Manager Target/Day (0=Auto)</span>
-          <input id="inp-planned-target" type="number" min="0" step="10" value="0" />
-        </label>
-      </div>
-
-      <div class="ob-toolbar-row ob-toolbar-actions">
-        <div class="ob-btn-group">
-          <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Operation</button>
-          <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators & machines across operations and fix line bottlenecks">⚡ Auto-Balance Line</button>
-          <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and bundle/piece scan steps">Auto-Assign RFID</button>
-          <button type="button" id="btn-import-ch02" class="ob-btn secondary">Import Buyer Order Draft</button>
+        <div class="ob-btn-group ob-push-right">
           <button type="button" id="btn-save-draft" class="ob-btn primary">Save Draft</button>
           <button type="button" id="btn-mgr-review" class="ob-btn secondary">Manager Reviewed</button>
-          <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (Owner / CEO)</button>
-          <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>Create Revised Version (vN+1)</button>
+          <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (CEO)</button>
+          <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>New Version (vN+1)</button>
           <button type="button" id="btn-publish-floor" class="ob-btn floor" disabled title="Send this bulletin's stations, operators, and targets to the sewing floor">Publish to Floor (Assigned OB)</button>
-        </div>
-        <div class="ob-btn-group">
-          <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
           <button type="button" id="btn-print-pdf" class="ob-btn dark">Print / Save PDF</button>
         </div>
       </div>
 
-      <!-- Generic IE Auto-Balance & Delivery Feasibility Planner (hidden on print) -->
-      <div id="ob-balancer-bar" class="ob-balancer-bar no-print">
-        <div class="ob-balancer-controls">
-          <label class="ob-mini-ctrl">
-            <span>Line Balance Goal</span>
-            <select id="sel-balance-mode">
-              <option value="target">Hit Order Delivery Date</option>
-              <option value="manpower">Best Balance for Current Staff</option>
-              <option value="roster">Fit Factory Machines (No Shortages)</option>
-            </select>
-          </label>
-          <label class="ob-mini-ctrl">
-            <span>Order Qty</span>
-            <input id="inp-order-qty" type="number" min="0" step="100" placeholder="e.g. 16800" />
-          </label>
-          <label class="ob-mini-ctrl">
-            <span>Avail. Days</span>
-            <input id="inp-avail-days" type="number" min="1" max="365" step="1" placeholder="e.g. 25" />
-          </label>
-          <label class="ob-mini-ctrl ob-mini-xs">
-            <span>Lines</span>
-            <input id="inp-line-count" type="number" min="1" max="20" step="1" value="1" />
-          </label>
-          <label class="ob-mini-ctrl ob-mini-xs">
-            <span>CPM ($)</span>
-            <input id="inp-minute-cost" type="number" min="0" step="0.01" placeholder="0.08" />
-          </label>
-          <label class="ob-mini-ctrl ob-mini-xs">
-            <span>FOB ($)</span>
-            <input id="inp-fob-price" type="number" min="0" step="0.10" placeholder="6.90" />
-          </label>
-          <label class="ob-inline-check">
-            <input id="chk-enable-clubbing" type="checkbox" checked />
-            <span>Club compatible ops</span>
-          </label>
+      <!-- Row 2: Quick Shift/Target Parameters & Operation Actions -->
+      <div class="ob-toolbar-row ob-toolbar-ops">
+        <label class="ob-ctrl ob-ctrl-xs">
+          <span>Shift (min)</span>
+          <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
+        </label>
+        <label class="ob-ctrl ob-ctrl-xs">
+          <span>Line Eff. (%)</span>
+          <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
+        </label>
+        <label class="ob-ctrl ob-ctrl-xs">
+          <span>Target/Day</span>
+          <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="0 = Auto-calculated from bottleneck" />
+        </label>
+        <div class="ob-btn-group">
+          <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Op</button>
+          <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators &amp; machines across operations and fix line bottlenecks">⚡ Auto-Balance</button>
+          <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and scan steps">Auto-RFID</button>
+          <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
         </div>
-        <div id="ob-feasibility-summary" class="ob-feasibility-summary">Enter Order Qty &amp; Available Days to check learning-curve ramp schedule and recommended lines.</div>
+        <div id="ob-status-banner" class="ob-status ob-status-inline" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- Row 3: Clean Auto-Collapsed Secondary Tool Drawers -->
+      <div class="ob-drawers-row">
+        <details id="ob-balancer-drawer" class="ob-drawer">
+          <summary><span>⚙ Line Balance &amp; Delivery Planner</span><span id="ob-balancer-chip" class="ob-drawer-chip">Goal · Qty · Days · Lines</span></summary>
+          <div id="ob-balancer-bar" class="ob-balancer-bar">
+            <div class="ob-balancer-controls">
+              <label class="ob-mini-ctrl">
+                <span>Line Balance Goal</span>
+                <select id="sel-balance-mode">
+                  <option value="target">Hit Order Delivery Date</option>
+                  <option value="manpower">Best Balance for Current Staff</option>
+                  <option value="roster">Fit Factory Machines (No Shortages)</option>
+                </select>
+              </label>
+              <label class="ob-mini-ctrl">
+                <span>Order Qty</span>
+                <input id="inp-order-qty" type="number" min="0" step="100" placeholder="e.g. 16800" />
+              </label>
+              <label class="ob-mini-ctrl">
+                <span>Avail. Days</span>
+                <input id="inp-avail-days" type="number" min="1" max="365" step="1" placeholder="e.g. 25" />
+              </label>
+              <label class="ob-mini-ctrl ob-mini-xs">
+                <span>Lines</span>
+                <input id="inp-line-count" type="number" min="1" max="20" step="1" value="1" />
+              </label>
+              <label class="ob-mini-ctrl ob-mini-xs ob-ceo-only">
+                <span>CPM ($)</span>
+                <input id="inp-minute-cost" type="number" min="0" step="0.01" placeholder="0.08" />
+              </label>
+              <label class="ob-mini-ctrl ob-mini-xs ob-ceo-only">
+                <span>FOB ($)</span>
+                <input id="inp-fob-price" type="number" min="0" step="0.10" placeholder="6.90" />
+              </label>
+              <label class="ob-inline-check">
+                <input id="chk-enable-clubbing" type="checkbox" checked />
+                <span>Club compatible ops</span>
+              </label>
+            </div>
+            <div id="ob-feasibility-summary" class="ob-feasibility-summary">Enter Order Qty &amp; Available Days to check learning-curve ramp schedule and recommended lines.</div>
+          </div>
+        </details>
+
+        <details id="ob-floor-drawer" class="ob-drawer">
+          <summary><span>⚙ Floor Schedule, RFID Locks &amp; Approval Notes</span><span id="ob-lock-summary" class="ob-drawer-chip">Store &amp; RFID Locks</span></summary>
+          <div class="ob-drawer-body">
+            <div id="ob-approval-bar" class="ob-approval-input" hidden>
+              <label>
+                <span>Review / Approval Note:</span>
+                <input id="inp-approval-note" type="text" placeholder="e.g., Verified SAM, 9 belt loops for extended waist sizes, and UHF/NFC station layout" />
+              </label>
+            </div>
+            <div id="ob-floor-strip" class="ob-floor-strip">
+              <div class="ob-floor-status">
+                <strong>Floor Schedule:</strong>
+                <span id="ob-floor-summary">Not yet published to floor.</span>
+              </div>
+              <div class="ob-floor-meta">
+                <label>Unit <input id="inp-floor-unit" type="text" value="UNIT-01" /></label>
+                <label>From <input id="inp-floor-from" type="date" /></label>
+                <label>To <input id="inp-floor-to" type="date" /></label>
+              </div>
+            </div>
+            <div id="ob-rfid-strip" class="ob-rfid-strip">
+              <div class="ob-floor-status">
+                <strong>RFID &amp; Locks:</strong>
+                <span id="ob-rfid-summary">No active physical RFID tags linked yet.</span>
+              </div>
+              <div class="ob-floor-meta">
+                <button type="button" id="btn-refresh-rfid" class="ob-mini-btn">Refresh</button>
+                <a id="link-ob-rfid-pool" href="/rfid-tags" class="ob-mini-link">RFID Pool ↗</a>
+                <a href="/stores" class="ob-mini-link">Stores Locks ↗</a>
+                <button type="button" id="btn-import-ch02" class="ob-mini-btn">Import Buyer Order Draft</button>
+                <label class="ob-inline-check" style="margin-left:6px;">
+                  <input id="chk-active-machines" type="checkbox" />
+                  <span>Active machine types only</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div id="ob-advisories-bar" class="ob-advisories-bar no-print" hidden></div>
-
-      <div id="ob-approval-bar" class="ob-approval-input no-print" hidden>
-        <label>
-          <span>Review / Approval Note:</span>
-          <input id="inp-approval-note" type="text" placeholder="e.g., Verified SAM, 9 belt loops for extended waist sizes, and UHF/NFC station layout" />
-        </label>
-      </div>
-
-      <div class="ob-toolbar-row ob-filter-row">
-        <label class="ob-inline-check">
-          <input id="chk-active-machines" type="checkbox" />
-          <span>Machinery table: active types only</span>
-        </label>
-      </div>
-
-      <div id="ob-floor-strip" class="ob-floor-strip no-print">
-        <div class="ob-floor-status">
-          <strong>Floor Assignment (Assigned OB):</strong>
-          <span id="ob-floor-summary">Not yet published to floor. Approve or review bulletin, then click Publish to Floor.</span>
-        </div>
-        <div class="ob-floor-meta">
-          <label>Unit <input id="inp-floor-unit" type="text" value="UNIT-01" /></label>
-          <label>From <input id="inp-floor-from" type="date" /></label>
-          <label>To <input id="inp-floor-to" type="date" /></label>
-        </div>
-      </div>
-
-      <div id="ob-rfid-strip" class="ob-rfid-strip no-print">
-        <div class="ob-floor-status">
-          <strong>Live RFID &amp; Resource Lock Status:</strong>
-          <span id="ob-rfid-summary">No active physical RFID tags linked to this Style/PO yet.</span>
-          <span id="ob-lock-summary" style="margin-left:8px;font-weight:700;color:#4c1d95;"></span>
-        </div>
-        <div class="ob-floor-meta">
-          <button type="button" id="btn-refresh-rfid" class="ob-mini-btn">Refresh RFID &amp; Locks</button>
-          <a id="link-ob-rfid-pool" href="/rfid-tags" class="ob-mini-link">Open RFID Pool / Scan Tags ↗</a>
-          <a href="/stores" class="ob-mini-link">Materials &amp; Stores Locks ↗</a>
-        </div>
-      </div>
-
-      <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>
     </section>
 
     <!-- In-Situ Tech Pack Drawings & Sketches (visible while building/reviewing OB, hidden on formal print) -->

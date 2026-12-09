@@ -921,6 +921,14 @@
         ? 'Publish this bulletin’s stations, operators, and targets directly to the sewing floor (ob_assignments_v52)'
         : 'Save and mark Manager Reviewed or Approved before publishing to the floor';
     }
+    // Hide CEO-only CPM / FOB inputs for non-CEO accounts
+    document.querySelectorAll('.ob-ceo-only').forEach((el) => { el.hidden = !state.canApprove; });
+    const balChip = $('ob-balancer-chip');
+    if (balChip) {
+      const oq = Number($('inp-order-qty')?.value || 0);
+      const ln = Number($('inp-line-count')?.value || 1);
+      balChip.textContent = oq > 0 ? `${oq.toLocaleString()} pcs · ${ln} line${ln === 1 ? '' : 's'}` : 'Goal · Qty · Days · Lines';
+    }
     refreshOBDrawings();
   }
 
@@ -2258,6 +2266,21 @@
     const fobPrice = Number(params.get('fob') || 0);
     if (orderQty > 0 && $('inp-order-qty')) $('inp-order-qty').value = String(orderQty);
     if (fobPrice > 0 && $('inp-fob-price')) $('inp-fob-price').value = fobPrice.toFixed(2);
+    // Wire "← Back to Order" button so users return straight to their exact PO + Tech Pack + Step 4
+    const backBtn = $('btn-back-to-order');
+    if (backBtn) {
+      const bqs = new URLSearchParams();
+      bqs.set('mode', 'po');
+      const poDoc = params.get('po_doc') || '';
+      const bomDoc = params.get('bom_doc') || '';
+      const retPO = params.get('return_po') || po || '';
+      const retStep = params.get('return_step') || '4';
+      if (poDoc) bqs.set('po_doc', poDoc);
+      if (bomDoc) bqs.set('bom_doc', bomDoc);
+      if (retPO) bqs.set('po', retPO);
+      bqs.set('step', retStep);
+      backBtn.href = '/buyer-review?' + bqs.toString();
+    }
 
     let loaded = false;
     if (id) {
