@@ -56,10 +56,36 @@
         <div class="fresh-pill" style="border-color:#fde68a;background:#fffbeb;"><strong>Exceptions &amp; Variance P&amp;L</strong><small id="kpi-fin-var" style="display:block;font-size:12px;font-weight:700;color:#92400e;margin-top:3px;">—</small></div>
         <div class="fresh-pill" style="border-color:#cbd5e1;background:#f8fafc;"><strong>OB Locks &amp; Store Readiness</strong><small id="kpi-store-ready" style="display:block;font-size:12px;font-weight:700;color:#0f172a;margin-top:3px;">—</small></div>
         <div class="fresh-pill" style="border-color:#bae6fd;background:#f0f9ff;"><strong>Live Physical RFID Pool</strong><small id="kpi-rfid-pool" style="display:block;font-size:12px;font-weight:700;color:#0369a1;margin-top:3px;">—</small></div>
+        <div class="fresh-pill" style="border-color:#fed7aa;background:#fff7ed;"><strong>Morning Shift &amp; Machines</strong><small id="kpi-floor-health" style="display:block;font-size:12px;font-weight:700;color:#c2410c;margin-top:3px;">—</small></div>
       </div>
       <p id="ceo-action-msg" style="margin:8px 0 0;font-size:12px;font-weight:700;color:#15803d;" role="status" aria-live="polite"></p>
       <div id="freshness-host" class="fresh-grid" style="margin-top:12px;"></div>
       <div id="stage-rollup-host" class="stage-grid"></div>
+    </div>
+
+    <div class="card" id="ceo-tweaks-panel" style="border-color:#99f6e4;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div>
+          <h3 style="margin:0;">⚡ Real-Time Optimization &amp; Plan-Tweak Recommendations</h3>
+          <p style="margin:3px 0 0;color:#475569;font-size:12px;">Live plant disruptions (absenteeism, machine breakdown, vendor delay, bottleneck drift, excess stock) ranked by Profit ($), Efficiency (%), Ship Date &amp; Worker Happiness. 1-click Approve &amp; Deploy applies live changes.</p>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="ceo-scan-tweaks" class="mini" style="padding:6px 10px;background:#0f766e;color:#fff;border-color:#0f766e;">↻ Scan Plant &amp; Generate Tweaks</button>
+          <a href="/sewing" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Morning Floor Command ↗</a>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Trigger &amp; Scope</th>
+            <th>Recommended Plan Tweak &amp; Rationale</th>
+            <th>Profit Δ ($) · Eff Δ · Ship Δ</th>
+            <th>Worker Happiness</th>
+            <th>Executive Action</th>
+          </tr>
+        </thead>
+        <tbody id="ceo-tweaks-body"><tr><td colspan="5" style="color:#64748b;">Scanning live plant signals…</td></tr></tbody>
+      </table>
     </div>
 
     <div class="card" id="ceo-approvals-panel">

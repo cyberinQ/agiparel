@@ -20,8 +20,18 @@
  <section class="intro" aria-labelledby="buyer-title"><span class="chapter-label">MODULE 02 · BUYER ORDER</span><h1 id="buyer-title">Check the buyer order.</h1><p>Choose the buyer's files. Check the details. Save a draft.</p></section>
  <section class="panel" id="choose" aria-labelledby="choose-title">
   <div class="section-heading"><h2 id="choose-title">Choose buyer files</h2><a href="/documents">Upload records ↗</a></div>
-  <p class="support">Choose the purchase order and tech pack. One file can contain both.</p>
-  <div class="select-grid"><label>Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / materials list<select id="bom-source"><option value="">Choose file…</option></select></label></div>
+  <div id="intake-mode-bar" role="radiogroup" aria-label="Order assessment mode" style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px;padding:8px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
+   <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;"><input type="radio" name="intake-mode" id="mode-po" value="po" checked style="width:auto;min-height:auto;"> Firm Buyer Order (PO + Tech Pack)</label>
+   <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f766e;"><input type="radio" name="intake-mode" id="mode-rfq" value="rfq" style="width:auto;min-height:auto;"> Prospect / RFQ Assessment (Tech Pack Only — Pre-PO)</label>
+  </div>
+  <p class="support" id="choose-mode-help">Choose the purchase order and tech pack. One file can contain both.</p>
+  <div class="select-grid"><label id="po-source-wrap">Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / materials list<select id="bom-source"><option value="">Choose file…</option></select></label></div>
+  <div id="rfq-inquiry-panel" class="select-grid" hidden style="margin-top:10px;padding:10px 12px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;">
+   <label>Prospect / Buyer Name<input id="rfq-buyer" maxlength="80" placeholder="e.g. Acme Apparel Co."></label>
+   <label>Tentative Inquiry Qty (pcs)<input id="rfq-qty" type="number" min="1" step="100" value="5000"></label>
+   <label>Colorways (comma-separated)<input id="rfq-colors" maxlength="160" placeholder="NAVY, KHAKI, BLACK" value="NAVY, KHAKI"></label>
+   <label>Target Ship Date<input id="rfq-ship-date" type="date"></label>
+  </div>
   <div class="actions"><button class="primary" type="button" id="analyze">Read order details →</button></div>
   <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded files…</p>
  </section>

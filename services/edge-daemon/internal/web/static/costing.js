@@ -241,29 +241,71 @@
       : 'Verdict ' + p.verdict + ': D5 prohibits override. Complete joint re-plan below before Submit.';
   });
 
-  $('btn-save-scenario').addEventListener('click', () => {
-    if (!state.lastPreview || !state.lastPrice) { $('status-msg').textContent = 'Save draft and run preview before snapshotting a scenario.'; return; }
-    if (state.scenarios.length >= 3) state.scenarios.shift();
-    state.scenarios.push({
-      ship: $('ship-date').value,
-      unit: $('unit-id').value,
-      fob: $('out-fob').textContent,
-      verdict: state.verdict,
-      slack: state.lastPreview.slack_days
-    });
+  function renderScenarios() {
     const grid = $('scenario-compare-grid');
+    if (!grid) return;
     grid.replaceChildren();
     state.scenarios.forEach((sc, idx) => {
       const card = document.createElement('div');
       card.className = 'panel-card';
       card.style.marginBottom = '0';
-      const stg = document.createElement('strong'); stg.textContent = `Scenario ${idx + 1}`;
-      const p1 = document.createElement('p'); p1.style.margin = '4px 0'; p1.textContent = `Ship: ${sc.ship} · Unit: ${sc.unit}`;
-      const p2 = document.createElement('p'); p2.style.margin = '4px 0'; p2.textContent = `FOB: ${sc.fob} · Slack: ${sc.slack}d`;
-      const sp = document.createElement('span'); sp.className = 'verdict-chip verdict-' + String(sc.verdict || 'PENDING').replace(/[^A-Z]/g, ''); sp.textContent = sc.verdict;
+      const stg = document.createElement('strong'); stg.textContent = sc.name || `Scenario ${idx + 1}`;
+      const p1 = document.createElement('p'); p1.style.margin = '4px 0'; p1.textContent = `Ship: ${sc.ship || '—'} · Unit: ${sc.unit || '—'}`;
+      const p2 = document.createElement('p'); p2.style.margin = '4px 0'; p2.textContent = `FOB: ${sc.fob || '—'} · Slack: ${sc.slack ?? '—'}d`;
+      const sp = document.createElement('span'); sp.className = 'verdict-chip verdict-' + String(sc.verdict || 'PENDING').replace(/[^A-Z]/g, ''); sp.textContent = sc.verdict || 'PENDING';
       card.append(stg, p1, p2, sp);
       grid.appendChild(card);
     });
+  }
+
+  async function loadPersistedScenarios(sheetId) {
+    if (!sheetId) return;
+    try {
+      const res = await fetch('/api/v1/costing/scenarios?sheet_id=' + encodeURIComponent(sheetId), { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = data.scenarios || [];
+      if (rows.length) {
+        state.scenarios = rows.map(r => {
+          const p = r.parameters || {};
+          return { name: r.name, ship: p.ship || '', unit: p.unit || '', fob: p.fob || '', verdict: p.verdict || 'PENDING', slack: p.slack ?? '' };
+        });
+        renderScenarios();
+      }
+    } catch {}
+  }
+
+  $('btn-save-scenario').addEventListener('click', async () => {
+    if (!state.lastPreview || !state.lastPrice) { $('status-msg').textContent = 'Save draft and run preview before snapshotting a scenario.'; return; }
+    if (state.scenarios.length >= 3) state.scenarios.shift();
+    const slot = Math.min(3, state.scenarios.length + 1);
+    const sc = {
+      name: `Scenario ${slot} (${$('ship-date').value || 'Draft'})`,
+      ship: $('ship-date').value,
+      unit: $('unit-id').value,
+      fob: $('out-fob').textContent,
+      verdict: state.verdict,
+      slack: state.lastPreview.slack_days
+    };
+    state.scenarios.push(sc);
+    renderScenarios();
+    if (state.sheetId) {
+      try {
+        const res = await fetch('/api/v1/costing/scenarios', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sheet_id: state.sheetId,
+            version_no: 1,
+            scenario_slot: slot,
+            name: sc.name,
+            parameters: sc,
+            is_quoted: false,
+            actor_id: ($('active-role')?.value || 'merchandiser').toLowerCase()
+          })
+        });
+        if (res.ok) $('status-msg').textContent = `Scenario ${slot} persisted to PostgreSQL for side-by-side comparison.`;
+      } catch {}
+    }
   });
 
   $('btn-record-replan').addEventListener('click', async () => {
@@ -992,5 +1034,145 @@
     renderPriceSummary(d.price_summary);
     $('status-msg').textContent = `Opened saved sheet ${d.po_ref} (v${d.version_no} · ${d.state}).`;
     applyStageView('S2');
+    void loadPersistedScenarios(d.sheet_id);
+    void loadNegotiations();
   }
+
+  // Block A (v64): Iterative Quote Negotiation Loop & Quote-to-PO Diff / Promotion
+  async function populatePODiffPicker() {
+    const sel = $('po-diff-picker');
+    if (!sel) return;
+    try {
+      const res = await fetch('/api/v1/order-intake', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.intakes || [];
+      sel.replaceChildren();
+      const def = document.createElement('option');
+      def.value = ''; def.textContent = items.length ? 'Choose formal PO from Module 02…' : 'No saved POs yet in Module 02';
+      sel.appendChild(def);
+      for (const it of items) {
+        const op = document.createElement('option');
+        op.value = it.id;
+        op.textContent = `${it.po_number} · Style ${it.style_code} · ${Number(it.ordered_qty || 0).toLocaleString()} pcs`;
+        sel.appendChild(op);
+      }
+    } catch {}
+  }
+
+  async function loadNegotiations() {
+    const tb = $('neg-body');
+    if (!tb) return;
+    const qs = new URLSearchParams();
+    if (state.sheetId) qs.set('sheet_id', state.sheetId);
+    else if ($('style-id')?.value.trim()) qs.set('style_code', $('style-id').value.trim().toUpperCase());
+    try {
+      const res = await fetch('/api/v1/costing/negotiations' + (qs.toString() ? '?' + qs.toString() : ''), { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = data.rounds || [];
+      tb.replaceChildren();
+      if (!rows.length) {
+        tb.innerHTML = '<tr><td colspan="8" style="color:#64748b;">No negotiation rounds recorded yet. Log your initial Factory Quote above.</td></tr>';
+        return;
+      }
+      for (const r of rows) {
+        const tr = document.createElement('tr');
+        const badgeColor = r.party === 'CONVERGED_DEAL' ? '#15803d' : r.party === 'PO_RECEIVED' ? '#1d4ed8' : r.party === 'BUYER_COUNTER' ? '#b45309' : '#0f172a';
+        const cols = [
+          'R' + r.round_no,
+          r.party.replace(/_/g, ' '),
+          '$' + Number(r.quoted_fob || 0).toFixed(2),
+          Number(r.target_qty || 0).toLocaleString(),
+          (r.requested_ship_date || '—').slice(0, 10),
+          [r.incoterms, r.payment_terms].filter(Boolean).join(' · ') || '—',
+          Number(r.margin_pct || 0).toFixed(1) + '%',
+          `${r.status}${r.linked_po_number ? ' · PO ' + r.linked_po_number : ''}${r.notes ? ' — ' + r.notes : ''}`
+        ];
+        cols.forEach((txt, idx) => {
+          const td = document.createElement('td');
+          td.textContent = txt;
+          if (idx === 1) { td.style.fontWeight = '700'; td.style.color = badgeColor; }
+          tr.appendChild(td);
+        });
+        tb.appendChild(tr);
+      }
+    } catch {}
+  }
+
+  $('btn-refresh-negotiations')?.addEventListener('click', () => { void loadNegotiations(); void populatePODiffPicker(); });
+
+  $('btn-log-negotiation')?.addEventListener('click', async () => {
+    const style = ($('style-id')?.value || '').trim().toUpperCase();
+    const rfq = ($('po-ref')?.value || '').trim().toUpperCase();
+    if (!style && !rfq) { $('neg-status').textContent = 'Enter a Style ID or PO/RFQ ref first.'; return; }
+    const matrixQty = readMatrix().reduce((a, r) => a + (Number(r.qty) || 0), 0);
+    const outFobNum = Number(String($('out-fob')?.textContent || '').replace(/[^0-9.]/g, '')) || 0;
+    const payload = {
+      sheet_id: state.sheetId || '',
+      rfq_code: rfq || ('RFQ-' + style),
+      style_code: style,
+      buyer_name: ($('buyer-id')?.value || '').trim(),
+      party: $('neg-party')?.value || 'FACTORY_QUOTE',
+      quoted_fob: Number($('neg-fob')?.value) || outFobNum,
+      currency: $('quote-currency')?.value || 'USD',
+      target_qty: Number($('neg-qty')?.value) || matrixQty,
+      requested_ship_date: $('ship-date')?.value || '',
+      incoterms: ($('neg-incoterms')?.value || 'FOB').trim(),
+      payment_terms: ($('neg-payment')?.value || '').trim(),
+      margin_pct: Number($('margin-pct')?.value) || 0,
+      notes: ($('neg-notes')?.value || '').trim()
+    };
+    const res = await fetch('/api/v1/costing/negotiations', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) { $('neg-status').textContent = 'Error: ' + await res.text(); return; }
+    const out = await res.json();
+    $('neg-status').textContent = `Logged Round R${out.round_no} (${out.party.replace(/_/g, ' ')} · ${out.status}).`;
+    if ($('neg-notes')) $('neg-notes').value = '';
+    void loadNegotiations();
+  });
+
+  $('btn-link-po-diff')?.addEventListener('click', async () => {
+    const intakeId = $('po-diff-picker')?.value || '';
+    if (!intakeId) { $('po-diff-result').textContent = 'Choose a formal PO from Module 02 first.'; return; }
+    const matrixQty = readMatrix().reduce((a, r) => a + (Number(r.qty) || 0), 0);
+    const outFobNum = Number(String($('out-fob')?.textContent || '').replace(/[^0-9.]/g, '')) || 0;
+    const res = await fetch('/api/v1/costing/link-po-diff', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sheet_id: state.sheetId || '',
+        rfq_code: ($('po-ref')?.value || '').trim(),
+        style_code: ($('style-id')?.value || '').trim().toUpperCase(),
+        intake_id: intakeId,
+        quoted_fob: outFobNum,
+        quoted_qty: matrixQty,
+        quoted_margin_pct: Number($('margin-pct')?.value) || 0,
+        quoted_ship_date: $('ship-date')?.value || '',
+        po_unit_fob: Number($('po-diff-fob')?.value) || 0,
+        po_ship_date: $('po-diff-ship')?.value || '',
+        promote_to_ob: Boolean($('po-diff-promote')?.checked)
+      })
+    });
+    if (!res.ok) { $('po-diff-result').textContent = 'PO Diff failed: ' + await res.text(); return; }
+    const data = await res.json();
+    const d = data.diff || {};
+    const alerts = (d.commercial_alerts || []).map(a => `<li>${escAttr(a)}</li>`).join('');
+    $('po-diff-result').innerHTML =
+      `<div style="padding:10px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">` +
+      `<strong>Quote vs. PO ${escAttr(d.po_number)} (${escAttr(d.po_style_code)})</strong> · ` +
+      `Qty: <strong>${Number(d.quoted_qty || 0).toLocaleString()} → ${Number(d.po_qty || 0).toLocaleString()} pcs (${d.qty_delta >= 0 ? '+' : ''}${d.qty_delta} / ${d.qty_delta_pct}%)</strong> · ` +
+      `FOB: <strong>$${Number(d.quoted_fob || 0).toFixed(2)} → $${Number(d.po_fob || 0).toFixed(2)}</strong> · ` +
+      `Margin Δ: <strong>${Number(d.margin_delta_pct || 0).toFixed(2)}%</strong> · ` +
+      `Ship Δ: <strong>${d.ship_delta_days || 0}d</strong>` +
+      `<ul style="margin:6px 0 8px 18px;padding:0;color:#92400e;">${alerts}</ul>` +
+      `<a href="${escAttr(data.ob_url || '/operation-bulletin')}" target="_blank" style="display:inline-block;padding:6px 12px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none;font-weight:700;">Open Promoted Official OB Bulletin ↗</a>` +
+      (data.promoted_ob_id ? ` <span style="color:#15803d;font-weight:700;margin-left:8px;">✓ Official OB cloned & Module 03 Soft-Locks synced!</span>` : '') +
+      `</div>`;
+    void loadNegotiations();
+  });
+
+  void populatePODiffPicker();
+  void loadNegotiations();
 })();

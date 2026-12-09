@@ -292,7 +292,70 @@
     } catch {}
   }
 
-  $('ceo-refresh-all')?.addEventListener('click', () => { refresh(); refreshExecutiveTower(); });
+  async function refreshPlanTweaksAndFloor(forceScan) {
+    try {
+      const [recRes, attRes, mcRes] = await Promise.all([
+        fetch(forceScan ? '/api/v1/recommendations/generate' : '/api/v1/recommendations', {
+          method: forceScan ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store'
+        }),
+        fetch('/api/v1/floor/attendance', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/floor/machines/status', { credentials: 'same-origin', cache: 'no-store' })
+      ]);
+      const att = attRes.ok ? await attRes.json() : null;
+      const mc = mcRes.ok ? await mcRes.json() : null;
+      if ($('kpi-floor-health')) {
+        const ac = att?.counts || {};
+        const mcc = mc?.counts || {};
+        $('kpi-floor-health').textContent = `Staff ${ac.present || 0}P/${ac.absent || 0}A (${ac.total || 0} tot) · MCs ${mcc.active || 0} OK / ${mcc.breakdown || 0} Down`;
+      }
+      const tbody = $('ceo-tweaks-body');
+      if (!tbody || !recRes.ok) return;
+      const data = await recRes.json();
+      const recs = data.recommendations || [];
+      if (!recs.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="color:#64748b;">No active disruptions or optimization tweaks pending — plant running on plan.</td></tr>';
+        return;
+      }
+      const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      tbody.innerHTML = recs.map(r => {
+        const pCol = r.profit_delta_usd >= 0 ? '#15803d' : '#b91c1c';
+        const hCol = r.worker_happiness_delta >= 0 ? '#15803d' : '#b45309';
+        const actHtml = r.status === 'PROPOSED'
+          ? `<button type="button" class="mini ceo-tweak-btn" data-id="${esc(r.id)}" data-act="APPROVE_DEPLOY" style="background:#0f766e;color:#fff;border-color:#0f766e;">✓ Approve &amp; Deploy</button>
+             <button type="button" class="mini ceo-tweak-btn" data-id="${esc(r.id)}" data-act="DISMISS">Dismiss</button>`
+          : `<span style="font-size:11px;font-weight:700;color:${r.status === 'APPROVED_DEPLOYED' ? '#15803d' : '#64748b'};">${esc(r.status)}${r.decided_by ? ' · ' + esc(r.decided_by) : ''}</span>`;
+        return `<tr>
+          <td><strong>${esc(r.trigger_type)}</strong><br><small style="color:#64748b;">${esc(r.line_id || 'PLANT')} · ${esc(r.po_number || r.style_code || '')}</small></td>
+          <td><strong>${esc(r.title)}</strong><div style="font-size:12px;color:#475569;margin-top:2px;">${esc(r.summary)}</div><div style="font-size:11px;color:#64748b;margin-top:2px;"><em>${esc(r.rationale)}</em></div></td>
+          <td style="white-space:nowrap;font-size:12px;">
+            <strong style="color:${pCol};">${r.profit_delta_usd >= 0 ? '+' : ''}$${Number(r.profit_delta_usd || 0).toFixed(0)}</strong> ·
+            Eff <strong>${r.efficiency_delta_pct >= 0 ? '+' : ''}${Number(r.efficiency_delta_pct || 0).toFixed(1)}%</strong> ·
+            Ship <strong>${r.delivery_days_delta >= 0 ? '+' : ''}${Number(r.delivery_days_delta || 0).toFixed(1)}d</strong>
+          </td>
+          <td style="font-weight:700;color:${hCol};">${r.worker_happiness_delta >= 0 ? '+' : ''}${r.worker_happiness_delta}</td>
+          <td style="white-space:nowrap;">${actHtml}</td>
+        </tr>`;
+      }).join('');
+      tbody.querySelectorAll('.ceo-tweak-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            const res = await fetch('/api/v1/recommendations/decide', {
+              method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: btn.dataset.id, action: btn.dataset.act, decision_note: 'Approved by CEO / Factory Head on Command Tower' })
+            });
+            if (!res.ok) throw new Error(await res.text());
+            const out = await res.json();
+            setCeoMsg(out.deployed_result?.message || `Plan tweak ${out.status}.`);
+            await refreshPlanTweaksAndFloor(false);
+            await refreshExecutiveTower();
+          } catch (err) { setCeoMsg(err.message, true); }
+        });
+      });
+    } catch {}
+  }
+
+  $('ceo-scan-tweaks')?.addEventListener('click', () => { void refreshPlanTweaksAndFloor(true); });
+  $('ceo-refresh-all')?.addEventListener('click', () => { refresh(); refreshExecutiveTower(); refreshPlanTweaksAndFloor(false); });
 
   $('reason-cancel').addEventListener('click', () => { $('reason-editor').hidden = true; activeRow = null; });
   $('reason-save').addEventListener('click', async () => {
@@ -333,5 +396,6 @@
 
   refresh();
   refreshExecutiveTower();
-  setInterval(() => { refresh(); refreshExecutiveTower(); }, 60000);
+  refreshPlanTweaksAndFloor(false);
+  setInterval(() => { refresh(); refreshExecutiveTower(); refreshPlanTweaksAndFloor(false); }, 60000);
 })();

@@ -16,6 +16,83 @@
 <p class="sub">Choose your bundles, tap each part, and mark the job done. Need bundles? <a href="/cutting">See cutting plans</a>.</p>
 <p class="ag-note"><strong>Demo mode:</strong> Button taps stand in for scanner reads. They do not prove physical work or give production credit.</p>
 <ol class="ag-steps" aria-label="Sewing steps"><li><b>1</b>Choose bundles</li><li><b>2</b>Choose the sewing job</li><li><b>3</b>Record the work</li></ol>
+
+<section class="card" id="fc-v64-root" style="margin-bottom:20px;border-color:#99f6e4;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div>
+      <h2 style="margin:0;">Morning Shift Command · Roll-Call, 5-Level Targets, Machine Breakdowns &amp; Plan Tweaks</h2>
+      <p class="small" style="margin:4px 0 0;">Mark today’s present workers, compute &amp; deploy Line / Hour / Machine / Worker targets, log live breakdowns, and adopt real-time optimization tweaks.</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <label style="margin:0;display:inline-flex;align-items:center;gap:6px;">Date <input id="fc-shift-date" type="date" style="width:148px;min-height:34px;padding:4px 8px;"></label>
+      <label style="margin:0;display:inline-flex;align-items:center;gap:6px;">Line <input id="fc-line-id" value="LINE-01" style="width:96px;min-height:34px;padding:4px 8px;"></label>
+    </div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 10px;border-bottom:1px solid #e2e8f0;padding-bottom:10px;">
+    <button type="button" class="secondary fc-tab-btn active" data-fc-tab="fc-pane-att">1. Morning Roll-Call</button>
+    <button type="button" class="secondary fc-tab-btn" data-fc-tab="fc-pane-targets">2. 5-Level Daily Targets</button>
+    <button type="button" class="secondary fc-tab-btn" data-fc-tab="fc-pane-machines">3. Live Machine Breakdowns</button>
+    <button type="button" class="secondary fc-tab-btn" data-fc-tab="fc-pane-tweaks">4. ⚡ Plan Tweaks &amp; Optimizations</button>
+    <span id="fc-status-msg" style="margin-left:auto;font-size:12px;font-weight:700;align-self:center;color:#0f766e;" role="status" aria-live="polite"></span>
+  </div>
+
+  <div id="fc-pane-att" class="fc-tab-pane">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <strong id="fc-att-summary" style="font-size:13px;color:#0f172a;">Loading worker roster…</strong>
+      <button type="button" id="fc-btn-mark-all-present" class="green" style="padding:7px 11px;font-size:12px;">✓ Mark All Present (Then Flip Absentees)</button>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px;">
+      <label style="margin:0;flex:1;min-width:140px;">Operator Name <input id="fc-new-w-name" placeholder="e.g. Asha Devi" style="min-height:34px;padding:4px 8px;"></label>
+      <label style="margin:0;width:105px;">Code <input id="fc-new-w-code" placeholder="OP-101" style="min-height:34px;padding:4px 8px;"></label>
+      <label style="margin:0;width:130px;">Primary Skill <select id="fc-new-w-skill" style="min-height:34px;padding:4px 8px;"><option value="SNLS">SNLS</option><option value="5T O/L">5T O/L</option><option value="4T O/L">4T O/L</option><option value="DNLS">DNLS</option><option value="APW">APW</option><option value="BARTACK">BARTACK</option><option value="F/L">F/L</option><option value="KANSAI">KANSAI</option><option value="HELPER">HELPER</option><option value="I-TABLE">I-TABLE</option><option value="CHECKER">CHECKER</option></select></label>
+      <label style="margin:0;width:110px;">2nd Skill <input id="fc-new-w-skill2" placeholder="Optional" style="min-height:34px;padding:4px 8px;"></label>
+      <label style="margin:0;width:85px;">Grade <select id="fc-new-w-grade" style="min-height:34px;padding:4px 8px;"><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select></label>
+      <button type="button" id="fc-btn-add-worker" class="secondary" style="padding:7px 10px;font-size:12px;">+ Add Worker</button>
+    </div>
+    <div style="max-height:260px;overflow:auto;"><table><thead><tr><th>Worker</th><th>Primary / Secondary Skill</th><th>Grade</th><th>Line</th><th>Status</th><th>Quick Mark</th></tr></thead><tbody id="fc-att-body"></tbody></table></div>
+  </div>
+
+  <div id="fc-pane-targets" class="fc-tab-pane" hidden>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px;">
+      <label style="margin:0;flex:1;min-width:220px;">Active Operation Bulletin <select id="fc-ob-select" style="min-height:36px;padding:5px 8px;"></select></label>
+      <label style="margin:0;width:105px;">Shift (min) <input id="fc-shift-min" type="number" value="480" style="min-height:36px;padding:5px 8px;"></label>
+      <label style="margin:0;width:105px;">Target Eff % <input id="fc-eff-pct" type="number" value="70" style="min-height:36px;padding:5px 8px;"></label>
+      <button type="button" id="fc-btn-compute-plan" class="secondary" style="padding:8px 12px;font-size:12px;">Compute 5-Level Plan</button>
+      <button type="button" id="fc-btn-deploy-plan" class="green" style="padding:8px 12px;font-size:12px;">Deploy Targets to Floor &amp; DPP →</button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:10px;">
+      <div style="padding:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;"><div class="small">L1 · IE Line Target</div><strong id="fc-kpi-ie" style="font-size:16px;">—</strong></div>
+      <div style="padding:10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;"><div class="small">L2 · Situational Today</div><strong id="fc-kpi-sit" style="font-size:16px;color:#0f766e;">—</strong></div>
+      <div style="padding:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;"><div class="small">Line Pace / Hour</div><strong id="fc-kpi-hr" style="font-size:16px;color:#1d4ed8;">—</strong></div>
+      <div style="padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;"><div class="small">Live Bottleneck Op</div><strong id="fc-kpi-bn" style="font-size:15px;color:#c2410c;">—</strong></div>
+    </div>
+    <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:#475569;">Shift Hourly Target Curve (Warmup → Peak → Lunch → Steady)</div>
+    <div id="fc-hourly-strip" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;"></div>
+    <div style="max-height:300px;overflow:auto;"><table><thead><tr><th>Section · Operation</th><th>Machine</th><th>Assigned Worker</th><th>Machine Target</th><th>Worker Target</th><th>Load &amp; Flags</th></tr></thead><tbody id="fc-station-body"></tbody></table></div>
+  </div>
+
+  <div id="fc-pane-machines" class="fc-tab-pane" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <strong id="fc-mc-summary" style="font-size:13px;">Loading live machine roster…</strong>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px;">
+      <label style="margin:0;width:120px;">Machine ID <input id="fc-new-mc-id" placeholder="MC-APW-01" style="min-height:34px;padding:4px 8px;"></label>
+      <label style="margin:0;flex:1;min-width:150px;">Machine Name <input id="fc-new-mc-name" placeholder="Juki APW-895 Auto Welt" style="min-height:34px;padding:4px 8px;"></label>
+      <label style="margin:0;width:190px;">Canonical Class <select id="fc-new-mc-cls" style="min-height:34px;padding:4px 8px;"><option value="SINGLE_NEEDLE_LOCKSTITCH">SINGLE_NEEDLE_LOCKSTITCH</option><option value="OVERLOCK_5_THREAD">OVERLOCK_5_THREAD</option><option value="OVERLOCK_4_THREAD">OVERLOCK_4_THREAD</option><option value="DOUBLE_NEEDLE_LOCKSTITCH">DOUBLE_NEEDLE_LOCKSTITCH</option><option value="AUTO_POCKET_WELT">AUTO_POCKET_WELT</option><option value="BARTACK">BARTACK</option><option value="FLATLOCK">FLATLOCK</option><option value="BLIND_STITCH">BLIND_STITCH</option><option value="BUTTONHOLE">BUTTONHOLE</option><option value="WAISTBAND_KANSAI">WAISTBAND_KANSAI</option></select></label>
+      <button type="button" id="fc-btn-add-mc" class="secondary" style="padding:7px 10px;font-size:12px;">+ Add Machine</button>
+    </div>
+    <div style="max-height:260px;overflow:auto;"><table><thead><tr><th>Machine</th><th>Class</th><th>Line / Station</th><th>Status</th><th>Live Floor Action</th></tr></thead><tbody id="fc-mc-body"></tbody></table></div>
+  </div>
+
+  <div id="fc-pane-tweaks" class="fc-tab-pane" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <strong style="font-size:13px;">Real-Time Disruption Recovery &amp; Optimization Recommendations</strong>
+      <button type="button" id="fc-btn-scan-tweaks" class="secondary" style="padding:7px 11px;font-size:12px;">↻ Scan Plant &amp; Generate Tweaks</button>
+    </div>
+    <div style="max-height:300px;overflow:auto;"><table><thead><tr><th>Trigger</th><th>Recommended Plan Tweak &amp; Rationale</th><th>Profit / Eff / Ship</th><th>Worker Mood</th><th>Manager Action</th></tr></thead><tbody id="fc-tweaks-body"></tbody></table></div>
+  </div>
+</section>
+
 <div class="layout">
 <section class="card"><h2>Step 1 — Choose bundles</h2>
 <div style="display:flex;justify-content:space-between;align-items:center;"><label for="lay" style="margin:0;">Cutting lay</label><label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:600;font-size:12px;"><input type="checkbox" id="released-lays-only" style="width:16px;height:16px;min-height:16px;"> Released lays only</label></div><select id="lay"><option value="">Loading available cutting lays…</option></select>
@@ -54,4 +131,4 @@
 <div style="max-height:430px;overflow:auto;margin-top:14px"><table><thead><tr><th>Operation</th><th>Group</th><th>Status</th><th>Sim. units</th><th>Active</th></tr></thead><tbody id="cycles"></tbody></table></div>
 <p class="small">If the network stops, your tap is saved for retry. The screen only shows work as done after the server saves it.</p></section>
 <details class="ag-work-extra wide"><summary>Messages and recent activity</summary><section class="card"><h2>Messages</h2><div id="feedback" class="status" role="status" aria-live="polite">Ready. Select an existing cutting lay.</div><ol class="small" id="log" style="max-height:180px;overflow:auto"></ol></section></details>
-</div></main><script src="/static/sewing_execution.js" defer></script></body></html>
+</div></main><script src="/static/sewing_execution.js" defer></script><script src="/static/floor_control_v64.js" defer></script></body></html>

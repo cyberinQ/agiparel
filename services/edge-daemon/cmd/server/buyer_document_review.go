@@ -1205,16 +1205,34 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	var req buyerReviewRequest
+	rfqMode := false
+	var rfqBuyer, rfqShipDate, rfqColors, rfqTargetFOB string
+	var rfqQty int64
 	if r.Method == http.MethodGet {
-		req.PODocumentID = r.URL.Query().Get("po_document_id")
-		req.BOMDocumentID = r.URL.Query().Get("bom_document_id")
+		req.PODocumentID = strings.TrimSpace(r.URL.Query().Get("po_document_id"))
+		req.BOMDocumentID = strings.TrimSpace(r.URL.Query().Get("bom_document_id"))
+		rfqMode = strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("mode")), "rfq")
+		if rfqMode && req.PODocumentID == "" && validDocSourceID(req.BOMDocumentID) {
+			// Prospect / RFQ Assessment (Tech Pack Only — Pre-PO): use the Tech Pack as sole source
+			req.PODocumentID = req.BOMDocumentID
+		}
+		rfqBuyer = strings.TrimSpace(r.URL.Query().Get("rfq_buyer"))
+		rfqShipDate = strings.TrimSpace(r.URL.Query().Get("rfq_ship_date"))
+		rfqColors = strings.TrimSpace(r.URL.Query().Get("rfq_colors"))
+		rfqTargetFOB = strings.TrimSpace(r.URL.Query().Get("rfq_target_fob"))
+		if qv, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("rfq_qty")), 10, 64); err == nil && qv > 0 {
+			rfqQty = qv
+		}
 	} else {
 		if !candidateJSONBody(w, r, 220000, &req) {
 			return
 		}
+		if req.PODocumentID == "" && validDocSourceID(req.BOMDocumentID) {
+			req.PODocumentID = req.BOMDocumentID
+		}
 	}
 	if !validDocSourceID(req.PODocumentID) || !validDocSourceID(req.BOMDocumentID) {
-		http.Error(w, "Choose two original uploaded source documents", 400)
+		http.Error(w, "Choose two original uploaded source documents (or select a Tech Pack in Prospect / RFQ mode)", 400)
 		return
 	}
 	tx, err := s.docTransaction(ctx, tenant)
@@ -1263,12 +1281,115 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		}
 		suppliers, supplierBySKU := intake.ListBuyerSuppliers(ctx, tx, tenant)
 		// Generically backfill garment ItemDesc from Tech Pack Summary when PO omits it
-		if bomDesc := extractFirstMatch(joinSegmentText(bom.Segments), `(?im)Description\s*:[ \t]*([^\n]{3,120})`, `(?im)STYLE\s+DESC(?:RIPTION)?\s*:[ \t]*([^\n]{3,120})`); bomDesc != "" {
+		bomTextAll := joinSegmentText(bom.Segments)
+		bomDesc := extractFirstMatch(bomTextAll, `(?im)Description\s*:[ \t]*([^\n]{3,120})`, `(?im)STYLE\s+DESC(?:RIPTION)?\s*:[ \t]*([^\n]{3,120})`)
+		if bomDesc != "" {
 			for i := range opts {
 				if opts[i].Details != nil && strings.TrimSpace(opts[i].Details.ItemDesc) == "" {
 					opts[i].Details.ItemDesc = strings.TrimSpace(bomDesc)
 				}
 			}
+		}
+		if rfqMode {
+			// Synthesize a clean Prospect / RFQ inquiry option from the Tech Pack alone so IE & Merchandising
+			// can assess BOM, Pre-OB, Skills, Machines and run Costing Simulations BEFORE any formal PO arrives.
+			styleCode := ""
+			if len(opts) > 0 && strings.TrimSpace(opts[0].StyleCode) != "" {
+				styleCode = strings.TrimSpace(opts[0].StyleCode)
+			}
+			if styleCode == "" {
+				styleCode = extractFirstMatch(bomTextAll,
+					`(?im)\bStyle(?:\s*(?:No|#|Code))?\s*[:#]?\s*([A-Z0-9][A-Z0-9_-]{3,20})`,
+					`(?im)\b([A-Z]{2,5}\d{3,6}[A-Z0-9_-]{0,6})\b`,
+				)
+			}
+			if styleCode == "" {
+				base := strings.TrimSuffix(bom.Filename, filepath.Ext(bom.Filename))
+				clean := regexp.MustCompile(`[^A-Za-z0-9_-]+`).ReplaceAllString(strings.ToUpper(base), "")
+				if len(clean) > 16 {
+					clean = clean[:16]
+				}
+				if clean != "" {
+					styleCode = clean
+				} else {
+					styleCode = "PROSPECT-01"
+				}
+			}
+			buyerName := rfqBuyer
+			if buyerName == "" {
+				buyerName = extractFirstMatch(bomTextAll, `(?im)\b(?:Customer|Buyer|Brand)\s*[:\-]\s*([^\n]{2,64})`)
+			}
+			if buyerName == "" {
+				buyerName = "PROSPECTIVE BUYER"
+			}
+			totalQty := rfqQty
+			if totalQty <= 0 {
+				totalQty = 5000
+			}
+			colors := []string{}
+			if rfqColors != "" {
+				for _, part := range strings.Split(rfqColors, ",") {
+					c := strings.ToUpper(strings.TrimSpace(part))
+					if c != "" {
+						colors = append(colors, c)
+					}
+				}
+			}
+			if len(colors) == 0 {
+				colors = []string{"COLOR-1", "COLOR-2"}
+			}
+			sizes := []string{"S", "M", "L", "XL"}
+			if regexp.MustCompile(`(?i)\b(PANT|TROUSER|JEAN|DENIM|SHORT|CHINO)\b`).MatchString(bomDesc + " " + bom.Filename) {
+				sizes = []string{"30/30", "32/30", "34/32", "36/32"}
+			}
+			skus := make([]buyerSKU, 0, len(colors)*len(sizes))
+			slotCount := int64(len(colors) * len(sizes))
+			baseSlot := totalQty / slotCount
+			rem := totalQty - baseSlot*slotCount
+			idx := 0
+			for _, col := range colors {
+				for _, sz := range sizes {
+					q := baseSlot
+					if idx == 0 {
+						q += rem
+					}
+					idx++
+					if q <= 0 {
+						q = 1
+					}
+					skus = append(skus, buyerSKU{
+						Color:         col,
+						Size:          sz,
+						Quantity:      q,
+						UnitCost:      rfqTargetFOB,
+						SourceOrdinal: 1,
+					})
+				}
+			}
+			fabGSM := extractFirstMatch(bomTextAll, `(?im)\b(\d{2,3}\s*GSM)\b`)
+			fabContent := extractFirstMatch(bomTextAll, `(?im)(\d{1,3}%\s*[A-Z]+(?:\s*[/,]\s*\d{1,3}%\s*[A-Z]+)*)`)
+			rfqPO := "RFQ-" + strings.ToUpper(styleCode)
+			if len(rfqPO) > 48 {
+				rfqPO = rfqPO[:48]
+			}
+			rfqOpt := buyerOrderOption{
+				PONumber:  rfqPO,
+				StyleCode: strings.ToUpper(styleCode),
+				SKUs:      skus,
+				Details: &buyerOrderDetails{
+					CustomerPONo:    rfqPO,
+					BuyerStyleNo:    strings.ToUpper(styleCode),
+					Customer:        buyerName,
+					Buyer:           buyerName,
+					ItemDesc:        bomDesc,
+					ExFactoryDate:   rfqShipDate,
+					UnitCost:        rfqTargetFOB,
+					FabricWeightGSM: fabGSM,
+					FabricContent:   fabContent,
+				},
+			}
+			opts = []buyerOrderOption{rfqOpt}
+			issues = append([]string{fmt.Sprintf("Prospect / RFQ Mode (Pre-PO): synthesized %d tentative inquiry SKU lines (%d pcs across %d colorway(s)) from Tech Pack %s. Verify BOM & Pre-OB, save draft, and run Costing & Negotiation.", len(skus), totalQty, len(colors), bom.Filename)}, issues...)
 		}
 		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
 		preOBHints, obSpecProfile := buildBuyerPreOBHintsWithProfile(ctx, tx, tenant, opts, techHints, po, bom)
@@ -1290,7 +1411,12 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		if !canViewCosts {
 			actorRole = "EDITOR"
 		}
+		reviewMode := "po"
+		if rfqMode {
+			reviewMode = "rfq"
+		}
 		docJSON(w, 200, map[string]any{
+			"mode":                    reviewMode,
 			"po_source":               po,
 			"bom_source":              bom,
 			"po_options":              opts,

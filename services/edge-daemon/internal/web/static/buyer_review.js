@@ -1844,15 +1844,37 @@ function renderTechPackHints(){
  }
 }
 function sourceExcerpts(src,target,title){$(target).replaceChildren();$(title).textContent=src.filename;const segments=src.segments||[];for(const s of segments.slice(0,35)){const row=elt('div','source-row',undefined,$(target)),lnk=elt('a','',`Page/Row #${s.ordinal}`,row);lnk.href=`/documents?document=${encodeURIComponent(src.id)}&segment=${s.ordinal}`;lnk.target='_blank';lnk.rel='noopener';elt('span','',` · ${s.kind} · `,row);const pre=elt('pre','',s.content.slice(0,360)+(s.content.length>360?'…':''),row)}if(segments.length>35)elt('p','',`Showing 35 of ${segments.length} snippets. Open the document to search the rest.`,$(target))}
+function optEl(id){return typeof document.querySelector==='function'?document.querySelector('#'+id):null;}
+function isRFQMode(){return Boolean(optEl('mode-rfq')?.checked);}
+function syncIntakeModeUI(){
+ const rfq=isRFQMode();
+ const poWrap=optEl('po-source-wrap'),rfqPanel=optEl('rfq-inquiry-panel'),help=optEl('choose-mode-help'),an=optEl('analyze');
+ if(poWrap)poWrap.hidden=rfq;
+ if(rfqPanel)rfqPanel.hidden=!rfq;
+ if(help)help.textContent=rfq?'Pre-PO Prospect / RFQ mode: select just the Tech Pack and tentative inquiry details to synthesize Pre-OB, BOM & Costing before a formal PO exists.':'Choose the purchase order and tech pack. One file can contain both.';
+ if(an)an.textContent=rfq?'Assess Tech Pack & Build Pre-OB →':'Read order details →';
+}
+if(optEl('mode-po'))optEl('mode-po').addEventListener('change',syncIntakeModeUI);
+if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',syncIntakeModeUI);
 async function analyze(){
- const po=$('po-source').value,bom=$('bom-source').value;
- if(!po||!bom){report('load-message','Choose both files. If one file contains both, select it twice.',true);return}
+ const rfq=isRFQMode();
+ const po=rfq?($('bom-source').value||''):$('po-source').value,bom=$('bom-source').value;
+ if(rfq&&!bom){report('load-message','Choose the prospect Tech Pack to assess.',true);return}
+ if(!rfq&&(!po||!bom)){report('load-message','Choose both files. If one file contains both, select it twice.',true);return}
  const epoch=++analysisEpoch;
  preview=null;analyzedSources=null;$('review').hidden=true;$('result').hidden=true;
- report('load-message','Reading source evidence…');$('analyze').disabled=true;
+ report('load-message',rfq?'Reading Tech Pack & synthesizing Prospect Pre-OB…':'Reading source evidence…');$('analyze').disabled=true;
  try{
-  const out=await api(`/api/v1/buyer-review?po_document_id=${encodeURIComponent(po)}&bom_document_id=${encodeURIComponent(bom)}`);
-  if(epoch!==analysisEpoch||$('po-source').value!==po||$('bom-source').value!==bom)return;
+  let reviewUrl=`/api/v1/buyer-review?po_document_id=${encodeURIComponent(po)}&bom_document_id=${encodeURIComponent(bom)}`;
+  if(rfq){
+   reviewUrl+='&mode=rfq';
+   if(optEl('rfq-buyer')?.value.trim())reviewUrl+=`&rfq_buyer=${encodeURIComponent(optEl('rfq-buyer').value.trim())}`;
+   if(optEl('rfq-qty')?.value.trim())reviewUrl+=`&rfq_qty=${encodeURIComponent(optEl('rfq-qty').value.trim())}`;
+   if(optEl('rfq-colors')?.value.trim())reviewUrl+=`&rfq_colors=${encodeURIComponent(optEl('rfq-colors').value.trim())}`;
+   if(optEl('rfq-ship-date')?.value.trim())reviewUrl+=`&rfq_ship_date=${encodeURIComponent(optEl('rfq-ship-date').value.trim())}`;
+  }
+  const out=await api(reviewUrl);
+  if(epoch!==analysisEpoch||(!rfq&&$('po-source').value!==po)||$('bom-source').value!==bom)return;
   preview=out;analyzedSources={po,bom};canViewCosts=out.can_view_costs!==false;poOptions=out.po_options||[];
   materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
   if($('stage'))$('stage').textContent=canViewCosts?'Save draft order →':'Save Draft & Send to CEO for Costing →';
