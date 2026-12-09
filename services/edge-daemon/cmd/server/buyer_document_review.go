@@ -2459,8 +2459,40 @@ func (s *EdgeServer) handleBuyerWorkDraft(w http.ResponseWriter, r *http.Request
 		poDoc := strings.TrimSpace(r.URL.Query().Get("po_document_id"))
 		bomDoc := strings.TrimSpace(r.URL.Query().Get("bom_document_id"))
 		poNum := strings.TrimSpace(r.URL.Query().Get("po_number"))
+		styleQ := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("style")))
+		if styleQ != "" && (!validDocSourceID(poDoc) || !validDocSourceID(bomDoc) || poNum == "") {
+			// Cross-screen / multi-user lookup by Style (e.g., Costing loading Option 1 Tech Pack BOM guesstimates)
+			var d struct {
+				PODocumentID  string          `json:"po_document_id"`
+				BOMDocumentID string          `json:"bom_document_id"`
+				PONumber      string          `json:"po_number"`
+				Payload       json.RawMessage `json:"payload"`
+				UpdatedBy     string          `json:"updated_by"`
+				UpdatedAt     time.Time       `json:"updated_at"`
+			}
+			var rawPayload []byte
+			qErr := tx.QueryRowContext(ctx, `
+				SELECT po_document_id, bom_document_id, po_number, payload, updated_by, updated_at
+				FROM buyer_work_drafts_v56
+				WHERE tenant_id=$1
+				  AND (UPPER(COALESCE(payload->>'style_code',''))=$2 OR UPPER(po_number)='INQ-' || $2)
+				ORDER BY updated_at DESC
+				LIMIT 1`, tenant, styleQ).Scan(&d.PODocumentID, &d.BOMDocumentID, &d.PONumber, &rawPayload, &d.UpdatedBy, &d.UpdatedAt)
+			_ = tx.Commit()
+			if errors.Is(qErr, sql.ErrNoRows) {
+				docJSON(w, http.StatusOK, map[string]any{"draft": nil})
+				return
+			}
+			if qErr != nil {
+				http.Error(w, "Failed to load shared work draft", http.StatusServiceUnavailable)
+				return
+			}
+			d.Payload = json.RawMessage(rawPayload)
+			docJSON(w, http.StatusOK, map[string]any{"draft": d})
+			return
+		}
 		if !validDocSourceID(poDoc) || !validDocSourceID(bomDoc) || poNum == "" {
-			docJSON(w, http.StatusBadRequest, map[string]string{"error": "po_document_id, bom_document_id, and po_number required"})
+			docJSON(w, http.StatusBadRequest, map[string]string{"error": "po_document_id, bom_document_id, and po_number (or style) required"})
 			return
 		}
 		d, err := intake.LoadSharedWorkDraft(ctx, tx, tenant, poDoc, bomDoc, poNum)

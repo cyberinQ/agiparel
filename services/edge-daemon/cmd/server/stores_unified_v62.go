@@ -321,8 +321,9 @@ func appendInventoryLedgerEventV62(
 	return eventHash
 }
 
-// syncOBLocksForBulletinV62 automatically synchronizes real-time SOFT_LOCK (DRAFT / MANAGER_REVIEWED)
-// or HARD_LOCK (APPROVED) resource reservations across Machines, Skills, and optional Materials.
+// syncOBLocksForBulletinV62 enforces the factory locking policy:
+// resources (Materials, Machines, Skills) are locked ONLY when the Operation Bulletin is APPROVED.
+// Draft or Manager-Reviewed bulletins hold zero locks (and release any legacy non-approved locks).
 func syncOBLocksForBulletinV62(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -338,10 +339,15 @@ func syncOBLocksForBulletinV62(
 	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_sync_ob_locks_v62`); spErr != nil {
 		return nil
 	}
-	lockTier := "SOFT_LOCK"
-	if strings.EqualFold(rec.Status, "APPROVED") {
-		lockTier = "HARD_LOCK"
+	if !strings.EqualFold(rec.Status, "APPROVED") {
+		_, _ = tx.ExecContext(ctx, `
+			DELETE FROM ob_resource_locks_v62
+			WHERE tenant_id=$1 AND bulletin_id=$2 AND status='ACTIVE'`,
+			tenant, rec.ID)
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_sync_ob_locks_v62`)
+		return nil
 	}
+	lockTier := "HARD_LOCK"
 	now := time.Now()
 	if strings.TrimSpace(windowFrom) == "" {
 		windowFrom = now.Format("2006-01-02")
@@ -622,8 +628,8 @@ func syncLotRFIDTagV62(ctx context.Context, tx *sql.Tx, tenant string, lot inven
 	_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_sync_lot_rfid_v62`)
 }
 
-// ensureActiveOBsSyncedV62 auto-backfills real-time SOFT_LOCK / HARD_LOCK rows for any existing
-// Operation Bulletin (latest version per style/PO) that does not yet have active locks in v62.
+// ensureActiveOBsSyncedV62 auto-backfills HARD_LOCK rows ONLY for APPROVED Operation Bulletins
+// (latest approved version per style/PO) that do not yet have active locks in v62.
 func ensureActiveOBsSyncedV62(ctx context.Context, tx *sql.Tx, tenant string) {
 	if tx == nil {
 		return
@@ -642,6 +648,7 @@ func ensureActiveOBsSyncedV62(ctx context.Context, tx *sql.Tx, tenant string) {
 		       created_at, updated_at
 		FROM operation_bulletins_v59 b
 		WHERE b.tenant_id=$1
+		  AND UPPER(b.status) = 'APPROVED'
 		  AND NOT EXISTS (
 			SELECT 1 FROM ob_resource_locks_v62 l
 			WHERE l.tenant_id=$1 AND l.bulletin_id=b.id::text

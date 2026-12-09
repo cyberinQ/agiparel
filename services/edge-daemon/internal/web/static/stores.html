@@ -48,9 +48,11 @@
       <h2>Store Stock Sheet (In Stock · Locked for OBs · Free Surplus · On Order)</h2>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <button type="button" id="ct-refresh-btn" class="refresh">Refresh Live Ledger</button>
-      <a href="/operation-bulletin" class="refresh" style="text-decoration:none;">Open OB Bulletin ↗</a>
+      <a href="/buyer-review?mode=po" class="refresh" style="text-decoration:none;">← Buyer Order (Mod 02)</a>
+      <a href="/costing" class="refresh" style="text-decoration:none;">← Costing</a>
+      <a href="/operation-bulletin" class="refresh" style="text-decoration:none;">Operations Bulletin (OB) ↗</a>
       <a href="/rfid-tags" class="refresh" style="text-decoration:none;">RFID Pool ↗</a>
+      <button type="button" id="ct-refresh-btn" class="refresh">Refresh Live Ledger</button>
     </div>
   </div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0;">

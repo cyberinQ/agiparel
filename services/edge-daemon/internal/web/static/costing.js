@@ -389,14 +389,15 @@
 
   function refreshOBBulletinLink() {
     const link = $('link-open-ob-bulletin');
+    const topOB = $('nav-costing-ob');
     const styleCode = ($('style-id')?.value || '').trim().toUpperCase();
     const poNum = ($('po-ref')?.value || '').trim();
-    if (link) {
-      const qs = new URLSearchParams();
-      if (styleCode) qs.set('style', styleCode);
-      if (poNum) qs.set('po', poNum);
-      link.href = '/operation-bulletin' + (qs.toString() ? '?' + qs.toString() : '');
-    }
+    const qs = new URLSearchParams();
+    if (styleCode) qs.set('style', styleCode);
+    if (poNum) qs.set('po', poNum);
+    const obHref = '/operation-bulletin' + (qs.toString() ? '?' + qs.toString() : '');
+    if (link) link.href = obHref;
+    if (topOB) topOB.href = obHref;
     refreshCostingDrawings();
   }
 
@@ -688,8 +689,68 @@
       if (autoId) {
         sel.value = autoId;
         await loadIntakeIntoCosting(autoId);
+      } else {
+        const qStyle = (new URLSearchParams(window.location.search).get('style') || '').trim().toUpperCase();
+        if (qStyle) {
+          await loadWorkDraftByStyle(qStyle);
+        }
       }
     } catch {}
+  }
+
+  async function loadWorkDraftByStyle(styleCode) {
+    if (!styleCode) return;
+    $('style-id').value = styleCode;
+    if (!$('po-ref').value.trim()) $('po-ref').value = 'INQ-' + styleCode;
+    if (!$('ob-id').value.trim()) $('ob-id').value = 'OB-' + styleCode + '-V1';
+    if (!$('unit-id').value.trim()) $('unit-id').value = 'UNIT-01';
+    if (!$('buyer-id').value.trim()) $('buyer-id').value = 'PROSPECT';
+    try {
+      const res = await fetch('/api/v1/buyer-review/work-draft?style=' + encodeURIComponent(styleCode), { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        const p = data?.draft?.payload;
+        if (p) {
+          if (p.po_number) $('po-ref').value = p.po_number;
+          if (Array.isArray(p.skus) && p.skus.length && $('matrix-body')) {
+            const mb = $('matrix-body'); mb.replaceChildren();
+            for (const s of p.skus) {
+              const tr = document.createElement('tr');
+              tr.innerHTML = `<td><input value="${escAttr(s.color || 'COLOR-1')}" /></td><td><input value="${escAttr(s.size || 'M')}" /></td><td><input value="${escAttr(s.upc || '')}" /></td><td><input type="number" value="${Number(s.quantity) || 1}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+              mb.appendChild(tr);
+            }
+          }
+          if (Array.isArray(p.materials) && p.materials.length && $('bom-body')) {
+            const seenMat = new Set();
+            const bb = $('bom-body'); bb.replaceChildren();
+            for (const m of p.materials) {
+              const sku = String(m.material_sku || '').trim();
+              if (!sku) continue;
+              const k = `${String(m.category || 'FABRIC').toUpperCase()}|${sku.toUpperCase()}`;
+              if (seenMat.has(k)) continue;
+              seenMat.add(k);
+              const cat = String(m.category || 'FABRIC').toUpperCase() === 'TRIM' ? 'TRIM' : 'FABRIC';
+              const tr = document.createElement('tr');
+              tr.innerHTML = `<td><input value="${escAttr(sku)}" /></td><td><select><option value="FABRIC"${cat==='FABRIC'?' selected':''}>FABRIC</option><option value="TRIM"${cat==='TRIM'?' selected':''}>TRIM</option></select></td><td><input value="${escAttr(m.supplier_name || 'TBD')}" /></td><td><input type="number" step="0.01" value="${escAttr(m.per_garment || '1.00')}" /></td><td><input value="${escAttr(m.uom || (cat==='FABRIC'?'m':'pcs'))}" /></td><td><input type="number" step="0.1" value="${escAttr(m.allowance_value || (cat==='FABRIC'?'2':'0'))}" /></td><td><input type="number" step="0.01" placeholder="0.00" /></td><td><input type="number" value="0" /></td><td><input type="number" value="${cat==='FABRIC'?21:14}" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+              bb.appendChild(tr);
+            }
+          }
+          if (Array.isArray(p.draft_ob) && p.draft_ob.length && $('ob-body')) {
+            const ob = $('ob-body'); ob.replaceChildren();
+            p.draft_ob.forEach((op, idx) => {
+              const seq = (idx + 1) * 10;
+              const tr = document.createElement('tr');
+              tr.innerHTML = `<td><input value="${escAttr(op.operation_code || ('OP-' + seq))}" /></td><td><input type="number" value="${seq}" /></td><td><input value="${escAttr(op.machine_class || op.machine_type || 'SINGLE_NEEDLE_LOCKSTITCH')}" /></td><td><select><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select></td><td><input type="number" step="0.01" value="${Number(op.default_sam || 0.60).toFixed(2)}" /></td><td><input type="checkbox" /></td><td><button type="button" class="danger rm-row">×</button></td>`;
+              ob.appendChild(tr);
+            });
+          }
+          $('status-msg').textContent = `Loaded persisted Tech Pack guesstimate for ${styleCode} (saved by ${data.draft.updated_by || 'team'}). Enter unit rates & Save Draft to quote FOB/pc.`;
+        }
+      }
+    } catch {}
+    setStage('S2');
+    refreshOBBulletinLink();
+    void loadNegotiations();
   }
 
   $('btn-load-intake')?.addEventListener('click', () => void loadIntakeIntoCosting($('intake-picker')?.value));

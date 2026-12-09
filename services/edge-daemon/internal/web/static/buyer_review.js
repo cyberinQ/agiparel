@@ -711,6 +711,7 @@ function applyOption(i, forceFresh=false){
    const styleCode=($('style-code').value.trim()||item.style_code||'').toUpperCase();
    const costLink=elt('a','secondary linkbtn','Costing & Quote Price →',rfqWrap);
    costLink.href='/costing'+(styleCode?`?style=${encodeURIComponent(styleCode)}`:'');
+   costLink.addEventListener('click',()=>{saveWorkDraft();});
   }
   if(localDraft){
    const resetLocalBtn=elt('button','secondary reset-fresh-pdf-btn','Reload fresh from PDF',rfqWrap);

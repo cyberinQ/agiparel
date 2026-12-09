@@ -1978,11 +1978,12 @@
       }
       renderSheet();
     } catch {}
-    // Also hydrate live OB Resource Lock Status (SOFT_LOCK vs HARD_LOCK) from Module 03 Control Tower
+    // Hydrate live OB Resource Lock Status (resources lock ONLY once OB is APPROVED)
     const lkEl = $('ob-lock-summary');
     if (lkEl) {
-      if (!bulId) {
-        lkEl.textContent = 'Save OB to create live SOFT_LOCK (promoted to HARD_LOCK on CEO Approval).';
+      const st = String(state.doc.status || 'DRAFT').toUpperCase();
+      if (!bulId || st !== 'APPROVED') {
+        lkEl.textContent = 'Unlocked (Draft — resources lock only when OB is Approved)';
         return;
       }
       try {
@@ -1991,7 +1992,7 @@
         const ct = await ctRes.json();
         const com = (ct.ob_commitments || []).find((c) => c.bulletin_id === bulId);
         if (!com) {
-          lkEl.textContent = '· No active resource lock yet.';
+          lkEl.textContent = 'Approved · syncing resource locks…';
         } else {
           const tier = com.lock_tier === 'HARD_LOCK' ? '🔒 HARD LOCK' : '🟡 SOFT LOCK';
           lkEl.textContent = `· ${tier} · ${(com.material_locks || []).length} mat · ${(com.machine_locks || []).length} mc · ${(com.skill_locks || []).length} skill pools · Pre-Cut: ${com.pre_cut_ready ? 'READY' : 'HOLD'}${com.contended_count > 0 ? ` · ⚠ ${com.contended_count} CONTENDED` : ''}`;
