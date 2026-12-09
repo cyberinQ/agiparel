@@ -187,10 +187,15 @@ function mountAnomalyResponder(parent, anomaly){
  toggleBtn.addEventListener('click',()=>{form.hidden=!form.hidden;if(!form.hidden)noteInp.focus();});
 }
 function applyMod02Step(step){
+ const rfq=isRFQMode();
  activeMod02Step=step||'1';
+ if(rfq && ['3','4','all'].includes(activeMod02Step))activeMod02Step='1';
  const bar=$('mod02-step-bar');
  if(bar){
   bar.querySelectorAll('.mod02-step-btn').forEach(b=>{
+   const hideInRfq=rfq && ['3','4','all'].includes(b.dataset.mod02Step);
+   b.hidden=hideInRfq;
+   b.style.display=hideInRfq?'none':'';
    const on=b.dataset.mod02Step===activeMod02Step;
    b.classList.toggle('active',on);
    b.setAttribute('aria-selected',String(on));
@@ -198,20 +203,20 @@ function applyMod02Step(step){
    b.style.color=on?'#fff':'';
   });
  }
- const showAll=activeMod02Step==='all';
+ const showAll=!rfq && activeMod02Step==='all';
  const setVis=(node,vis)=>{if(node)node.style.display=vis?'':'none';};
  const host=$('multiple-po');
  if(host){
   setVis(host.querySelector('.po-reconcile-card'),showAll||activeMod02Step==='1');
   setVis(host.querySelector('.po-details-card'),showAll||activeMod02Step==='1');
-  // Keep Tech Pack drawings & sketches accessible across ALL steps (Spec, BOM, Matrix, Pre-OB)
+  // Keep Tech Pack drawings & sketches accessible across ALL steps
   setVis(host.querySelector('.po-drawings-card'),true);
-  setVis(host.querySelector('.po-pivot-card'),showAll||activeMod02Step==='3');
-  setVis(host.querySelector('.po-preob-card'),showAll||activeMod02Step==='4');
+  setVis(host.querySelector('.po-pivot-card'),!rfq && (showAll||activeMod02Step==='3'));
+  setVis(host.querySelector('.po-preob-card'),!rfq && (showAll||activeMod02Step==='4'));
  }
  const skuTbl=$('sku-rows')?.closest('.scroll');
- setVis(skuTbl?.previousElementSibling,showAll||activeMod02Step==='3');
- setVis(skuTbl,showAll||activeMod02Step==='3');
+ setVis(skuTbl?.previousElementSibling,!rfq && (showAll||activeMod02Step==='3'));
+ setVis(skuTbl,!rfq && (showAll||activeMod02Step==='3'));
  const bomTbl=$('bom-rows')?.closest('.scroll');
  const bomColorBar=document.getElementById?.('bom-color-bar');
  if(bomColorBar && !bomColorBar.hidden)setVis(bomColorBar,showAll||activeMod02Step==='2');
@@ -219,16 +224,19 @@ function applyMod02Step(step){
  setVis($('techpack-workbench'),showAll||activeMod02Step==='2');
  if(typeof document.querySelectorAll==='function'){
   document.querySelectorAll('[data-mod02-step-only]').forEach(el=>{
-   setVis(el,showAll||activeMod02Step===el.dataset.mod02StepOnly);
+   const targetStep=el.dataset.mod02StepOnly;
+   const allow=!rfq || (targetStep!=='3' && targetStep!=='4');
+   setVis(el,allow && (showAll||activeMod02Step===targetStep));
   });
  }
  const noteEl=$('review-note')?.closest('label');
  const ackEl=$('acknowledged')?.closest('label');
  const stageRow=$('stage')?.parentElement;
- setVis(noteEl,showAll||activeMod02Step==='4');
- setVis(ackEl,showAll||activeMod02Step==='4');
- setVis(stageRow,showAll||activeMod02Step==='4');
- setVis($('stage-message'),showAll||activeMod02Step==='4');
+ const showCommit=!rfq && (showAll||activeMod02Step==='4');
+ setVis(noteEl,showCommit);
+ setVis(ackEl,showCommit);
+ setVis(stageRow,showCommit);
+ setVis($('stage-message'),showCommit);
 }
 function clearWorkDraft(poDoc,bomDoc,poNum){
  if(typeof window==='undefined'||!window.localStorage)return;
@@ -659,9 +667,40 @@ function applyOption(i, forceFresh=false){
  $('review-note').value=saved?.review_note??localDraft?.review_note??dbDraft?.review_note??'';
  $('acknowledged').checked=saved?.acknowledged??localDraft?.acknowledged??false;
  $('result').querySelector?.('.reset-fresh-pdf-btn')?.remove();
+ $('result').querySelector?.('.rfq-next-po-wrap')?.remove();
  const resLabel=$('result').querySelector?.('.chapter-label');
  const resActions=$('result').querySelector?.('.actions');
- if(localDraft){
+ if(isRFQMode()){
+  $('result').hidden=false;
+  if(resLabel)resLabel.textContent='NEXT STEP';
+  if(resActions){resActions.hidden=true;resActions.style.display='none';}
+  $('result-title').textContent='Next, upload the PO';
+  $('result-message').textContent='Tech Pack specs and Cloth & Trims (BOM) are ready for review. Next, upload the PO once the buyer confirms the order.';
+  const rfqWrap=elt('div','actions rfq-next-po-wrap',undefined,$('result'));
+  const upLink=elt('a','primary linkbtn','Upload Buyer PO ↗',rfqWrap);
+  upLink.href='/documents';
+  const swBtn=elt('button','secondary','PO Already Uploaded? Match PO + Tech Pack →',rfqWrap);
+  swBtn.type='button';
+  swBtn.addEventListener('click',()=>{
+   const poRad=optEl('mode-po');
+   if(poRad){poRad.checked=true;invalidateReview();syncIntakeModeUI();$('choose')?.scrollIntoView({behavior:'smooth',block:'start'});}
+  });
+  if(canViewCosts){
+   const styleCode=($('style-code').value.trim()||item.style_code||'').toUpperCase();
+   const costLink=elt('a','secondary linkbtn','Costing & Quote Price →',rfqWrap);
+   costLink.href='/costing'+(styleCode?`?style=${encodeURIComponent(styleCode)}`:'');
+  }
+  if(localDraft){
+   const resetLocalBtn=elt('button','secondary reset-fresh-pdf-btn','Reload fresh from PDF',rfqWrap);
+   resetLocalBtn.type='button';
+   resetLocalBtn.addEventListener('click',()=>{
+    if(analyzedSources)clearWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number);
+    optionEdits.delete(i);
+    applyOption(i,true);
+   });
+  }
+  report('stage-message','');
+ }else if(localDraft){
   $('result').hidden=false;
   if(resLabel)resLabel.textContent='UNSAVED LOCAL DRAFT';
   if(resActions){resActions.hidden=true;resActions.style.display='none';}
@@ -678,7 +717,7 @@ function applyOption(i, forceFresh=false){
   });
   report('stage-message',`Restored unsaved local edits for PO ${item.po_number} from this browser. Click "Save draft order →" when ready to commit to PostgreSQL.`);
  }
- if(dbDraft){
+ if(!isRFQMode() && dbDraft){
   const qty=(dbDraft.skus||[]).reduce((n,x)=>n+(Number(x.quantity)||0),0);
   const when=dbDraft.captured_at?new Date(dbDraft.captured_at).toLocaleString():'previously';
   $('result').hidden=false;
@@ -698,7 +737,7 @@ function applyOption(i, forceFresh=false){
    report('stage-message',`Reloaded ${item.skus.length} fresh SKU line(s) from PDF. Add/verify materials and save to supersede ${dbDraft.intake_id}.`);
   });
   report('stage-message',`Loaded saved draft ${dbDraft.intake_id} from database. No need to re-enter unless making changes.`);
- }else if(!localDraft){
+ }else if(!isRFQMode() && !localDraft){
   $('result').hidden=true;
   if(resActions){resActions.hidden=false;resActions.style.display='';}
   report('stage-message','No stock, purchasing, or production records will change.');
@@ -1919,6 +1958,7 @@ function syncIntakeModeUI(){
   if(!$('po-source').value && anchorPOs[0])$('po-source').value=anchorPOs[0].id;
   syncScopedBOMOptions($('po-source').value, false);
  }
+ applyMod02Step(activeMod02Step);
 }
 if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
 if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();if($('bom-source').value)void analyze();});
