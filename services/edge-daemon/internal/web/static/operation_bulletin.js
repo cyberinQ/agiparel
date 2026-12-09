@@ -878,7 +878,7 @@
     const po = String($('inp-po')?.value || state.doc.po_number || '').trim();
     void window.AgiparelDrawingsPanel.loadInto(host, { style, po, limit: 10 }, {
       title: 'Tech Pack Drawings & Construction Sketches (In-Situ Reference)',
-      defaultOpen: true
+      defaultOpen: false
     });
   }
 

@@ -188,6 +188,7 @@ function mountAnomalyResponder(parent, anomaly){
 }
 function applyMod02Step(step){
  const rfq=isRFQMode();
+ const prevStep=activeMod02Step;
  activeMod02Step=step||'1';
  if(rfq && ['3','4','all'].includes(activeMod02Step))activeMod02Step='1';
  const bar=$('mod02-step-bar');
@@ -209,8 +210,12 @@ function applyMod02Step(step){
  if(host){
   setVis(host.querySelector('.po-reconcile-card'),showAll||activeMod02Step==='1');
   setVis(host.querySelector('.po-details-card'),showAll||activeMod02Step==='1');
-  // Keep Tech Pack drawings & sketches accessible across ALL steps
-  setVis(host.querySelector('.po-drawings-card'),true);
+  // Auto-collapse Tech Pack drawings whenever switching steps so active work stays in focus
+  const drawCard=host.querySelector('.po-drawings-card');
+  if(drawCard){
+   setVis(drawCard,true);
+   if(prevStep!==activeMod02Step)drawCard.open=false;
+  }
   setVis(host.querySelector('.po-pivot-card'),!rfq && (showAll||activeMod02Step==='3'));
   setVis(host.querySelector('.po-preob-card'),!rfq && (showAll||activeMod02Step==='4'));
  }
@@ -683,7 +688,11 @@ function applyOption(i, forceFresh=false){
   swBtn.type='button';
   swBtn.addEventListener('click',()=>{
    const poRad=optEl('mode-po');
-   if(poRad){poRad.checked=true;invalidateReview();syncIntakeModeUI();$('choose')?.scrollIntoView({behavior:'smooth',block:'start'});}
+   if(poRad){
+    poRad.checked=true;invalidateReview();syncIntakeModeUI();
+    const cd=optEl('choose-drawer');if(cd)cd.open=true;
+    $('choose')?.scrollIntoView({behavior:'smooth',block:'start'});
+   }
   });
   if(canViewCosts){
    const styleCode=($('style-code').value.trim()||item.style_code||'').toUpperCase();
@@ -1233,7 +1242,7 @@ function renderPreOBCard(){
   estSAM+=v;
   if(isMan(o.machine_type||o.machine_class))manSAM+=v; else mcSAM+=v;
  }
- elt('summary','',`Draft Operation Bulletin (Pre-OB) — ${preOBHints.length} ops · ${estSAM.toFixed(2)} SAM (Mc ${mcSAM.toFixed(2)} · Man ${manSAM.toFixed(2)}; no costs shown)`,box);
+ elt('summary','',`Operations Bulletin (OB) — ${preOBHints.length} ops · ${estSAM.toFixed(2)} Total SAM (Mc ${mcSAM.toFixed(2)} · Man ${manSAM.toFixed(2)})`,box);
  const prof=preview?.ob_spec_profile||null;
  if(prof&&prof.garment_family){
   const parts=[`Family: ${prof.garment_family}`,`Fabric Factor: ${Number(prof.fabric_handling_factor||1).toFixed(2)}× (${prof.fabric_handling_reason||'standard'})`];
@@ -1242,20 +1251,13 @@ function renderPreOBCard(){
   if(Array.isArray(prof.ctq_quality_points)&&prof.ctq_quality_points.length)parts.push(`CTQ Gates: ${prof.ctq_quality_points.length}`);
   if(Array.isArray(prof.unmapped_features)&&prof.unmapped_features.length)parts.push(`⚠ Unmapped: ${prof.unmapped_features.join(', ')}`);
   const profDiv=elt('div','message',parts.join(' · '),box);
-  profDiv.style.cssText='margin:4px 0 6px;padding:6px 8px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;color:#4c1d95;font-weight:600;font-size:12px;';
+  profDiv.style.cssText='margin:6px 0 8px;padding:7px 10px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;color:#4c1d95;font-weight:600;font-size:12px;';
  }
  const bar=elt('div','actions',undefined,box);
- bar.style.cssText='margin:6px 0 8px;justify-content:space-between;flex-wrap:wrap;gap:8px;';
- elt('span','message','Confirm section, machine type, skill grade, and SAM — or open the full IE Operation Breakdown Bulletin (with RFID layout, machinery summary, PDF print & CEO sign-off).',bar);
+ bar.style.cssText='margin:8px 0;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center;';
+ elt('span','message','Edit operations, operator efficiencies (%), hourly/daily targets, machine balancing, RFID stations, and CEO approval in the unified Operations Bulletin.',bar);
  const btnWrap=elt('div','actions',undefined,bar);
- btnWrap.style.cssText='margin:0;gap:6px;';
- const addBtn=elt('button','secondary','+ Add Operation',btnWrap);
- addBtn.type='button';
- addBtn.addEventListener('click',()=>{
-  preOBHints.push({section:'Assembly',operation_code:`OP-${preOBHints.length+1}`,operation_name:'New Operation',machine_class:'SINGLE_NEEDLE_LOCKSTITCH',machine_type:'SNLS',frequency:1,skill_grade:'B',default_sam:'0.60',source_note:'Added by manager'});
-  persistDraftOBCache();
-  renderOrderSummary(true);
- });
+ btnWrap.style.cssText='margin:0;gap:8px;';
  const openBtn=elt('button','primary','Save & Open Operation Bulletin ↗',btnWrap);
  openBtn.type='button';
  const obActionMsg=elt('span','message','',bar);
@@ -1363,37 +1365,23 @@ function renderPreOBCard(){
    }
   }
  });
- const wrap=elt('div','scroll',undefined,box);
+ // Compact read-only preview (collapsed by default — no duplicate inconsistent Freq/Skill editor)
+ const prevDet=elt('details','',undefined,box);
+ prevDet.style.cssText='margin-top:8px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;';
+ prevDet.open=false;
+ elt('summary','',`Preview ${preOBHints.length} extracted operations (read-only — edit in Operations Bulletin ↗)`,prevDet);
+ const wrap=elt('div','scroll',undefined,prevDet);
  const tbl=elt('table','po-pivot-table',undefined,wrap);
  const th=elt('thead','',undefined,tbl), hr=elt('tr','',undefined,th);
- for(const h of ['Section','Op Code','Operation','Machine Class','Skill','Est. SAM (min)','Source','Del'])elt('th','',h,hr);
+ for(const h of ['Section','Op ID','Operation','Machine Type','SAM (min)'])elt('th','',h,hr);
  const tb=elt('tbody','',undefined,tbl);
- preOBHints.forEach((o,idx)=>{
+ preOBHints.forEach((o)=>{
   const tr=elt('tr','',undefined,tb);
-  const sTd=elt('td','',undefined,tr);
-  const sSel=elt('select','',undefined,sTd);
-  for(const sec of ['Back Section','Front Section','Waist Band Section','Assembly','Finishing & Packing'])opt(sSel,sec,sec);
-  sSel.value=o.section||'Assembly';
-  sSel.addEventListener('change',()=>{o.section=sSel.value;persistDraftOBCache();renderOrderSummary(true);});
-  const mkInp=(val,field,type='text')=>{
-   const td=elt('td','',undefined,tr);
-   const i=elt('input','',undefined,td);i.type=type;i.value=val??'';
-   if(type==='number'){i.step='0.01';i.min='0';i.style.width='76px';}
-   i.addEventListener('change',()=>{o[field]=i.value.trim();if(field==='machine_class'){o.machine_type='';}persistDraftOBCache();renderOrderSummary(true);});
-  };
-  mkInp(o.operation_code,'operation_code');
-  mkInp(o.operation_name,'operation_name');
-  mkInp(o.machine_class,'machine_class');
-  const gTd=elt('td','',undefined,tr);
-  const gSel=elt('select','',undefined,gTd);
-  for(const g of ['A','B','C'])opt(gSel,g,g);
-  gSel.value=['A','B','C'].includes(String(o.skill_grade||'').toUpperCase())?String(o.skill_grade).toUpperCase():'B';
-  gSel.addEventListener('change',()=>{o.skill_grade=gSel.value;persistDraftOBCache();renderOrderSummary(true);});
-  mkInp(o.default_sam||'0.60','default_sam','number');
-  elt('td','',o.source_note||'—',tr);
-  const dTd=elt('td','',undefined,tr);
-  const rm=elt('button','remove','×',dTd);rm.type='button';
-  rm.addEventListener('click',()=>{preOBHints.splice(idx,1);persistDraftOBCache();renderOrderSummary(true);});
+  elt('td','',o.section||'Assembly',tr);
+  elt('td','',o.operation_code||'—',tr);
+  elt('td','',o.operation_name||'—',tr);
+  elt('td','',o.machine_type||o.machine_class||'SNLS',tr);
+  elt('td','',Number(o.default_sam||0).toFixed(2),tr);
  });
 }
 function renderDrawingsCard(){
@@ -1404,10 +1392,11 @@ function renderDrawingsCard(){
  host.hidden=false;
  if(!box){
   box=elt('details','techpack-panel po-drawings-card',undefined,host);
-  box.open=true;
+  // Start collapsed so images stay out of the way until the user clicks to inspect them
+  box.open=false;
  }
  box.replaceChildren();
- elt('summary','',`Tech Pack & product drawings / sketches (${drawings.length}) — click any sketch to zoom`,box);
+ elt('summary','',`Tech Pack & product drawings / sketches (${drawings.length}) — click to view / zoom`,box);
  const grid=elt('div','po-drawings-grid',undefined,box);
  drawings.forEach((d,idx)=>{
   const card=elt('figure','po-drawing-item',undefined,grid);
@@ -1961,6 +1950,10 @@ function syncIntakeModeUI(){
  applyMod02Step(activeMod02Step);
 }
 if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
+if(optEl('choose-drawer'))optEl('choose-drawer').addEventListener('toggle',()=>{
+ const cd=optEl('choose-drawer'),hint=optEl('choose-toggle-hint');
+ if(cd&&hint)hint.textContent=cd.open?'▾ Hide':'▸ Change files';
+});
 if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();if($('bom-source').value)void analyze();});
 syncIntakeModeUI();
 async function analyze(){
@@ -2003,6 +1996,20 @@ async function analyze(){
   }
   saveLastSelection({po_document_id:po,bom_document_id:bom,po_number:$('po-number').value.trim()||poOptions[0]?.po_number||''});
   report('load-message','Order details are ready. Check them below.');
+  // Auto-collapse top "Choose buyer files" drawer so the active review workspace takes focus
+  const chooseDrawer=optEl('choose-drawer');
+  const chooseMeta=optEl('choose-summary-meta');
+  const chooseHint=optEl('choose-toggle-hint');
+  if(chooseMeta){
+   const poName=out.po_source?.filename||'';
+   const bomName=out.bom_source?.filename||'';
+   const fileLabel=poName&&bomName&&poName!==bomName?`${poName} + ${bomName}`:(bomName||poName);
+   chooseMeta.textContent=fileLabel?`· ${isRFQMode()?'Tech Pack Inquiry':'PO + Tech Pack'}: ${fileLabel}`:'';
+  }
+  if(chooseDrawer){
+   chooseDrawer.open=false;
+   if(chooseHint)chooseHint.textContent='▸ Change files';
+  }
   $('review').scrollIntoView({behavior:'smooth',block:'start'});
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
  finally{if(epoch===analysisEpoch)$('analyze').disabled=false}

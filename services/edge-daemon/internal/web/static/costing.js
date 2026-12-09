@@ -383,7 +383,7 @@
     const poNum = ($('po-ref')?.value || '').trim();
     void window.AgiparelDrawingsPanel.loadInto(host, { style: styleCode, po: poNum, limit: 10 }, {
       title: 'Tech Pack Drawings & Sketches (In-Situ Reference)',
-      defaultOpen: true
+      defaultOpen: false
     });
   }
 
