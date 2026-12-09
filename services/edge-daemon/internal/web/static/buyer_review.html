@@ -17,23 +17,32 @@
 <div class="buyer-app">
 <header class="buyer-top"><a href="/" class="buyer-brand"><span aria-hidden="true">▮</span> agiparel</a><nav aria-label="Buyer order navigation"><a href="/">← Home</a><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></nav></header>
 <main>
- <section class="intro" aria-labelledby="buyer-title"><span class="chapter-label">MODULE 02 · BUYER ORDER</span><h1 id="buyer-title">Check the buyer order.</h1><p>Choose the buyer's files. Check the details. Save a draft.</p></section>
+ <section class="intro" aria-labelledby="buyer-title"><span class="chapter-label">MODULE 02 · TECH PACK &amp; BUYER ORDER</span><h1 id="buyer-title">Start with the Tech Pack. Quote first, then match the Buyer PO.</h1><p><strong>1.</strong> Assess a prospective buyer’s Tech Pack first to plan fabric, trims, operations &amp; quote a price. <strong>2.</strong> Once price is agreed and the formal PO arrives, switch to <em>Buyer PO Arrived</em> to reconcile &amp; lock the order.</p></section>
  <section class="panel" id="choose" aria-labelledby="choose-title">
   <div class="section-heading"><h2 id="choose-title">Choose buyer files</h2><a href="/documents">Upload records ↗</a></div>
-  <div id="intake-mode-bar" role="radiogroup" aria-label="Order assessment mode" style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px;padding:8px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
-   <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;"><input type="radio" name="intake-mode" id="mode-po" value="po" checked style="width:auto;min-height:auto;"> Firm Buyer Order (PO + Tech Pack)</label>
-   <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f766e;"><input type="radio" name="intake-mode" id="mode-rfq" value="rfq" style="width:auto;min-height:auto;"> Buyer Inquiry (Tech Pack Only — No PO Yet)</label>
+  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 10px;font-size:12px;color:#475569;font-weight:700;">
+   <span style="padding:3px 9px;border-radius:999px;background:#0f766e;color:#fff;">① Tech Pack Inquiry</span>
+   <span>→</span>
+   <a href="/costing" style="padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#0f172a;text-decoration:none;border:1px solid #cbd5e1;">② Costing &amp; Price Negotiation</a>
+   <span>→</span>
+   <span style="padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;">③ Buyer PO Arrived</span>
+   <span>→</span>
+   <a href="/operation-bulletin" style="padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#0f172a;text-decoration:none;border:1px solid #cbd5e1;">④ Final OB &amp; Lock Store</a>
   </div>
-  <p class="support" id="choose-mode-help">Choose the purchase order and tech pack. One file can contain both.</p>
-  <div class="select-grid"><label id="po-source-wrap">Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / materials list<select id="bom-source"><option value="">Choose file…</option></select></label></div>
-  <div id="rfq-inquiry-panel" class="select-grid" hidden style="margin-top:10px;padding:10px 12px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;">
+  <div id="intake-mode-bar" role="radiogroup" aria-label="Order workflow stage" style="display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
+   <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f766e;"><input type="radio" name="intake-mode" id="mode-rfq" value="rfq" checked style="width:auto;min-height:auto;"> 1. Tech Pack Inquiry (No PO Yet — Assess &amp; Quote Price)</label>
+   <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f172a;"><input type="radio" name="intake-mode" id="mode-po" value="po" style="width:auto;min-height:auto;"> 2. Buyer PO Arrived (Match Final PO + Tech Pack)</label>
+  </div>
+  <p class="support" id="choose-mode-help">Stage 1 (Pre-PO): Select the buyer’s Tech Pack and tentative inquiry quantities to build a draft BOM, Pre-OB, and run Costing &amp; Negotiation before any PO is issued.</p>
+  <div class="select-grid"><label id="po-source-wrap" hidden>Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / spec sheet<select id="bom-source"><option value="">Choose file…</option></select></label></div>
+  <div id="rfq-inquiry-panel" class="select-grid" style="margin-top:10px;padding:10px 12px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;">
    <label>Buyer / Brand Name<input id="rfq-buyer" maxlength="80" placeholder="e.g. Acme Apparel Co."></label>
-   <label>Estimated Order Qty (pcs)<input id="rfq-qty" type="number" min="1" step="100" value="5000"></label>
+   <label>Estimated Inquiry Qty (pcs)<input id="rfq-qty" type="number" min="1" step="100" value="5000"></label>
    <label>Colors (comma-separated)<input id="rfq-colors" maxlength="160" placeholder="NAVY, KHAKI, BLACK" value="NAVY, KHAKI"></label>
    <label>Target Ex-Factory Date<input id="rfq-ship-date" type="date"></label>
   </div>
-  <div class="actions"><button class="primary" type="button" id="analyze">Read order details →</button></div>
-  <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded files…</p>
+  <div class="actions"><button class="primary" type="button" id="analyze">Assess Tech Pack &amp; Build Draft OB →</button></div>
+  <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded Tech Packs…</p>
  </section>
  <section class="panel" id="review" aria-labelledby="review-title" hidden>
   <div class="section-heading"><div><h2 id="review-title">Check order details</h2><p class="support">Work one step at a time and save WIP progress whenever you pause.</p></div><div class="actions" style="margin:0;"><button class="secondary" type="button" id="save-wip-btn">Save Progress (WIP)</button></div></div>
@@ -78,7 +87,7 @@
   <label class="ack"><input id="acknowledged" type="checkbox"> I checked the order details. This saves a draft, not permission to buy or produce.</label>
   <div class="actions"><button class="primary" type="button" id="stage">Save draft order →</button></div><p class="message" id="stage-message" role="status" aria-live="polite">No stock, purchasing, or production records will change.</p>
  </section>
- <section id="result" class="panel result" aria-labelledby="result-title" hidden><span class="chapter-label">DRAFT SAVED</span><h2 id="result-title">Order saved</h2><p id="result-message"></p><div class="actions"><a class="primary linkbtn" href="/stores">Open Materials &amp; Stores (Module 03) →</a><a class="secondary linkbtn" href="/costing" hidden>Run Costing &amp; Feasibility (S1–S5) →</a><a class="secondary linkbtn" href="/material-planning">Excel Scenario Sandbox</a><a class="secondary linkbtn" href="/order-intake">See draft orders</a></div></section>
+ <section id="result" class="panel result" aria-labelledby="result-title" hidden><span class="chapter-label">DRAFT SAVED</span><h2 id="result-title">Assessment / Order saved</h2><p id="result-message"></p><div class="actions"><a class="primary linkbtn" id="res-costing-link" href="/costing" hidden>Next: Costing &amp; Quote Price →</a><a class="primary linkbtn" id="res-ob-link" href="/operation-bulletin">Open Operation Bulletin (OB) →</a><a class="secondary linkbtn" href="/stores">Open Fabric &amp; Trims Store (Module 03) →</a><a class="secondary linkbtn" href="/material-planning">Excel Calc Sheet</a><a class="secondary linkbtn" href="/order-intake">See saved drafts</a></div></section>
 </main>
 </div>
 <section id="aggie-chat" class="aggie-chat" role="dialog" aria-label="Chat with Aggie" aria-modal="false" hidden>

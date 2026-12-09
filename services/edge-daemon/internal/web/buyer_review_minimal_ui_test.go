@@ -21,7 +21,7 @@ func TestBuyerChapterMinimalUXPreservesOrderReview(t *testing.T) {
 		`data-ag-phase="buyer"`, `data-ag-simple-header="true"`,
 		`src="/static/workspace_nav.js"`, `src="/static/portal.js"`,
 		`id="aggie-open"`, `id="aggie-chat"`, `href="/"`,
-		`02 · BUYER ORDER`, `Choose buyer files`, `Check order details`,
+		`02 · TECH PACK &amp; BUYER ORDER`, `Choose buyer files`, `Check order details`,
 		`id="po-source"`, `id="bom-source"`, `id="analyze"`,
 		`id="po-number"`, `id="style-code"`, `id="sku-rows"`, `id="bom-rows"`,
 		`id="techpack-workbench"`, `id="po-evidence"`, `id="bom-evidence"`,

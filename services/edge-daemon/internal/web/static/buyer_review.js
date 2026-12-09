@@ -68,6 +68,12 @@ function syncDownstreamLinks(intakeId){
   cs.hidden=!canViewCosts;
   cs.style.display=canViewCosts?'':'none';
  }
+ const ob=document.querySelector?.('#res-ob-link');
+ if(ob){
+  const st=($('style-code')?.value||'').trim().toUpperCase();
+  const po=($('po-number')?.value||'').trim();
+  if(st)ob.href=`/operation-bulletin?style=${encodeURIComponent(st)}${po?'&po='+encodeURIComponent(po):''}`;
+ }
 }
 function applyCostVisibility(){
  if(typeof document.querySelectorAll!=='function')return;
@@ -314,12 +320,28 @@ async function loadSources(){
 
   syncScopedBOMOptions('', true);
   if(!sources.length){
-   report('load-message','No buyer PO or tech pack uploaded yet. Click "Upload records ↗" to upload your PO and Tech Pack.');
+   report('load-message','No Tech Pack or Buyer PO uploaded yet. Click "Upload records ↗" to upload a buyer Tech Pack first.');
    return;
   }
+
+  // Honor explicit URL mode (?mode=po vs default Stage 1 Tech Pack Inquiry)
+  const urlSearch=typeof window!=='undefined'&&window.location?window.location.search:'';
+  const wantsPOMode=/[?&]mode=po\b/i.test(urlSearch);
+  if(wantsPOMode && optEl('mode-po')){optEl('mode-po').checked=true;}
+  syncIntakeModeUI();
+
+  // Stage 1 (DEFAULT): Tech Pack Inquiry (Pre-PO) — list ALL Tech Packs, never hijack screen with an old PO!
+  if(isRFQMode()){
+   const techPacks=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK');
+   const preferredTP=techPacks[0]||otherFiles[0]||sources[0];
+   if(preferredTP)$('bom-source').value=preferredTP.id;
+   report('load-message',`Stage 1 (Tech Pack First): ${techPacks.length||sources.length} Tech Pack(s) ready. Pick a Tech Pack, enter tentative inquiry qty & colors, and click "Assess Tech Pack & Build Draft OB →". (Already agreed price & received a PO? Switch to "2. Buyer PO Arrived" above.)`);
+   return;
+  }
+
   if(sources.length===1){poSel.value=sources[0].id;$('bom-source').value=sources[0].id;}
   
-  // Honor deep-link from Module 10 or last reviewed/saved draft in localStorage
+  // Stage 2 (Buyer PO Arrived): restore PO context if present, otherwise pre-select first detected PO
   let restored=null;
   if(typeof window!=='undefined'&&window.sessionStorage){
    try{
@@ -345,7 +367,7 @@ async function loadSources(){
    poSel.value=primaryPO.id;
    syncScopedBOMOptions(primaryPO.id,false);
   }
-  report('load-message',`${sources.length} file(s) ready (${anchorPOs.length} detected PO, ${otherFiles.length} other). All files are selectable above.`);
+  report('load-message',`Stage 2 (Buyer PO Arrived): ${anchorPOs.length} detected PO(s) and ${otherFiles.length} Tech Pack(s) ready to match.`);
  }catch(err){report('load-message',err.message,true)}
 }
 
@@ -670,9 +692,10 @@ function invalidateReview(){
  clearConflictBanner();
  report('load-message','Sources changed. Read order details again before reviewing or saving.');
 }
+function effectivePODocID(){return isRFQMode()?($('bom-source').value||''):$('po-source').value;}
 function reviewSourcesCurrent(){
  return Boolean(preview&&analyzedSources&&
-  $('po-source').value===analyzedSources.po&&$('bom-source').value===analyzedSources.bom);
+  effectivePODocID()===analyzedSources.po&&$('bom-source').value===analyzedSources.bom);
 }
 
 function diffAgainstColleagueDraft(colleague, currentReq){
@@ -1851,11 +1874,23 @@ function syncIntakeModeUI(){
  const poWrap=optEl('po-source-wrap'),rfqPanel=optEl('rfq-inquiry-panel'),help=optEl('choose-mode-help'),an=optEl('analyze');
  if(poWrap)poWrap.hidden=rfq;
  if(rfqPanel)rfqPanel.hidden=!rfq;
- if(help)help.textContent=rfq?'Pre-PO Prospect / RFQ mode: select just the Tech Pack and tentative inquiry details to synthesize Pre-OB, BOM & Costing before a formal PO exists.':'Choose the purchase order and tech pack. One file can contain both.';
- if(an)an.textContent=rfq?'Assess Tech Pack & Build Pre-OB →':'Read order details →';
+ if(help)help.textContent=rfq
+  ?'Stage 1 (Pre-PO): Select the buyer’s Tech Pack and tentative inquiry details to build a draft BOM, Pre-OB & run Costing/Negotiation before any PO is issued.'
+  :'Stage 2 (Buyer PO Arrived): Match the formal Purchase Order with its Tech Pack to confirm final quantities, lock the Operation Bulletin & reserve store stock.';
+ if(an)an.textContent=rfq?'Assess Tech Pack & Build Draft OB →':'Match PO with Tech Pack →';
+ if(rfq && sources.length){
+  syncScopedBOMOptions('', true);
+  const tp=sources.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||sources[0];
+  if(tp && !$('bom-source').value)$('bom-source').value=tp.id;
+ } else if(!rfq && sources.length){
+  const anchorPOs=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='ANCHOR_PO');
+  if(!$('po-source').value && anchorPOs[0])$('po-source').value=anchorPOs[0].id;
+  syncScopedBOMOptions($('po-source').value, false);
+ }
 }
-if(optEl('mode-po'))optEl('mode-po').addEventListener('change',syncIntakeModeUI);
-if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',syncIntakeModeUI);
+if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
+if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
+syncIntakeModeUI();
 async function analyze(){
  const rfq=isRFQMode();
  const po=rfq?($('bom-source').value||''):$('po-source').value,bom=$('bom-source').value;
@@ -2001,7 +2036,7 @@ function checkReviewedQuantities(req){
 async function stage(){
  if(!reviewSourcesCurrent()){report('stage-message','Source files changed. Read the order details again before saving.',true);return}
  const req={
-  po_document_id:$('po-source').value,bom_document_id:$('bom-source').value,
+  po_document_id:effectivePODocID(),bom_document_id:$('bom-source').value,
   po_number:$('po-number').value.trim(),style_code:$('style-code').value.trim(),
   skus:readRows('sku-rows'),materials:readRows('bom-rows'),
   order_details:selectedOption>=0?poOptions[selectedOption]?.details:undefined,
@@ -2028,7 +2063,9 @@ async function stage(){
   syncDownstreamLinks(out.intake.id);
   applyCostVisibility();
   $('result-title').textContent=`${out.intake.po_number} · ${out.intake.ordered_qty.toLocaleString()} pieces`;
-  $('result-message').textContent=`Draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Review material needs next. Buying, stock and production remain on hold.`;
+  $('result-message').textContent=isRFQMode()
+   ? `Tech Pack inquiry ${out.reused?'already saved':'saved'} (${out.intake.po_number}). Next step: open Costing & Quote Price to simulate margin and negotiate with the buyer, or open the Draft Operation Bulletin.`
+   : `Buyer PO draft ${out.reused?'already saved':'saved'} for ${out.intake.po_number}. Next step: open the Official Operation Bulletin and lock Fabric & Trims in Store.`;
   clearWorkDraft(req.po_document_id,req.bom_document_id,out.intake.po_number);
   saveLastSelection({po_document_id:req.po_document_id,bom_document_id:req.bom_document_id,po_number:out.intake.po_number,style_code:req.style_code,intake_id:out.intake.id});
   renderOrderAdjustmentCard(out.intake.id, out.intake.po_number, out.intake.ordered_qty);
