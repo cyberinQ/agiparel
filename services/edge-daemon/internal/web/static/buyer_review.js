@@ -201,19 +201,19 @@ function applyMod02Step(step){
  if(host){
   setVis(host.querySelector('.po-reconcile-card'),showAll||activeMod02Step==='1');
   setVis(host.querySelector('.po-details-card'),showAll||activeMod02Step==='1');
-  // Keep Tech Pack drawings & sketches accessible across ALL steps (Spec, Matrix, BOM, Pre-OB)
+  // Keep Tech Pack drawings & sketches accessible across ALL steps (Spec, BOM, Matrix, Pre-OB)
   setVis(host.querySelector('.po-drawings-card'),true);
-  setVis(host.querySelector('.po-pivot-card'),showAll||activeMod02Step==='2');
+  setVis(host.querySelector('.po-pivot-card'),showAll||activeMod02Step==='3');
   setVis(host.querySelector('.po-preob-card'),showAll||activeMod02Step==='4');
  }
  const skuTbl=$('sku-rows')?.closest('.scroll');
- setVis(skuTbl?.previousElementSibling,showAll||activeMod02Step==='2');
- setVis(skuTbl,showAll||activeMod02Step==='2');
+ setVis(skuTbl?.previousElementSibling,showAll||activeMod02Step==='3');
+ setVis(skuTbl,showAll||activeMod02Step==='3');
  const bomTbl=$('bom-rows')?.closest('.scroll');
  const bomColorBar=document.getElementById?.('bom-color-bar');
- if(bomColorBar && !bomColorBar.hidden)setVis(bomColorBar,showAll||activeMod02Step==='3');
- setVis(bomTbl,showAll||activeMod02Step==='3');
- setVis($('techpack-workbench'),showAll||activeMod02Step==='3');
+ if(bomColorBar && !bomColorBar.hidden)setVis(bomColorBar,showAll||activeMod02Step==='2');
+ setVis(bomTbl,showAll||activeMod02Step==='2');
+ setVis($('techpack-workbench'),showAll||activeMod02Step==='2');
  if(typeof document.querySelectorAll==='function'){
   document.querySelectorAll('[data-mod02-step-only]').forEach(el=>{
    setVis(el,showAll||activeMod02Step===el.dataset.mod02StepOnly);
@@ -1032,13 +1032,16 @@ function renderReconciliationCard(){
  box.replaceChildren();
  const blockers=reconciliationFlags.filter(f=>f.severity==='BLOCKER').length;
  const warns=reconciliationFlags.filter(f=>f.severity==='WARN').length;
- elt('summary','',`PO vs. Tech Pack Reconciliation & Compliance Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`,box);
+ const cardTitle=isRfqMode()
+  ?`Tech Pack Missing Info & Spec Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`
+  :`PO vs. Tech Pack Reconciliation & Missing Info Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`;
+ elt('summary','',cardTitle,box);
  const ul=elt('ul','',undefined,box);
  ul.style.cssText='margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.6;';
  for(const f of reconciliationFlags){
   const li=elt('li','',undefined,ul);
   li.style.marginBottom='8px';
-  const badge=f.severity==='BLOCKER'?'STOP BLOCKER':f.severity==='WARN'?'WARN':'RULE';
+  const badge=f.severity==='BLOCKER'?'STOP BLOCKER':f.severity==='WARN'?'MISSING / CHECK':'NOTE';
   elt('strong','',`[${badge} · ${f.category}] ${f.title}: `,li);
   elt('span','',f.detail,li);
   mountAnomalyResponder(li,{key:`RECON:${f.code}`,code:f.code,severity:f.severity,kind:'RECONCILIATION'});
@@ -1127,7 +1130,6 @@ function renderWipProgressBar(skus){
  const resolvedAlerts=reconciliationFlags.filter(f=>anomalyResolutions[`RECON:${f.code}`]?.status==='ACCEPTED').length;
  const step1Pct=totalAlerts?Math.round((resolvedAlerts/totalAlerts)*100):100;
  const validSkus=(skus||[]).filter(s=>Number(s.quantity)>0).length;
- const step2Pct=validSkus>0?100:0;
  const colorQty=getColorQtyMap(skus);
  const colors=Array.from(colorQty.keys());
  const bomRows=Array.from($('bom-rows').querySelectorAll('tr'));
@@ -1138,18 +1140,19 @@ function renderWipProgressBar(skus){
    colorsDone++;
   }
  }
- const step3Pct=colors.length?Math.round((colorsDone/colors.length)*100):0;
+ const step2Pct=colors.length?Math.round((colorsDone/colors.length)*100):0;
+ const step3Pct=validSkus>0?100:0;
  const validOB=(preOBHints||[]).filter(o=>String(o.operation_code||'').trim() && Number(o.default_sam)>0).length;
  const step4Pct=validOB>0?100:0;
  const overall=Math.round((step1Pct+step2Pct+step3Pct+step4Pct)/4);
  fill.style.width=`${overall}%`;
  fill.style.background=overall===100?'#16a34a':overall>=50?'#2563eb':'#d97706';
- text.textContent=`WIP Progress: ${overall}% · Step 1 Alerts ${resolvedAlerts}/${totalAlerts} · Step 2 Matrix ${validSkus} SKUs · Step 3 BOM ${colorsDone}/${colors.length} colors · Step 4 Draft OB ${validOB} ops`;
+ text.textContent=`WIP Progress: ${overall}% · Step 1 Alerts ${resolvedAlerts}/${totalAlerts} · Step 2 BOM ${colorsDone}/${colors.length} colors · Step 3 Matrix ${validSkus} SKUs · Step 4 Draft OB ${validOB} ops`;
  if(resumeBtn){
-  const hasResume=Boolean(lastSavedStep && (lastSavedStep!==activeMod02Step || (lastSavedStep==='3'&&lastSavedColor&&lastSavedColor!==activeBomColor)));
+  const hasResume=Boolean(lastSavedStep && (lastSavedStep!==activeMod02Step || (lastSavedStep==='2'&&lastSavedColor&&lastSavedColor!==activeBomColor)));
   resumeBtn.hidden=!hasResume;
   if(hasResume){
-   const colNote=lastSavedStep==='3'&&lastSavedColor?` (${lastSavedColor.replaceAll('_',' ')})`:'';
+   const colNote=lastSavedStep==='2'&&lastSavedColor?` (${lastSavedColor.replaceAll('_',' ')})`:'';
    resumeBtn.textContent=`Resume Step ${lastSavedStep}${colNote} →`;
   }
  }
@@ -1889,7 +1892,7 @@ function syncIntakeModeUI(){
  if(help)help.textContent=rfq
   ?'Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials & draft OB, then quote a price before any PO is issued.'
   :'Stage 2 (Buyer PO Arrived): Match the formal Purchase Order with its Tech Pack to confirm final quantities, lock the Operation Bulletin & reserve store stock.';
- if(an)an.textContent=rfq?'Assess Tech Pack & Build Draft OB →':'Match PO with Tech Pack →';
+ if(an)an.textContent=rfq?'Assess Tech Pack →':'Match PO with Tech Pack →';
  if(rfq && sources.length){
   syncScopedBOMOptions('', true);
   const tp=sources.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||sources[0];

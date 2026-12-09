@@ -295,16 +295,36 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 	))
 
 	// 4. Real Colorways from Tech Pack BOM hints + Colorway headers
+	// Strictly filter out hangtag marketing copy ("FOUR-WAY STRETCH", "WRINKLE RESISTANT", "EXPANDABLE WAIST"),
+	// repeated-word PDF OCR artifacts, and BOM component descriptions.
 	colorSeen := map[string]bool{}
 	noiseColor := regexp.MustCompile(`(?i)^(ALL|ALL COLORS|SELF|DTM|D\.T\.M\.?|MATCH|MATCHING|N/A|NA|TBD|NONE|ASSORTED|STANDARD|WHITE/BLACK|SEE BOM|VARIOUS|MULTI|SOLID|PRINT|MAIN|BODY|LINING|TRIM|POCKET|CONTRAST|COLOR|COLORWAY|COLORWAYS)$`)
+	nonColorCopyRe := regexp.MustCompile(`(?i)\b(STRETCH|WAIST|EXPAND|WRINKLE|RESIST|CARE|IRON|EASY|WASH|DRY|TYPE|LABEL|TAG|HANGTAG|POCKET|BUTTON|ZIPPER|THREAD|INTERLINING|LINING|WAISTBAND|FUSIBLE|TWILL|POLYESTER|POLY|COTTON|SPANDEX|ELASTANE|NYLON|FABRIC|TRIM|GARMENT|PROGRAM|BULLETIN|FOLD|PACK|HANGER|SIZER|LOGO|ARTWORK|CONSTRUCTION|SPECIAL|NOTE|MEMO|FIT|SLIM|FLAT|FRONT|PANT|TROUSER|MENS|WOMENS|PERFORMANCE|COMFORT|FLEX|FOUR-WAY|4-WAY|2-WAY|GSM|INCH|CM|MM|YD|YDS|PCS|PKG|PAGE|SPEC|SIZE)\b`)
+	realColorWordRe := regexp.MustCompile(`(?i)\b(BLACK|WHITE|NAVY|BLUE|KHAKI|CHARCOAL|GREY|GRAY|STONE|OLIVE|TAN|BROWN|BEIGE|SAND|GREEN|RED|BURGUNDY|WINE|SLATE|GRAPHITE|PUTTY|TIMBER|ESPRESSO|INDIGO|DENIM|IVORY|CREAM|SILVER|GOLD|PEWTER|TAUPE|CHOCOLATE|CAMEL|RUST|CORAL|PINK|PURPLE|PLUM|TEAL|MINT|SAGE|FOREST|MAROON|OCHRE|MUSTARD|ORANGE|YELLOW|COAL|ASH|BONE|NATURAL|ECRU|COBALT|SKY|MIDNIGHT|ONYX|JET|CINDER|SMOKE|FLINT|DRIFTWOOD|WALNUT|CHESTNUT|MOCHA|BARK|MOSS|ARMY|CAMO|HEATHER|MIDNIGHT|STEEL|IRON|CLAY|PEBBLE|SABLE|FOG|CHALK|OAT|WHEAT|TOBACCO|COGNAC|MAHOGANY|MERLOT|GARNET|BERRY|ROSE|BLUSH|LAVENDER|LILAC|AQUA|TURQUOISE|EMERALD|HUNTER|LIME|CITRUS|COPPER|BRONZE|PEARL|SNOW|CARBON|OBSIDIAN|ANTHRACITE|SHADOW|STORM|OCEAN|MARINE|ROYAL|ICE|FROST|CREME|ALMOND|BISCUIT|FAWN|DUNE|DESERT|CANYON|TERRA|SIENNA|UMBER|CEDAR|CYPRESS|PINE|SPRUCE|FERN|LICHEN|THYME|BASIL|CELERY|CLOVER|KELLY|JADE)\b`)
+	hasRepeatedWord := func(s string) bool {
+		toks := strings.Fields(strings.ToUpper(s))
+		for i := 1; i < len(toks); i++ {
+			if toks[i] == toks[i-1] {
+				return true
+			}
+		}
+		return false
+	}
 	addColor := func(raw string) {
 		c := strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(raw, " "))
-		c = strings.Trim(c, " -:,;|()[]")
-		if len(c) < 3 || len(c) > 36 || noiseColor.MatchString(c) {
+		c = strings.Trim(c, " -:,;|()[]{}")
+		if len(c) < 3 || len(c) > 30 || noiseColor.MatchString(c) {
 			return
 		}
-		// Reject pure numbers or measurement strings
-		if regexp.MustCompile(`^[\d./\s"'-]+$`).MatchString(c) || regexp.MustCompile(`(?i)\b(GSM|INCH|CM|MM|YD|YDS|PCS|PKG|PAGE|SPEC|SIZE)\b`).MatchString(c) {
+		if strings.ContainsAny(c, "()[]{}") || hasRepeatedWord(c) || len(strings.Fields(c)) > 4 {
+			return
+		}
+		// Reject pure numbers, measurement strings, or garment/hangtag feature copy
+		if regexp.MustCompile(`^[\d./\s"'-]+$`).MatchString(c) || nonColorCopyRe.MatchString(c) {
+			return
+		}
+		// Require at least one recognized color word (prevents random PDF table words becoming colorways)
+		if !realColorWordRe.MatchString(c) {
 			return
 		}
 		key := strings.ToUpper(c)
@@ -2030,7 +2050,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			opts = []buyerOrderOption{rfqOpt}
 			qtyNote := fmt.Sprintf("%d pcs", totalQty)
 			if qtyWasEstimated {
-				qtyNote = fmt.Sprintf("%d pcs (default estimate — Tech Pack has no PO qty; edit Estimated Inquiry Qty above)", totalQty)
+				qtyNote = fmt.Sprintf("%d pcs (default estimate — Tech Pack has no PO qty; edit projected quantities in Step 3 · Matrix & Packing)", totalQty)
 			}
 			issues = append([]string{fmt.Sprintf("Tech Pack Inquiry (%s): extracted Buyer/Brand=%s, Style=%s, %d color(s), %d size(s), %s from %s.", rfqPO, buyerName, styleCode, len(colors), len(sizes), qtyNote, bom.Filename)}, issues...)
 		}
@@ -2478,6 +2498,12 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 	flags := []buyerReconciliationFlag{}
 	poText := strings.ToUpper(joinSegmentText(po.Segments))
 	bomText := strings.ToUpper(joinSegmentText(bom.Segments))
+	// True ONLY when an actual Buyer PO document is being reconciled against a Tech Pack.
+	// In Stage 1 (Tech Pack Inquiry — no PO yet), po and bom are the same document, so PO-vs-TechPack
+	// override/mismatch alerts must NEVER fire as false positives.
+	hasSeparatePO := (po.ID != "" && bom.ID != "" && po.ID != bom.ID) ||
+		(po.ID == "" && bom.ID == "" && strings.TrimSpace(poText) != "" && poText != bomText)
+
 	seen := map[string]bool{}
 	add := func(code, sev, cat, title, detail string) {
 		if seen[code] {
@@ -2487,30 +2513,166 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 		flags = append(flags, buyerReconciliationFlag{Code: code, Severity: sev, Category: cat, Title: title, Detail: detail})
 	}
 
-	if strings.Contains(poText, "NO HANGER") || strings.Contains(poText, "FOLDED TABLE PROGRAM") {
-		hangerCount := 0
-		for _, h := range techHints {
-			u := strings.ToUpper(h.Component + " " + h.MaterialLabel)
-			if strings.Contains(u, "HANGER") || strings.Contains(u, "SIZER CLIP") || strings.Contains(u, "SIZER_") {
-				hangerCount++
+	// --- A. PO vs. Tech Pack Reconciliation Alerts (ONLY when a formal PO is loaded) ---
+	if hasSeparatePO {
+		if strings.Contains(poText, "NO HANGER") || strings.Contains(poText, "FOLDED TABLE PROGRAM") {
+			hangerCount := 0
+			for _, h := range techHints {
+				u := strings.ToUpper(h.Component + " " + h.MaterialLabel)
+				if strings.Contains(u, "HANGER") || strings.Contains(u, "SIZER CLIP") || strings.Contains(u, "SIZER_") {
+					hangerCount++
+				}
+			}
+			if hangerCount > 0 || strings.Contains(bomText, "PINCH GRIP HANGER") || strings.Contains(bomText, "HANGER SIZER") {
+				add("PO_OVERRIDE_NO_HANGER", "WARN", "PACKAGING",
+					"PO overrides Tech Pack: Folded Table Program (No Hanger)",
+					fmt.Sprintf("PO specifies NO HANGER / Folded packing; exclude %d Tech Pack hanger/sizer clip item(s) from BOM & costing.", hangerCount))
 			}
 		}
-		if hangerCount > 0 || strings.Contains(bomText, "PINCH GRIP HANGER") || strings.Contains(bomText, "HANGER SIZER") {
-			add("PO_OVERRIDE_NO_HANGER", "WARN", "PACKAGING",
-				"PO overrides Tech Pack: Folded Table Program (No Hanger)",
-				fmt.Sprintf("PO specifies NO HANGER / Folded packing; exclude %d Tech Pack hanger/sizer clip item(s) from BOM & costing.", hangerCount))
+		if strings.Contains(poText, "NO BROKEN PREPACKS") || strings.Contains(poText, "NO SHORTAGES ALLOW") {
+			add("ZERO_BROKEN_PREPACK_POLICY", "INFO", "PACKAGING",
+				"Zero broken prepacks / strict assortment compliance",
+				"Buyer prohibits irregular cartons or broken prepacks; carton math must reconcile to zero remainder before quote lock.")
+		}
+		if strings.Contains(poText, "SHADE BAND") && strings.Contains(poText, "BEFORE MILL RELEASES") {
+			add("MILL_SHADE_BAND_GATE", "BLOCKER", "COMPLIANCE",
+				"Mill shade-band approval required before fabric release",
+				"Submit production lot shade bands to buyer Design/Merchandising before mill dispatches bulk fabric to factory.")
+		}
+		if len(opts) > 0 && len(techHints) > 0 {
+			bomFlat := strings.Join(strings.Fields(bomText), " ")
+			missing := []string{}
+			for _, sk := range opts[0].SKUs {
+				cNorm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(sk.Color), "_", " "))
+				if cNorm == "" || cNorm == "ASSORTED" {
+					continue
+				}
+				parts := strings.Fields(cNorm)
+				probe := cNorm
+				if len(parts) >= 2 && len(parts[0]) >= 2 && len(parts[0]) <= 4 {
+					allDigits := true
+					for _, ch := range parts[0] {
+						if ch < '0' || ch > '9' {
+							allDigits = false
+							break
+						}
+					}
+					if allDigits {
+						probe = strings.Join(parts[1:], " ")
+					}
+				}
+				if probe != "" && !strings.Contains(bomFlat, probe) {
+					found := false
+					for _, m := range missing {
+						if m == probe {
+							found = true
+							break
+						}
+					}
+					if !found {
+						missing = append(missing, probe)
+					}
+				}
+			}
+			if len(missing) > 0 {
+				add("COLORWAY_NOT_IN_TECHPACK", "WARN", "BOM",
+					"PO colorway(s) not listed in Tech Pack BOM",
+					fmt.Sprintf("PO orders %s; confirm lab-dip, DTM button/zipper/thread shade codes with buyer before costing.", strings.Join(missing, ", ")))
+			}
 		}
 	}
 
+	// --- B. Real Missing Information in the Tech Pack (actionable gaps to confirm with buyer/mill) ---
+	// Only run missing-info completeness checks when a real Tech Pack document is present (bom.ID != "")
+	// so focused synthetic unit tests don't get flooded with unrelated warnings.
+	if bom.ID != "" {
+		tpProf := extractTechPackInquiryProfile(bom, techHints, nil)
+		// 1. Missing fabric weight (GSM / oz)
+		if tpProf.FabricGSM == "" {
+			add("TP_MISSING_FABRIC_GSM", "WARN", "FABRIC",
+				"Fabric weight (GSM / oz) missing in Tech Pack",
+				"No fabric GSM or oz/yd² was found in the Tech Pack. Confirm fabric weight with buyer/mill before locking fabric rate and marker allowance.")
+		}
+		// 2. Missing fiber content (%)
+		if tpProf.FabricContent == "" {
+			add("TP_MISSING_FABRIC_CONTENT", "WARN", "FABRIC",
+				"Fabric fiber composition (%) missing in Tech Pack",
+				"No fiber blend (e.g. 98% Cotton / 2% Spandex) was found. Confirm composition for mill costing, shrinkage allowance, and export HS code.")
+		}
+		// 3. Missing cuttable fabric width
+		hasWidth := regexp.MustCompile(`(?i)(?:CUTTABLE|USABLE|FABRIC)?\s*WIDTH\s*[:\-]?\s*[0-9]{2,3}\s*(?:"|IN|INCH|CM)|(?:\b5[0-9]|6[0-4])\s*(?:"|''|INCHES?)\s*(?:WIDTH|CUTTABLE|WIDE)|\b58\s*/\s*60\b|\b56\s*/\s*58\b|\b14[0-9]\s*CM\b|\b15[0-9]\s*CM\b`).MatchString(bomText)
+		if !hasWidth {
+			add("TP_MISSING_FABRIC_WIDTH", "INFO", "FABRIC",
+				"Cuttable fabric width not stated in Tech Pack",
+				"Confirm usable cuttable fabric width (e.g. 58\"/60\" or 148 cm) with the mill so marker efficiency and fabric consumption per garment are accurate.")
+		}
+		// 4. BOM items missing verified consumption or UOM
+		if len(techHints) == 0 {
+			add("TP_MISSING_BOM_LIST", "WARN", "BOM",
+				"No Bill of Materials (Cloth & Trims) table found in Tech Pack",
+				"Request the buyer's BOM sheet or enter shell fabric, lining, interlining, thread, labels, and trims manually in Step 2 · Cloth & Trims (BOM).")
+		} else {
+			unverified := 0
+			for _, h := range techHints {
+				if h.QuantityState != "VERIFIED" || strings.TrimSpace(h.RawQuantity) == "" || strings.TrimSpace(h.RawQuantity) == "0" || strings.TrimSpace(h.RawQuantity) == "0.000" {
+					unverified++
+				}
+			}
+			if unverified > 0 {
+				add("TP_MISSING_BOM_CONSUMPTION", "WARN", "BOM",
+					fmt.Sprintf("BOM consumption & UOM missing on %d of %d item(s)", unverified, len(techHints)),
+					"Tech Pack lists material names without verified per-garment usage/units. Enter confirmed consumption (e.g. meters/pc, pcs/garment) in Step 2 · Cloth & Trims (BOM) before costing.")
+			}
+		}
+		// 5. Missing garment colorways
+		if len(tpProf.Colors) == 0 {
+			add("TP_MISSING_COLORWAYS", "WARN", "SPEC",
+				"No garment colorways clearly specified in Tech Pack",
+				"Confirm the exact colorway list, Pantone/lab-dip references, and DTM trim shade matching with the buyer.")
+		}
+		// 6. Missing graded measurement spec / size range
+		hasSpecTable := len(tpProf.Sizes) > 0 || strings.Contains(bomText, "GSPEC") || strings.Contains(bomText, "POM") || strings.Contains(bomText, "POINTS OF MEASURE") || strings.Contains(bomText, "GRADED SPEC")
+		if !hasSpecTable {
+			add("TP_MISSING_GRADED_SPEC", "WARN", "SPEC",
+				"Graded measurement spec / size range missing in Tech Pack",
+				"No graded measurement table or size range was detected. Request the active graded spec sheet from the buyer before pattern & marker costing.")
+		}
+		// 7. Missing stitch density / sewing construction spec
+		hasStitchSpec := regexp.MustCompile(`(?i)\b(?:SPI|STITCHES?\s+PER\s+INCH|ISO\s*[0-9]{3}|301\s*LOCKSTITCH|504\s*OVERLOCK|516|401\s*CHAIN|SEAM\s+ALLOWANCE|TOPSTITCH|SINGLE\s+NEEDLE|DOUBLE\s+NEEDLE|BARTACK)\b`).MatchString(bomText)
+		if !hasStitchSpec {
+			add("TP_MISSING_STITCH_SPEC", "INFO", "SPEC",
+				"Stitch density (SPI) / seam specs not stated in Tech Pack",
+				"Confirm stitch-per-inch (SPI), seam allowance, and thread ticket specs with the buyer so IE SAM and thread consumption are accurate.")
+		}
+		// 8. Tech Pack Inquiry mode: missing target order quantity or ex-factory date
+		if !hasSeparatePO && (tpProf.EstimatedQty <= 0 || tpProf.TargetShipDate == "") {
+			missingParts := []string{}
+			if tpProf.EstimatedQty <= 0 {
+				missingParts = append(missingParts, "projected order quantity")
+			}
+			if tpProf.TargetShipDate == "" {
+				missingParts = append(missingParts, "target ex-factory / delivery date")
+			}
+			add("TP_MISSING_COMMERCIAL_TERMS", "INFO", "COMMERCIAL",
+				"Tech Pack omits " + strings.Join(missingParts, " & "),
+				"Normal for an early Tech Pack inquiry — enter projected quantities in Step 3 · Matrix & Packing and target delivery date in Costing to check line capacity and quote price.")
+		}
+	}
+
+	// --- C. Genuine Tech Pack Spec Warnings & Compliance Rules (non-false-positive) ---
 	if strings.Contains(bomText, "_DNU") || strings.Contains(bomText, "DNU [") {
 		add("SPEC_DNU_PRESENT", "WARN", "SPEC",
 			"Tech Pack contains superseded (DNU) measurement table",
 			"Ignore any *_DNU graded spec page and verify measurements against the latest active spec table before cutting or sampling.")
 	}
 	if strings.Contains(bomText, "DEVELOPMENT SPEC") {
-		add("SPEC_DEVELOPMENT_ONLY", "BLOCKER", "SPEC",
+		sev := "WARN"
+		if hasSeparatePO {
+			sev = "BLOCKER"
+		}
+		add("SPEC_DEVELOPMENT_ONLY", sev, "SPEC",
 			"Tech Pack is Development Spec (In Work)",
-			"Lock approved Production Spec & Fit Sample sign-off with buyer before bulk fabric release or quote confirmation.")
+			"Confirm final approved Production Spec & Fit Sample sign-off with buyer before bulk fabric order or cutting.")
 	} else if strings.Contains(bomText, "MEASUREMENT SET HAS NO FIT SAMPLES") {
 		add("SPEC_NO_FIT_SAMPLES", "WARN", "SPEC",
 			"Tech Pack measurement set has no fit samples attached",
@@ -2521,17 +2683,6 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 			"PO-number cutoff rule in Production Notes",
 			strings.Join(strings.Fields(cutNote), " "))
 	}
-
-	if strings.Contains(poText, "NO BROKEN PREPACKS") || strings.Contains(poText, "NO SHORTAGES ALLOW") {
-		add("ZERO_BROKEN_PREPACK_POLICY", "INFO", "PACKAGING",
-			"Zero broken prepacks / strict assortment compliance",
-			"Buyer prohibits irregular cartons or broken prepacks; carton math must reconcile to zero remainder before quote lock.")
-	}
-	if strings.Contains(poText, "SHADE BAND") && strings.Contains(poText, "BEFORE MILL RELEASES") {
-		add("MILL_SHADE_BAND_GATE", "BLOCKER", "COMPLIANCE",
-			"Mill shade-band approval required before fabric release",
-			"Submit production lot shade bands to buyer Design/Merchandising before mill dispatches bulk fabric to factory.")
-	}
 	if rn := extractFirstMatch(bomText, `(?i)MUST\s+USE\s+RN\s*#?\s*([0-9]{4,8})`); rn != "" {
 		add("MANDATORY_PRIVATE_BRAND_RN", "INFO", "COMPLIANCE",
 			fmt.Sprintf("Mandatory buyer RN %s labeling", rn),
@@ -2540,7 +2691,7 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 	if strings.Contains(bomText, "ASTM F-963") {
 		add("ZIPPER_TORQUE_TEST", "INFO", "COMPLIANCE",
 			"ASTM F-963 zipper torque test required (4 lbs / 10s)",
-			"Include lab testing cost & turnaround buffer in FR-4 Other Costs and Sampling TNA.")
+			"Include lab testing cost & turnaround buffer in Costing Other Costs and Sampling TNA.")
 	}
 	if strings.Contains(bomText, "CONTINUE WITH THAT SAME LAB") || strings.Contains(bomText, "MUST OCCUR IN THE SAME FACILITY") {
 		add("SINGLE_LAB_12M_LOCK", "INFO", "COMPLIANCE",
@@ -2550,50 +2701,9 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 	if strings.Contains(bomText, "9 LOOPS") || strings.Contains(bomText, "9-LOOPS") {
 		add("SIZE_DEPENDENT_BELT_LOOPS", "INFO", "SPEC",
 			"Size-dependent belt loop count (7 loops regular vs 9 loops extended)",
-			"Verify max PO waist size; extended sizes require 9 belt loops and larger pocket bags in Pre-Bulletin SAM.")
+			"Verify max waist size; extended sizes require 9 belt loops and larger pocket bags in OB SAM.")
 	}
 
-	if len(opts) > 0 && len(techHints) > 0 {
-		bomFlat := strings.Join(strings.Fields(bomText), " ")
-		missing := []string{}
-		for _, sk := range opts[0].SKUs {
-			cNorm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(sk.Color), "_", " "))
-			if cNorm == "" || cNorm == "ASSORTED" {
-				continue
-			}
-			parts := strings.Fields(cNorm)
-			probe := cNorm
-			if len(parts) >= 2 && len(parts[0]) >= 2 && len(parts[0]) <= 4 {
-				allDigits := true
-				for _, ch := range parts[0] {
-					if ch < '0' || ch > '9' {
-						allDigits = false
-						break
-					}
-				}
-				if allDigits {
-					probe = strings.Join(parts[1:], " ")
-				}
-			}
-			if probe != "" && !strings.Contains(bomFlat, probe) {
-				found := false
-				for _, m := range missing {
-					if m == probe {
-						found = true
-						break
-					}
-				}
-				if !found {
-					missing = append(missing, probe)
-				}
-			}
-		}
-		if len(missing) > 0 {
-			add("COLORWAY_NOT_IN_TECHPACK", "WARN", "BOM",
-				"PO colorway(s) not listed in Tech Pack BOM",
-				fmt.Sprintf("PO orders %s; confirm lab-dip, DTM button/zipper/thread shade codes with buyer before costing.", strings.Join(missing, ", ")))
-		}
-	}
 	return flags
 }
 

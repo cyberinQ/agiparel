@@ -166,3 +166,39 @@ func TestCostingRedirectAndCEOGatingAndSourceRedaction(t *testing.T) {
 		t.Fatalf("source segment prices leaked: %q", src.Segments[0].Content)
 	}
 }
+
+func TestTechPackOnlyAlertsAreMissingInfoNotPOFalsePositives(t *testing.T) {
+	// Tech Pack-only Inquiry (po == bom) with NO HANGER text inside Tech Pack itself and missing GSM/consumption
+	tp := buyerSource{
+		ID:       "DOC-TP-99",
+		Filename: "WM-GM09Y094 Tech Pack.pdf",
+		Format:   "PDF",
+		Segments: []buyerEvidence{{
+			Ordinal: 1,
+			Kind:    "PAGE",
+			Content: "Style No: WM-GM09Y094\nFOLDED TABLE PROGRAM - NO HANGER\nPINCH GRIP HANGER\n98% COTTON 2% SPANDEX\n010 BLACK",
+		}},
+	}
+	hints := []buyerBOMHint{
+		{Component: "HANGER", MaterialLabel: "PINCH GRIP HANGER", Colorways: "FOUR-WAY FOUR-WAY STRETCH, EXPANDABLE WAIST, WRINKLE RESISTANT, BLACK TYPE), 010 BLACK", QuantityState: "SOURCE_QUANTITY_UNVERIFIED"},
+	}
+	prof := extractTechPackInquiryProfile(tp, hints, nil)
+	for _, c := range prof.Colors {
+		if strings.Contains(c, "STRETCH") || strings.Contains(c, "WRINKLE") || strings.Contains(c, "WAIST") || strings.Contains(c, "TYPE") {
+			t.Fatalf("hangtag/marketing copy leaked into Tech Pack colors: %+v", prof.Colors)
+		}
+	}
+	flags := buildBuyerReconciliationFlags([]buyerOrderOption{{StyleCode: "WM-GM09Y094", SKUs: []buyerSKU{{Color: "010 BLACK", Size: "32", Quantity: 1000}}}}, hints, tp, tp)
+	got := map[string]bool{}
+	for _, f := range flags {
+		got[f.Code] = true
+	}
+	if got["PO_OVERRIDE_NO_HANGER"] || got["COLORWAY_NOT_IN_TECHPACK"] || got["ZERO_BROKEN_PREPACK_POLICY"] {
+		t.Fatalf("PO-only false-positive alert fired in Tech Pack Inquiry mode: %+v", flags)
+	}
+	for _, want := range []string{"TP_MISSING_FABRIC_GSM", "TP_MISSING_BOM_CONSUMPTION", "TP_MISSING_COMMERCIAL_TERMS"} {
+		if !got[want] {
+			t.Errorf("expected Tech Pack missing-info alert %s; got %+v", want, flags)
+		}
+	}
+}

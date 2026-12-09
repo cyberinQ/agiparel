@@ -36,15 +36,15 @@
   </div>
   <p class="support" id="choose-mode-help">Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials &amp; draft OB, then quote a price before any PO is issued.</p>
   <div class="select-grid"><label id="po-source-wrap" hidden>Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / spec sheet<select id="bom-source"><option value="">Choose file…</option></select></label></div>
-  <div class="actions"><button class="primary" type="button" id="analyze">Assess Tech Pack &amp; Build Draft OB →</button></div>
+  <div class="actions"><button class="primary" type="button" id="analyze">Assess Tech Pack →</button></div>
   <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded Tech Packs…</p>
  </section>
  <section class="panel" id="review" aria-labelledby="review-title" hidden>
   <div class="section-heading"><div><h2 id="review-title">Check order details</h2><p class="support">Work one step at a time and save WIP progress whenever you pause.</p></div><div class="actions" style="margin:0;"><button class="secondary" type="button" id="save-wip-btn">Save Progress (WIP)</button></div></div>
   <div id="mod02-step-bar" class="mod02-step-bar" role="tablist" aria-label="Buyer order review steps" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px;padding:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
     <button type="button" class="secondary mod02-step-btn active" data-mod02-step="1" role="tab" aria-selected="true">1 · Spec &amp; Alerts</button>
-    <button type="button" class="secondary mod02-step-btn" data-mod02-step="2" role="tab" aria-selected="false">2 · Matrix &amp; Packing</button>
-    <button type="button" class="secondary mod02-step-btn" data-mod02-step="3" role="tab" aria-selected="false">3 · Cloth &amp; Trims (BOM)</button>
+    <button type="button" class="secondary mod02-step-btn" data-mod02-step="2" role="tab" aria-selected="false">2 · Cloth &amp; Trims (BOM)</button>
+    <button type="button" class="secondary mod02-step-btn" data-mod02-step="3" role="tab" aria-selected="false">3 · Matrix &amp; Packing</button>
     <button type="button" class="secondary mod02-step-btn" data-mod02-step="4" role="tab" aria-selected="false">4 · Pre-OB &amp; Final Save</button>
     <button type="button" class="secondary mod02-step-btn" data-mod02-step="all" role="tab" aria-selected="false">Show All</button>
     <span id="wip-save-status" class="message" style="margin:0 0 0 auto;font-size:12px;"></span>
@@ -66,16 +66,16 @@
     <div id="po-metadata-grid" class="select-grid"></div>
     <div id="po-packing-rules" class="message"></div>
   </details>
-  <div class="table-head"><h3>Colors, sizes &amp; pieces</h3><div class="actions"><button class="secondary" type="button" id="assign-upcs">Assign missing UPCs / SKU IDs</button><button class="secondary" type="button" id="add-sku">+ Add size</button></div></div>
-  <div class="scroll"><table><thead><tr><th>Color</th><th>Size</th><th>Pieces</th><th>UPC / Item Barcode (GTIN)</th><th>Document Origin</th><th>Remove</th></tr></thead><tbody id="sku-rows"></tbody></table></div>
-  <div class="table-head" data-mod02-step-only="3"><h3>Cloth &amp; trims</h3><div class="actions"><button class="secondary" type="button" id="confirm-all-codes">Confirm all suggested codes</button><button class="secondary" type="button" id="add-material">+ Add material</button></div></div>
-  <p class="support" data-mod02-step-only="3">Select a colorway to verify cloth &amp; trims (if a file only has a name, we’ll suggest a code to confirm), or use "Copy Rates to Other Colors".</p>
+  <div class="table-head" data-mod02-step-only="2"><h3>Cloth &amp; trims</h3><div class="actions"><button class="secondary" type="button" id="confirm-all-codes">Confirm all suggested codes</button><button class="secondary" type="button" id="add-material">+ Add material</button></div></div>
+  <p class="support" data-mod02-step-only="2">Select a colorway to verify cloth &amp; trims (if a file only has a name, we’ll suggest a code to confirm), or use "Copy Rates to Other Colors".</p>
   <div id="bom-color-bar" class="bom-color-bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;padding:10px 12px;background:#f0f6ff;border:1px solid #bfdbfe;border-radius:10px;" hidden></div>
   <div class="scroll"><table><thead><tr><th class="bom-col-code">Material code</th><th class="bom-col-type">Type</th><th class="bom-col-desc">Description</th><th class="bom-col-supp">Supplier (optional)</th><th class="bom-col-rate">Qty / Garment</th><th class="bom-col-uom">Unit</th><th class="bom-col-allow">Wastage / Buffer</th><th class="bom-col-net">Color Net Req</th><th class="bom-col-orig">Origin</th><th class="bom-col-del">Del</th></tr></thead><tbody id="bom-rows"></tbody></table></div>
   <details id="techpack-workbench" class="techpack-panel" hidden aria-label="Tech-pack material evidence"><summary>More material details found in the tech pack</summary>
     <p class="tech-help">Some files show <strong>0.000</strong> even when fabric is needed. This is <strong>not</strong> a zero requirement. Check the original and enter a verified rate and unit before adding material. Keep alternative cloth and packing instructions separate.</p>
     <div id="techpack-summary" class="message" role="status"></div><div id="techpack-candidates" class="techpack-candidates"></div>
   </details>
+  <div class="table-head"><h3>Colors, sizes &amp; pieces</h3><div class="actions"><button class="secondary" type="button" id="assign-upcs">Assign missing UPCs / SKU IDs</button><button class="secondary" type="button" id="add-sku">+ Add size</button></div></div>
+  <div class="scroll"><table><thead><tr><th>Color</th><th>Size</th><th>Pieces</th><th>UPC / Item Barcode (GTIN)</th><th>Document Origin</th><th>Remove</th></tr></thead><tbody id="sku-rows"></tbody></table></div>
   <details class="source-box" data-mod02-step-only="4"><summary>See source evidence</summary><p>Click any Document Origin link to inspect the exact page or row in the uploaded PO or Tech Pack.</p><div class="source-cols"><div><h4 id="po-evidence-title">PO source</h4><div id="po-evidence"></div></div><div><h4 id="bom-evidence-title">Tech pack source</h4><div id="bom-evidence"></div></div></div></details>
   <p class="support" data-mod02-step-only="4">Verify PO amendment, delivery date, approved sample, and packing rules before saving. Drafts do not authorize purchasing or production.</p>
   <label class="note">Review note<textarea id="review-note" maxlength="1000" rows="2" placeholder="What did you check? What still needs checking?"></textarea></label>
