@@ -179,6 +179,40 @@ func TestFitFactoryMachinesEliminatesShortagesV65(t *testing.T) {
 	}
 }
 
+func TestExtractTechPackInquiryProfileV65(t *testing.T) {
+	bom := buyerSource{
+		ID:       "DOC-TP1",
+		Filename: "SWBS9064 -Teckpack.pdf",
+		Segments: []buyerEvidence{
+			{Ordinal: 1, Kind: "PAGE", Content: "SAVANE SWBS9064 SPRING 2019 Summary [1050800] SUB - SUPREME INTERNATIONAL BOTTOMS Fab.Ref.#: WA16637-RISSONE Description: SLIM FF SOLID STRETCH TWILL PANT\nFabric: 100% POLYESTER 189 GSM\nColorways: 001 BLACK, 410 NAVY, 250 KHAKI"},
+			{Ordinal: 2, Kind: "PAGE", Content: "SAVANE SWBS9064 GSpecs_27059_DNU [1049681] 26 28 30 DO NOT USE"},
+			{Ordinal: 3, Kind: "PAGE", Content: "SAVANE SWBS9064 GSpecs_27059 [linked-1259050] POM TOL 28 30 32 34 36 38 40 42"},
+		},
+	}
+	hints := []buyerBOMHint{
+		{Component: "Shell Fabric", MaterialLabel: "Stretch Twill", Colorways: "001 BLACK, 410 NAVY, 250 KHAKI"},
+	}
+	prof := extractTechPackInquiryProfile(bom, hints, nil)
+	if prof.StyleCode != "SWBS9064" {
+		t.Fatalf("expected StyleCode SWBS9064, got %q", prof.StyleCode)
+	}
+	if !containsSubstr(prof.Buyer, "SUPREME INTERNATIONAL") || !containsSubstr(prof.Buyer, "SAVANE") {
+		t.Fatalf("expected Buyer/Brand to include SUPREME INTERNATIONAL & SAVANE, got %q", prof.Buyer)
+	}
+	if prof.Season != "SPRING 2019" {
+		t.Fatalf("expected Season SPRING 2019, got %q", prof.Season)
+	}
+	if prof.FabricRef != "WA16637-RISSONE" || prof.FabricGSM != "189 GSM" {
+		t.Fatalf("unexpected fabric extraction: ref=%q gsm=%q content=%q", prof.FabricRef, prof.FabricGSM, prof.FabricContent)
+	}
+	if len(prof.Colors) < 3 {
+		t.Fatalf("expected 3 extracted colors, got %v", prof.Colors)
+	}
+	if len(prof.Sizes) != 8 || prof.Sizes[0] != "28" || prof.Sizes[7] != "42" {
+		t.Fatalf("expected graded sizes 28..42 (skipping DNU), got %v", prof.Sizes)
+	}
+}
+
 func containsSubstr(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

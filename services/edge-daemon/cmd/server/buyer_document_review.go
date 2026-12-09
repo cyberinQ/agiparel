@@ -165,6 +165,217 @@ type buyerPreOBHint struct {
 	CTQNote               string `json:"ctq_note,omitempty"`
 	SourceNote            string `json:"source_note"`
 }
+type techPackInquiryProfile struct {
+	StyleCode      string   `json:"style_code"`
+	Buyer          string   `json:"buyer"`
+	Brand          string   `json:"brand,omitempty"`
+	Season         string   `json:"season,omitempty"`
+	ItemDesc       string   `json:"item_desc,omitempty"`
+	FabricRef      string   `json:"fabric_ref,omitempty"`
+	FabricContent  string   `json:"fabric_content,omitempty"`
+	FabricGSM      string   `json:"fabric_gsm,omitempty"`
+	Colors         []string `json:"colors"`
+	Sizes          []string `json:"sizes"`
+	EstimatedQty   int64    `json:"estimated_qty,omitempty"`
+	TargetShipDate string   `json:"target_ship_date,omitempty"`
+}
+
+func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, existingOpts []buyerOrderOption) techPackInquiryProfile {
+	prof := techPackInquiryProfile{}
+	fullText := joinSegmentText(bom.Segments)
+	firstPagesText := ""
+	for i, seg := range bom.Segments {
+		if i >= 4 {
+			break
+		}
+		firstPagesText += "\n" + seg.Content
+	}
+
+	// 1. Style Code (explicit label -> filename token -> header token; never Fab.Ref.#)
+	if len(existingOpts) > 0 && strings.TrimSpace(existingOpts[0].StyleCode) != "" {
+		prof.StyleCode = strings.ToUpper(strings.TrimSpace(existingOpts[0].StyleCode))
+	}
+	if prof.StyleCode == "" {
+		prof.StyleCode = strings.ToUpper(strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+			`(?im)\bStyle(?:\s*(?:No\.?|#|Code))?\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
+			`(?im)\bArticle(?:\s*(?:No\.?|#))?\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
+			`(?im)\bProduct(?:\s*(?:No\.?|#|Code))?\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
+		)))
+	}
+	if prof.StyleCode == "" {
+		// Filename pattern like "SWBS9064 -Teckpack.pdf", "Flat Front Pant WM-GM09Y094 Tech Pack.pdf", "Pleated Pant_220988 Tech Pack.pdf"
+		base := strings.TrimSuffix(bom.Filename, filepath.Ext(bom.Filename))
+		if m := regexp.MustCompile(`(?i)\b([A-Z]{2,5}[-\s]?\d{3,6}[A-Z0-9]{0,5}|WM-[A-Z0-9]{5,12}|\d{5,8})\b`).FindStringSubmatch(base); len(m) > 1 {
+			prof.StyleCode = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(m[1]), " ", ""))
+		}
+	}
+	if prof.StyleCode == "" {
+		// Header line pattern like "SAVANE SWBS9064 SPRING 2019 Summary"
+		cleaned := regexp.MustCompile(`(?im)Fab\.?\s*Ref\.?\s*#?\s*:\s*\S+`).ReplaceAllString(firstPagesText, "")
+		if m := regexp.MustCompile(`\b([A-Z]{2,5}\d{3,6}[A-Z0-9]{0,4})\b`).FindStringSubmatch(cleaned); len(m) > 1 {
+			prof.StyleCode = strings.ToUpper(strings.TrimSpace(m[1]))
+		}
+	}
+	if prof.StyleCode == "" {
+		prof.StyleCode = "STYLE-01"
+	}
+
+	// 2. Brand & Buyer / Customer (generic across PLM Tech Packs: Gerber, Centric, Bamboo Rose, Excel, PDF)
+	prof.Brand = strings.TrimSpace(extractFirstMatch(firstPagesText,
+		`(?im)\bBrand\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,64})`,
+		`(?im)\bLabel\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,64})`,
+	))
+	if prof.Brand == "" && prof.StyleCode != "" {
+		// e.g., "SAVANE SWBS9064 SPRING 2019" -> brand before style code
+		re := regexp.MustCompile(`(?im)\b([A-Z][A-Z0-9&' -]{2,28}?)\s+` + regexp.QuoteMeta(prof.StyleCode) + `\b`)
+		if m := re.FindStringSubmatch(firstPagesText); len(m) > 1 {
+			cand := strings.TrimSpace(m[1])
+			if !regexp.MustCompile(`(?i)^(STYLE|PAGE|TECH|PACK|SUMMARY|BOM|SPEC|DATE)$`).MatchString(cand) {
+				prof.Brand = cand
+			}
+		}
+	}
+	prof.Buyer = strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+		`(?im)\b(?:Customer|Buyer|Account|Client)\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,72})`,
+		`(?im)\bSUB\s*-\s*([A-Z][A-Z0-9 &.,'/-]{3,60}?)(?:\s+Fab\.|\s+Description|\s+SPRING|\s+FALL|\s+SUMMER|\s+WINTER|\n|$)`,
+		`(?im)\b([A-Z][A-Z0-9 &'.,-]{3,52}\s+(?:INTERNATIONAL|APPAREL|STORES|RETAIL|BRANDS|LLC|INC|LTD|CORP)\b[^|\n]{0,20})`,
+	))
+	// Strip trailing PLM header bleed like "BOTTOMS Fab.Ref"
+	if idx := strings.Index(strings.ToUpper(prof.Buyer), "FAB."); idx > 3 {
+		prof.Buyer = strings.TrimSpace(prof.Buyer[:idx])
+	}
+	if prof.Buyer == "" && prof.Brand != "" {
+		prof.Buyer = prof.Brand
+	} else if prof.Buyer != "" && prof.Brand != "" && !strings.Contains(strings.ToUpper(prof.Buyer), strings.ToUpper(prof.Brand)) {
+		prof.Buyer = prof.Buyer + " · " + prof.Brand
+	}
+
+	// 3. Item Description, Season, Fabric Ref / Content / GSM
+	prof.ItemDesc = strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+		`(?im)\bDescription\s*:\s*([^\n]{3,110})`,
+		`(?im)\bStyle\s+Desc(?:ription)?\s*:\s*([^\n]{3,110})`,
+		`(?im)\bGarment\s+Type\s*:\s*([^\n]{3,80})`,
+	))
+	if idx := strings.Index(prof.ItemDesc, "Pttn."); idx > 3 {
+		prof.ItemDesc = strings.TrimSpace(prof.ItemDesc[:idx])
+	}
+	prof.Season = strings.TrimSpace(extractFirstMatch(firstPagesText,
+		`(?im)\bSeason\s*[:\-]\s*([A-Za-z0-9 /_-]{2,32})`,
+		`(?im)\b((?:SPRING|SUMMER|FALL|AUTUMN|WINTER|HOLIDAY|RESORT)\s+20\d{2})\b`,
+		`(?im)\b((?:SP|SS|FA|FW|SU|WI|HO)20\d{2})\b`,
+	))
+	prof.FabricRef = strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+		`(?im)Fab\.?\s*Ref\.?\s*#?\s*:\s*([A-Za-z0-9_./-]{3,40})`,
+		`(?im)\bFabric\s+(?:Ref|Code|No\.?|#)\s*:\s*([A-Za-z0-9_./-]{3,40})`,
+	))
+	prof.FabricGSM = strings.TrimSpace(extractFirstMatch(fullText,
+		`(?im)\b(\d{2,3}(?:\.\d+)?\s*(?:GSM|G/M2|OZ/YD2|OZ))\b`,
+	))
+	prof.FabricContent = strings.TrimSpace(extractFirstMatch(fullText,
+		`(?im)(\d{1,3}%\s*[A-Z][A-Za-z]+(?:\s*[/,+ ]\s*\d{1,3}%\s*[A-Z][A-Za-z]+){0,3})`,
+	))
+
+	// 4. Real Colorways from Tech Pack BOM hints + Colorway headers
+	colorSeen := map[string]bool{}
+	noiseColor := regexp.MustCompile(`(?i)^(ALL|ALL COLORS|SELF|DTM|D\.T\.M\.?|MATCH|MATCHING|N/A|NA|TBD|NONE|ASSORTED|STANDARD|WHITE/BLACK|SEE BOM|VARIOUS|MULTI|SOLID|PRINT|MAIN|BODY|LINING|TRIM|POCKET|CONTRAST|COLOR|COLORWAY|COLORWAYS)$`)
+	addColor := func(raw string) {
+		c := strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(raw, " "))
+		c = strings.Trim(c, " -:,;|()[]")
+		if len(c) < 3 || len(c) > 36 || noiseColor.MatchString(c) {
+			return
+		}
+		// Reject pure numbers or measurement strings
+		if regexp.MustCompile(`^[\d./\s"'-]+$`).MatchString(c) || regexp.MustCompile(`(?i)\b(GSM|INCH|CM|MM|YD|YDS|PCS|PKG|PAGE|SPEC|SIZE)\b`).MatchString(c) {
+			return
+		}
+		key := strings.ToUpper(c)
+		if !colorSeen[key] && len(prof.Colors) < 12 {
+			colorSeen[key] = true
+			prof.Colors = append(prof.Colors, key)
+		}
+	}
+	for _, h := range techHints {
+		if strings.TrimSpace(h.Colorways) == "" {
+			continue
+		}
+		for _, part := range regexp.MustCompile(`[,;/|]+`).Split(h.Colorways, -1) {
+			addColor(part)
+		}
+	}
+	// Also scan Summary/BOM pages for standard PLM colorway codes like "001 BLACK", "410 NAVY", "250 BRITISH KHAKI"
+	colorCodeRe := regexp.MustCompile(`\b(\d{3,4}\s+(?:BLACK|NAVY|KHAKI|CHARCOAL|GREY|GRAY|STONE|OLIVE|TAN|BROWN|BLUE|WHITE|IVORY|BEIGE|SAND|GREEN|RED|BURGUNDY|WINE|SLATE|GRAPHITE|PUTTY|TIMBER|ESPRESSO|INDIGO|DENIM|DARK\s+[A-Z]+|LIGHT\s+[A-Z]+|MED\s+[A-Z]+|BRITISH\s+KHAKI|TRUE\s+NAVY|JET\s+BLACK))\b`)
+	for _, m := range colorCodeRe.FindAllStringSubmatch(strings.ToUpper(firstPagesText+"\n"+fullText), 30) {
+		if len(m) > 1 {
+			addColor(m[1])
+		}
+	}
+	if len(prof.Colors) == 0 {
+		if line := extractFirstMatch(firstPagesText+"\n"+fullText, `(?im)\bColorways?\s*[:\-]\s*([^\n]{3,120})`, `(?im)\bColors?\s*[:\-]\s*([^\n]{3,120})`); line != "" {
+			for _, part := range regexp.MustCompile(`[,;/|]+`).Split(line, -1) {
+				addColor(part)
+			}
+		}
+	}
+
+	// 5. Real Graded Sizes from active Graded Spec pages (explicitly ignoring *_DNU superseded pages!)
+	sizeSeen := map[string]bool{}
+	for _, seg := range bom.Segments {
+		up := strings.ToUpper(seg.Content)
+		if strings.Contains(up, "_DNU") || strings.Contains(up, "DO NOT USE") {
+			continue
+		}
+		// Match explicit Size Range header
+		if sr := extractFirstMatch(seg.Content, `(?im)\bSize\s+Range\s*[:\-]\s*([^\n]{2,60})`); sr != "" {
+			for _, tok := range regexp.MustCompile(`[\s,/-]+`).Split(strings.ToUpper(sr), -1) {
+				if genericSizeTokenRe.MatchString(tok) && !sizeSeen[tok] && len(prof.Sizes) < 12 {
+					sizeSeen[tok] = true
+					prof.Sizes = append(prof.Sizes, tok)
+				}
+			}
+		}
+		// Match graded spec header runs like "28 30 32 34 36 38 40 42" or "XS S M L XL XXL"
+		if len(prof.Sizes) == 0 && (strings.Contains(up, "GSPEC") || strings.Contains(up, "SPEC") || strings.Contains(up, "POM") || strings.Contains(up, "TOL")) {
+			if m := regexp.MustCompile(`\b(28\s+30\s+32\s+34(?:\s+36)?(?:\s+38)?(?:\s+40)?(?:\s+42)?(?:\s+44)?)\b`).FindStringSubmatch(up); len(m) > 1 {
+				for _, tok := range strings.Fields(m[1]) {
+					if !sizeSeen[tok] {
+						sizeSeen[tok] = true
+						prof.Sizes = append(prof.Sizes, tok)
+					}
+				}
+			} else if m := regexp.MustCompile(`\b((?:XXS\s+)?(?:XS\s+)?S\s+M\s+L\s+XL(?:\s+(?:XXL|2XL))?(?:\s+(?:XXXL|3XL))?)\b`).FindStringSubmatch(up); len(m) > 1 {
+				for _, tok := range strings.Fields(m[1]) {
+					if !sizeSeen[tok] {
+						sizeSeen[tok] = true
+						prof.Sizes = append(prof.Sizes, tok)
+					}
+				}
+			}
+		}
+	}
+
+	// 6. Optional Estimated Qty & Target Ex-Factory / Delivery Date if present in Tech Pack
+	if qStr := extractFirstMatch(firstPagesText,
+		`(?im)\b(?:Est(?:imated)?\.?\s*Qty|Order\s+Qty|Projection|Forecast\s+Qty|Quantity)\s*[:\-]\s*([0-9,]{2,12})`,
+	); qStr != "" {
+		if qv, err := strconv.ParseInt(strings.ReplaceAll(qStr, ",", ""), 10, 64); err == nil && qv >= 10 && qv <= 5000000 {
+			prof.EstimatedQty = qv
+		}
+	}
+	if dStr := extractFirstMatch(firstPagesText,
+		`(?im)\b(?:Ex[- ]?Factory|Delivery\s+Date|Ship\s+Date|In[- ]?DC|Target\s+Date)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4})`,
+	); dStr != "" {
+		if t, err := time.Parse("2006-01-02", dStr); err == nil {
+			prof.TargetShipDate = t.Format("2006-01-02")
+		} else if t, err := time.Parse("01/02/2006", dStr); err == nil {
+			prof.TargetShipDate = t.Format("2006-01-02")
+		} else if t, err := time.Parse("1/2/2006", dStr); err == nil {
+			prof.TargetShipDate = t.Format("2006-01-02")
+		}
+	}
+
+	return prof
+}
+
 type buyerOrderOption struct {
 	PONumber    string             `json:"po_number"`
 	StyleCode   string             `json:"style_code"`
@@ -1290,41 +1501,27 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		tpProfile := extractTechPackInquiryProfile(bom, techHints, opts)
 		if rfqMode {
-			// Synthesize a clean Prospect / RFQ inquiry option from the Tech Pack alone so IE & Merchandising
-			// can assess BOM, Pre-OB, Skills, Machines and run Costing Simulations BEFORE any formal PO arrives.
-			styleCode := ""
-			if len(opts) > 0 && strings.TrimSpace(opts[0].StyleCode) != "" {
-				styleCode = strings.TrimSpace(opts[0].StyleCode)
-			}
-			if styleCode == "" {
-				styleCode = extractFirstMatch(bomTextAll,
-					`(?im)\bStyle(?:\s*(?:No|#|Code))?\s*[:#]?\s*([A-Z0-9][A-Z0-9_-]{3,20})`,
-					`(?im)\b([A-Z]{2,5}\d{3,6}[A-Z0-9_-]{0,6})\b`,
-				)
-			}
-			if styleCode == "" {
-				base := strings.TrimSuffix(bom.Filename, filepath.Ext(bom.Filename))
-				clean := regexp.MustCompile(`[^A-Za-z0-9_-]+`).ReplaceAllString(strings.ToUpper(base), "")
-				if len(clean) > 16 {
-					clean = clean[:16]
-				}
-				if clean != "" {
-					styleCode = clean
-				} else {
-					styleCode = "PROSPECT-01"
-				}
-			}
+			// Synthesize a rich Tech Pack Inquiry option populated from the ACTUAL Tech Pack contents
+			// (Buyer/Brand, Style, Season, Fabric Ref/Content/GSM, Real Colorways, Real Graded Sizes, Drawings, Alerts, Pre-OB).
+			// Explicit user overrides (rfq_buyer, rfq_colors, rfq_qty, rfq_ship_date) take precedence ONLY when provided.
+			styleCode := tpProfile.StyleCode
 			buyerName := rfqBuyer
 			if buyerName == "" {
-				buyerName = extractFirstMatch(bomTextAll, `(?im)\b(?:Customer|Buyer|Brand)\s*[:\-]\s*([^\n]{2,64})`)
+				buyerName = tpProfile.Buyer
 			}
 			if buyerName == "" {
-				buyerName = "PROSPECTIVE BUYER"
+				buyerName = "Buyer / Brand (enter above)"
 			}
 			totalQty := rfqQty
+			qtyWasEstimated := false
+			if totalQty <= 0 && tpProfile.EstimatedQty > 0 {
+				totalQty = tpProfile.EstimatedQty
+			}
 			if totalQty <= 0 {
 				totalQty = 5000
+				qtyWasEstimated = true
 			}
 			colors := []string{}
 			if rfqColors != "" {
@@ -1335,12 +1532,19 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if len(colors) == 0 {
-				colors = []string{"COLOR-1", "COLOR-2"}
+			if len(colors) == 0 && len(tpProfile.Colors) > 0 {
+				colors = append(colors, tpProfile.Colors...)
 			}
-			sizes := []string{"S", "M", "L", "XL"}
-			if regexp.MustCompile(`(?i)\b(PANT|TROUSER|JEAN|DENIM|SHORT|CHINO)\b`).MatchString(bomDesc + " " + bom.Filename) {
-				sizes = []string{"30/30", "32/30", "34/32", "36/32"}
+			if len(colors) == 0 {
+				colors = []string{"COLOR-1"}
+			}
+			sizes := []string{}
+			if len(tpProfile.Sizes) > 0 {
+				sizes = append(sizes, tpProfile.Sizes...)
+			} else if regexp.MustCompile(`(?i)\b(PANT|TROUSER|JEAN|DENIM|SHORT|CHINO|BOTTOM)\b`).MatchString(tpProfile.ItemDesc + " " + bomDesc + " " + bom.Filename) {
+				sizes = []string{"30", "32", "34", "36"}
+			} else {
+				sizes = []string{"S", "M", "L", "XL"}
 			}
 			skus := make([]buyerSKU, 0, len(colors)*len(sizes))
 			slotCount := int64(len(colors) * len(sizes))
@@ -1366,12 +1570,20 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			}
-			fabGSM := extractFirstMatch(bomTextAll, `(?im)\b(\d{2,3}\s*GSM)\b`)
-			fabContent := extractFirstMatch(bomTextAll, `(?im)(\d{1,3}%\s*[A-Z]+(?:\s*[/,]\s*\d{1,3}%\s*[A-Z]+)*)`)
-			rfqPO := "RFQ-" + strings.ToUpper(styleCode)
+			shipDate := rfqShipDate
+			if shipDate == "" {
+				shipDate = tpProfile.TargetShipDate
+			}
+			rfqPO := "INQ-" + strings.ToUpper(styleCode)
 			if len(rfqPO) > 48 {
 				rfqPO = rfqPO[:48]
 			}
+			itemDesc := tpProfile.ItemDesc
+			if itemDesc == "" {
+				itemDesc = bomDesc
+			}
+			fabSpec := strings.TrimSpace(strings.Join([]string{tpProfile.FabricRef, tpProfile.FabricContent, tpProfile.FabricGSM}, " · "))
+			fabSpec = strings.Trim(fabSpec, " ·")
 			rfqOpt := buyerOrderOption{
 				PONumber:  rfqPO,
 				StyleCode: strings.ToUpper(styleCode),
@@ -1381,15 +1593,21 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 					BuyerStyleNo:    strings.ToUpper(styleCode),
 					Customer:        buyerName,
 					Buyer:           buyerName,
-					ItemDesc:        bomDesc,
-					ExFactoryDate:   rfqShipDate,
+					Season:          tpProfile.Season,
+					ItemDesc:        itemDesc,
+					ExFactoryDate:   shipDate,
 					UnitCost:        rfqTargetFOB,
-					FabricWeightGSM: fabGSM,
-					FabricContent:   fabContent,
+					FabricSpec:      fabSpec,
+					FabricWeightGSM: tpProfile.FabricGSM,
+					FabricContent:   tpProfile.FabricContent,
 				},
 			}
 			opts = []buyerOrderOption{rfqOpt}
-			issues = append([]string{fmt.Sprintf("Prospect / RFQ Mode (Pre-PO): synthesized %d tentative inquiry SKU lines (%d pcs across %d colorway(s)) from Tech Pack %s. Verify BOM & Pre-OB, save draft, and run Costing & Negotiation.", len(skus), totalQty, len(colors), bom.Filename)}, issues...)
+			qtyNote := fmt.Sprintf("%d pcs", totalQty)
+			if qtyWasEstimated {
+				qtyNote = fmt.Sprintf("%d pcs (default estimate — Tech Pack has no PO qty; edit Estimated Inquiry Qty above)", totalQty)
+			}
+			issues = append([]string{fmt.Sprintf("Tech Pack Inquiry (%s): extracted Buyer/Brand=%s, Style=%s, %d color(s), %d size(s), %s from %s.", rfqPO, buyerName, styleCode, len(colors), len(sizes), qtyNote, bom.Filename)}, issues...)
 		}
 		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
 		preOBHints, obSpecProfile := buildBuyerPreOBHintsWithProfile(ctx, tx, tenant, opts, techHints, po, bom)
@@ -1417,6 +1635,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		}
 		docJSON(w, 200, map[string]any{
 			"mode":                    reviewMode,
+			"techpack_profile":        tpProfile,
 			"po_source":               po,
 			"bom_source":              bom,
 			"po_options":              opts,
