@@ -15,7 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
+	"image/color"
+	"image/jpeg"
 	_ "image/png"
 	"log"
 	"math"
@@ -27,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -50,13 +52,14 @@ type buyerSource struct {
 	Truncated bool            `json:"truncated"`
 }
 type buyerDrawing struct {
-	Title   string `json:"title"`
-	Source  string `json:"source"`
-	Page    int    `json:"page"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	DataURL string `json:"data_url"`
-	SHA256  string `json:"sha256"`
+	DocumentID string `json:"document_id,omitempty"`
+	Title      string `json:"title"`
+	Source     string `json:"source"`
+	Page       int    `json:"page"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	DataURL    string `json:"data_url"`
+	SHA256     string `json:"sha256"`
 }
 type buyerSKU struct {
 	MaterialNumber string `json:"material_number,omitempty"`
@@ -222,25 +225,34 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 		prof.StyleCode = "STYLE-01"
 	}
 
-	// 2. Brand & Buyer / Customer (reject care-label instructions and GSpecs/Type noise)
+	// 2. Brand & Buyer / Customer (reject care-label instructions, GSpecs/Type noise, and multi-column PDF bleed)
 	badBrandRe := regexp.MustCompile(`(?i)\b(DEVELOPED|LOCALLY|GSPEC|TYPE|PAGE|STYLE|TECH|PACK|SUMMARY|BOM|SPEC|DATE|SEE\s+BOM|CARE|WASH|NONE|N/A)\b`)
+	multiSpaceSplitRe := regexp.MustCompile(`\s{2,}|\t+`)
+	cleanColumnField := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return ""
+		}
+		parts := multiSpaceSplitRe.Split(s, 2)
+		return strings.TrimSpace(parts[0])
+	}
 	if prof.StyleCode != "" {
 		// e.g., "SAVANE SWBS9064 SPRING 2019" -> brand immediately before style code
 		re := regexp.MustCompile(`(?im)\b([A-Z][A-Z0-9&' -]{2,28}?)\s+` + regexp.QuoteMeta(prof.StyleCode) + `\b`)
 		if m := re.FindStringSubmatch(firstPagesText); len(m) > 1 {
-			cand := strings.TrimSpace(m[1])
+			cand := cleanColumnField(m[1])
 			if !badBrandRe.MatchString(cand) {
 				prof.Brand = cand
 			}
 		}
 	}
 	if prof.Brand == "" {
-		cand := strings.TrimSpace(extractFirstMatch(firstPagesText, `(?im)\bBrand\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,48})`))
+		cand := cleanColumnField(extractFirstMatch(firstPagesText, `(?im)\bBrand\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,48})`))
 		if cand != "" && !badBrandRe.MatchString(cand) {
 			prof.Brand = cand
 		}
 	}
-	prof.Buyer = strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+	prof.Buyer = cleanColumnField(extractFirstMatch(firstPagesText+"\n"+fullText,
 		`(?im)\bSUB\s*-\s*([A-Z][A-Z0-9 &.,'/-]{3,60}?)(?:\s+Fab\.|\s+Description|\s+SPRING|\s+FALL|\s+SUMMER|\s+WINTER|\n|$)`,
 		`(?im)\b(?:Customer|Buyer|Account|Client)\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,72})`,
 		`(?im)\b([A-Z][A-Z0-9 &'.,-]{3,52}\s+(?:INTERNATIONAL|APPAREL|STORES|RETAIL|BRANDS|LLC|INC|LTD|CORP)\b[^|\n]{0,20})`,
@@ -258,7 +270,7 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 	}
 
 	// 3. Item Description, Season, Fabric Ref / Content / GSM
-	prof.ItemDesc = strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+	prof.ItemDesc = cleanColumnField(extractFirstMatch(firstPagesText+"\n"+fullText,
 		`(?im)\bDescription\s*:\s*([^\n]{3,110})`,
 		`(?im)\bStyle\s+Desc(?:ription)?\s*:\s*([^\n]{3,110})`,
 		`(?im)\bGarment\s+Type\s*:\s*([^\n]{3,80})`,
@@ -266,7 +278,7 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 	if idx := strings.Index(prof.ItemDesc, "Pttn."); idx > 3 {
 		prof.ItemDesc = strings.TrimSpace(prof.ItemDesc[:idx])
 	}
-	prof.Season = strings.TrimSpace(extractFirstMatch(firstPagesText,
+	prof.Season = cleanColumnField(extractFirstMatch(firstPagesText,
 		`(?im)\bSeason\s*[:\-]\s*([A-Za-z0-9 /_-]{2,32})`,
 		`(?im)\b((?:SPRING|SUMMER|FALL|AUTUMN|WINTER|HOLIDAY|RESORT)\s+20\d{2})\b`,
 		`(?im)\b((?:SP|SS|FA|FW|SU|WI|HO)20\d{2})\b`,
@@ -1007,15 +1019,133 @@ func extractGenericPOMaterials(ordinal int, d *buyerOrderDetails) []buyerBOMHint
 	return hints
 }
 
+var (
+	pdfDrawingsCacheMu sync.RWMutex
+	pdfDrawingsCache   = map[string][]buyerDrawing{}
+)
+
+// downscaleImageNearestRGB converts any Go image (including CMYK JPEGs) to clean RGB
+// and smoothly downscales images larger than maxDim so browser data URLs stay fast & crisp.
+func downscaleImageRGB(src image.Image, maxDim int) *image.RGBA {
+	b := src.Bounds()
+	srcW, srcH := b.Dx(), b.Dy()
+	dstW, dstH := srcW, srcH
+	if maxDim > 0 && (srcW > maxDim || srcH > maxDim) {
+		if srcW >= srcH {
+			dstW = maxDim
+			dstH = int(math.Round(float64(srcH) * float64(maxDim) / float64(srcW)))
+		} else {
+			dstH = maxDim
+			dstW = int(math.Round(float64(srcW) * float64(maxDim) / float64(srcH)))
+		}
+		if dstW < 1 {
+			dstW = 1
+		}
+		if dstH < 1 {
+			dstH = 1
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	xRatio := float64(srcW) / float64(dstW)
+	yRatio := float64(srcH) / float64(dstH)
+	for y := 0; y < dstH; y++ {
+		sy := b.Min.Y + int(float64(y)*yRatio)
+		if sy >= b.Max.Y {
+			sy = b.Max.Y - 1
+		}
+		for x := 0; x < dstW; x++ {
+			sx := b.Min.X + int(float64(x)*xRatio)
+			if sx >= b.Max.X {
+				sx = b.Max.X - 1
+			}
+			r, g, bl, a := src.At(sx, sy).RGBA()
+			// Composite over white background if transparent so PNG sketches stay crisp
+			if a < 0xffff {
+				alpha := float64(a) / 65535.0
+				r8 := uint8((float64(r>>8)*alpha + 255.0*(1.0-alpha)))
+				g8 := uint8((float64(g>>8)*alpha + 255.0*(1.0-alpha)))
+				b8 := uint8((float64(bl>>8)*alpha + 255.0*(1.0-alpha)))
+				dst.SetRGBA(x, y, color.RGBA{R: r8, G: g8, B: b8, A: 255})
+			} else {
+				dst.SetRGBA(x, y, color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(bl >> 8), A: 255})
+			}
+		}
+	}
+	return dst
+}
+
+// normalizeDrawingBytes validates dimensions and converts oversized, PNG, or CMYK images
+// into compact, color-accurate RGB JPEG data URLs so high-res Tech Pack sketches never get dropped.
+func normalizeDrawingBytes(raw []byte, ext string) (dataURL string, w, h int, ok bool) {
+	if len(raw) < 3500 {
+		return "", 0, 0, false
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width < 180 || cfg.Height < 140 {
+		return "", 0, 0, false
+	}
+	if cfg.Width > cfg.Height*4 || cfg.Height > cfg.Width*4 {
+		return "", 0, 0, false
+	}
+	isCMYK := cfg.ColorModel == color.CMYKModel
+	// Fast path: already compact standard RGB JPEG within 1300px -> zero re-encoding overhead
+	if format == "jpeg" && !isCMYK && len(raw) <= 320000 && cfg.Width <= 1300 && cfg.Height <= 1300 {
+		return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(raw), cfg.Width, cfg.Height, true
+	}
+	// Fast path: compact PNG sketch <= 200KB within 1300px
+	if format == "png" && len(raw) <= 200000 && cfg.Width <= 1300 && cfg.Height <= 1300 {
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw), cfg.Width, cfg.Height, true
+	}
+	// Decode, convert CMYK/transparent to RGB, downscale to max 1200px, encode crisp JPEG (q=82)
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return "", 0, 0, false
+	}
+	rgb := downscaleImageRGB(img, 1200)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, rgb, &jpeg.Options{Quality: 82}); err != nil {
+		return "", 0, 0, false
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), rgb.Bounds().Dx(), rgb.Bounds().Dy(), true
+}
+
+func drawingPagePriority(page int, title string) int {
+	u := strings.ToUpper(title)
+	score := 0
+	if regexp.MustCompile(`DRAWING|SKETCH|OUTSIDE|INSIDE|FLAT|DIAGRAM|CALLOUT|CONSTRUCTION|ARTWORK|GRAPHIC|DETAIL|EMBROIDERY|PRINT|POCKET|WAISTBAND|STITCH`).MatchString(u) {
+		score += 120
+	}
+	if regexp.MustCompile(`SUMMARY|ITEM CODE|IMAGE|TRIM|LABEL|PACKING|FOLDING|HANGTAG|HOW TO MEASURE|POM`).MatchString(u) {
+		score += 75
+	}
+	if page <= 12 {
+		score += 25
+	}
+	if regexp.MustCompile(`SAMPLE\s+COMMENT|SAMPLE\s+EVAL|MULTI\s+SAMPLE`).MatchString(u) {
+		score -= 40
+	}
+	return score
+}
+
 func extractPDFDrawings(ctx context.Context, tx *sql.Tx, tenant string, src buyerSource, roleLabel string, maxOut int) []buyerDrawing {
 	if src.Format != "PDF" || maxOut <= 0 {
 		return nil
 	}
+	cacheKey := fmt.Sprintf("%s|%s|%s|%s|%d", tenant, src.ID, src.SHA256, roleLabel, maxOut)
+	pdfDrawingsCacheMu.RLock()
+	if cached, ok := pdfDrawingsCache[cacheKey]; ok {
+		pdfDrawingsCacheMu.RUnlock()
+		outCopy := make([]buyerDrawing, len(cached))
+		copy(outCopy, cached)
+		return outCopy
+	}
+	pdfDrawingsCacheMu.RUnlock()
+
 	rawPDF, err := intake.LoadDocumentOriginal(ctx, tx, tenant, src.ID)
 	if err != nil || len(rawPDF) == 0 {
 		return nil
 	}
-	c, cancel := context.WithTimeout(ctx, 8*time.Second)
+	c, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "agiparel-drawings-")
 	if err != nil {
@@ -1026,63 +1156,110 @@ func extractPDFDrawings(ctx context.Context, tx *sql.Tx, tenant string, src buye
 	if err = os.WriteFile(pdfPath, rawPDF, 0600); err != nil {
 		return nil
 	}
-	prefix := filepath.Join(dir, "img")
-	if err = exec.CommandContext(c, "pdfimages", "-png", "-p", pdfPath, prefix).Run(); err != nil {
-		return nil
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
+
 	pageTitles := map[int]string{}
+	maxSegPage := 0
+	collapseWS := regexp.MustCompile(`\s+`)
 	for _, seg := range src.Segments {
 		if seg.Kind == "PAGE" {
 			pn := bomPageNumber(seg.Locator)
-			firstLine := strings.TrimSpace(strings.SplitN(seg.Content, "\n", 2)[0])
-			if idx := strings.Index(firstLine, "In Work"); idx > 0 {
-				firstLine = strings.TrimSpace(firstLine[:idx])
+			if pn > maxSegPage {
+				maxSegPage = pn
 			}
-			if pn > 0 && firstLine != "" && pageTitles[pn] == "" {
-				pageTitles[pn] = firstLine
+			// Combine first 3 non-empty lines so multi-line PLM headers (e.g. Brand on line 1,
+			// "Inside Drawing" / "Outside Drawing" / "Item Code Images" on line 2-3) are captured cleanly.
+			lines := strings.Split(seg.Content, "\n")
+			picked := []string{}
+			for _, ln := range lines {
+				clean := strings.TrimSpace(collapseWS.ReplaceAllString(ln, " "))
+				if clean == "" {
+					continue
+				}
+				if idx := strings.Index(clean, "In Work"); idx > 0 {
+					clean = strings.TrimSpace(clean[:idx])
+				}
+				if idx := strings.Index(clean, "Fab.Ref"); idx > 0 {
+					clean = strings.TrimSpace(clean[:idx])
+				}
+				if clean != "" {
+					picked = append(picked, clean)
+				}
+				if len(picked) >= 3 || len(strings.Join(picked, " · ")) >= 72 {
+					break
+				}
+			}
+			titleText := strings.TrimSpace(strings.Join(picked, " · "))
+			if len(titleText) > 96 {
+				titleText = strings.TrimSpace(titleText[:96])
+			}
+			if pn > 0 && titleText != "" && pageTitles[pn] == "" {
+				pageTitles[pn] = titleText
 			}
 		}
 	}
+
 	type rawImg struct {
-		page          int
-		width, height int
-		data          []byte
-		hash          string
+		page     int
+		seq      int
+		priority int
+		ext      string
+		data     []byte
+		hash     string
 	}
 	candidates := []rawImg{}
 	hashCount := map[string]int{}
-	pageNumRe := regexp.MustCompile(`^img-([0-9]+)-[0-9]+\.png$`)
-	for _, e := range entries {
-		m := pageNumRe.FindStringSubmatch(e.Name())
-		if len(m) != 2 {
-			continue
+
+	// 1) Fast native embedded-image extraction (-all keeps JPEGs untouched -> 10x faster than -png)
+	prefix := filepath.Join(dir, "img")
+	if err = exec.CommandContext(c, "pdfimages", "-all", "-p", pdfPath, prefix).Run(); err == nil {
+		if entries, rErr := os.ReadDir(dir); rErr == nil {
+			imgFileRe := regexp.MustCompile(`^img-([0-9]+)-([0-9]+)\.(jpg|jpeg|png)$`)
+			for _, e := range entries {
+				m := imgFileRe.FindStringSubmatch(strings.ToLower(e.Name()))
+				if len(m) != 4 {
+					continue
+				}
+				page, _ := strconv.Atoi(m[1])
+				seq, _ := strconv.Atoi(m[2])
+				b, fErr := os.ReadFile(filepath.Join(dir, e.Name()))
+				if fErr != nil || len(b) < 3500 {
+					continue
+				}
+				sum := sha256.Sum256(b)
+				h := hex.EncodeToString(sum[:])
+				hashCount[h]++
+				candidates = append(candidates, rawImg{
+					page:     page,
+					seq:      seq,
+					priority: drawingPagePriority(page, pageTitles[page]),
+					ext:      m[3],
+					data:     b,
+					hash:     h,
+				})
+			}
 		}
-		page, _ := strconv.Atoi(m[1])
-		p := filepath.Join(dir, e.Name())
-		b, err := os.ReadFile(p)
-		if err != nil || len(b) < 12000 || len(b) > 900000 {
-			continue
-		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-		if err != nil || cfg.Width < 260 || cfg.Height < 180 {
-			continue
-		}
-		if cfg.Width > cfg.Height*3 || cfg.Height > cfg.Width*3 {
-			continue
-		}
-		sum := sha256.Sum256(b)
-		h := hex.EncodeToString(sum[:])
-		hashCount[h]++
-		candidates = append(candidates, rawImg{page: page, width: cfg.Width, height: cfg.Height, data: b, hash: h})
 	}
+
+	// Prioritize actual construction drawings/sketches/trim images before generic pages & fit photos
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority != candidates[j].priority {
+			return candidates[i].priority > candidates[j].priority
+		}
+		if candidates[i].page != candidates[j].page {
+			return candidates[i].page < candidates[j].page
+		}
+		return candidates[i].seq < candidates[j].seq
+	})
+
 	seenHash := map[string]bool{}
 	out := []buyerDrawing{}
 	for _, item := range candidates {
+		// Filter repeated header/footer logos appearing on 3+ pages
 		if hashCount[item.hash] >= 3 || seenHash[item.hash] {
+			continue
+		}
+		dataURL, w, h, ok := normalizeDrawingBytes(item.data, item.ext)
+		if !ok {
 			continue
 		}
 		seenHash[item.hash] = true
@@ -1093,19 +1270,257 @@ func extractPDFDrawings(ctx context.Context, tx *sql.Tx, tenant string, src buye
 			title = fmt.Sprintf("PO Product Sketch (Page %d)", item.page)
 		}
 		out = append(out, buyerDrawing{
-			Title:   title,
-			Source:  src.Filename,
-			Page:    item.page,
-			Width:   item.width,
-			Height:  item.height,
-			DataURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(item.data),
-			SHA256:  item.hash[:16],
+			DocumentID: src.ID,
+			Title:      title,
+			Source:     src.Filename,
+			Page:       item.page,
+			Width:      w,
+			Height:     h,
+			DataURL:    dataURL,
+			SHA256:     item.hash[:16],
 		})
 		if len(out) >= maxOut {
 			break
 		}
 	}
+
+	// 2) Vector CAD fallback: if pdfimages found < 2 usable drawings (e.g., Illustrator/Gerber vector PDF),
+	// render key drawing/sketch/summary pages via pdftoppm so diagrams are ALWAYS visible in-situ.
+	if len(out) < 2 {
+		renderPages := []int{}
+		seenPage := map[int]bool{}
+		for _, d := range out {
+			seenPage[d.Page] = true
+		}
+		// Pick highest-priority diagram/sketch/summary pages first
+		type pageScore struct {
+			page  int
+			score int
+		}
+		psList := []pageScore{}
+		for p, t := range pageTitles {
+			if seenPage[p] {
+				continue
+			}
+			sc := drawingPagePriority(p, t)
+			if sc >= 75 || p == 1 {
+				psList = append(psList, pageScore{page: p, score: sc})
+			}
+		}
+		sort.SliceStable(psList, func(i, j int) bool {
+			if psList[i].score != psList[j].score {
+				return psList[i].score > psList[j].score
+			}
+			return psList[i].page < psList[j].page
+		})
+		for _, ps := range psList {
+			renderPages = append(renderPages, ps.page)
+			if len(renderPages) >= 4 {
+				break
+			}
+		}
+		if len(renderPages) == 0 {
+			limit := 3
+			if maxSegPage > 0 && maxSegPage < limit {
+				limit = maxSegPage
+			}
+			for p := 1; p <= limit; p++ {
+				if !seenPage[p] {
+					renderPages = append(renderPages, p)
+				}
+			}
+		}
+		for _, p := range renderPages {
+			if len(out) >= maxOut {
+				break
+			}
+			outPrefix := filepath.Join(dir, fmt.Sprintf("page-%d", p))
+			if exec.CommandContext(c, "pdftoppm", "-jpeg", "-r", "120", "-f", strconv.Itoa(p), "-l", strconv.Itoa(p), pdfPath, outPrefix).Run() != nil {
+				continue
+			}
+			matches, _ := filepath.Glob(outPrefix + "*.jpg")
+			for _, mp := range matches {
+				b, rErr := os.ReadFile(mp)
+				if rErr != nil {
+					continue
+				}
+				dataURL, w, h, ok := normalizeDrawingBytes(b, "jpg")
+				if !ok {
+					continue
+				}
+				sum := sha256.Sum256(b)
+				hHex := hex.EncodeToString(sum[:])
+				title := fmt.Sprintf("%s Page %d", roleLabel, p)
+				if t := pageTitles[p]; t != "" {
+					title = fmt.Sprintf("%s (p.%d): %s", roleLabel, p, t)
+				}
+				out = append(out, buyerDrawing{
+					DocumentID: src.ID,
+					Title:      title,
+					Source:     src.Filename,
+					Page:       p,
+					Width:      w,
+					Height:     h,
+					DataURL:    dataURL,
+					SHA256:     hHex[:16],
+				})
+				break
+			}
+		}
+	}
+
+	pdfDrawingsCacheMu.Lock()
+	if len(pdfDrawingsCache) > 32 {
+		pdfDrawingsCache = map[string][]buyerDrawing{}
+	}
+	cachedCopy := make([]buyerDrawing, len(out))
+	copy(cachedCopy, out)
+	pdfDrawingsCache[cacheKey] = cachedCopy
+	pdfDrawingsCacheMu.Unlock()
 	return out
+}
+
+// handleDocumentDrawings serves Tech Pack / PO diagrams & construction sketches in-situ
+// for Module 02, Costing & Buyer Quote, Operation Bulletin, and any other planning screen.
+// GET /api/v1/documents/drawings?document_id=DOC-... | ?style=SWBS9064 [&po=...] [&limit=10]
+func (s *EdgeServer) handleDocumentDrawings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Development tenant or PostgreSQL unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	writeDrawingsJSON := func(payload map[string]any) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(payload)
+	}
+	docID := strings.TrimSpace(r.URL.Query().Get("document_id"))
+	style := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("style")))
+	if style == "" {
+		style = strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("style_code")))
+	}
+	poNum := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("po")))
+	limit := 10
+	if lv, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit"))); err == nil && lv > 0 {
+		if lv > 16 {
+			lv = 16
+		}
+		limit = lv
+	}
+
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	resolvedID := ""
+	if validDocSourceID(docID) {
+		resolvedID = docID
+	} else if style != "" || poNum != "" {
+		// Find the best matching uploaded PDF (preferring Tech Pack over PO) for this style or PO
+		styleCompact := regexp.MustCompile(`[^A-Z0-9]+`).ReplaceAllString(style, "")
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT d.id, d.filename
+			FROM document_sources_v65 d
+			JOIN document_jobs_v65 j ON j.tenant_id=d.tenant_id AND j.document_id=d.id
+			WHERE d.tenant_id=$1 AND UPPER(d.format)='PDF' AND j.status IN ('EXTRACTED','PARTIAL')
+			ORDER BY d.captured_at DESC
+			LIMIT 80`, tenant)
+		if qErr == nil {
+			type docCand struct {
+				id       string
+				filename string
+				score    int
+			}
+			cands := []docCand{}
+			for rows.Next() {
+				var id, fname string
+				if rows.Scan(&id, &fname) != nil {
+					continue
+				}
+				u := strings.ToUpper(fname)
+				uCompact := regexp.MustCompile(`[^A-Z0-9]+`).ReplaceAllString(u, "")
+				sc := 0
+				if style != "" && (strings.Contains(u, style) || (len(styleCompact) >= 4 && strings.Contains(uCompact, styleCompact))) {
+					sc += 100
+				}
+				if poNum != "" && strings.Contains(u, poNum) {
+					sc += 40
+				}
+				if sc > 0 {
+					if strings.Contains(u, "TECH") || strings.Contains(u, "TECK") || strings.Contains(u, "SPEC") || strings.Contains(u, "BOM") {
+						sc += 50
+					}
+					cands = append(cands, docCand{id: id, filename: fname, score: sc})
+				}
+			}
+			rows.Close()
+			if len(cands) > 0 {
+				sort.SliceStable(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
+				resolvedID = cands[0].id
+			}
+		}
+		// Fallback: search inside extracted PDF segment text for the style code (when filename doesn't contain it)
+		if resolvedID == "" && style != "" {
+			var foundID string
+			if tx.QueryRowContext(ctx, `
+				SELECT d.id
+				FROM document_sources_v65 d
+				JOIN document_segments_v65 s ON s.tenant_id=d.tenant_id AND s.document_id=d.id
+				WHERE d.tenant_id=$1 AND UPPER(d.format)='PDF' AND UPPER(s.content) LIKE '%' || $2 || '%'
+				ORDER BY (CASE WHEN UPPER(d.filename) LIKE '%TECH%' OR UPPER(d.filename) LIKE '%TECK%' OR UPPER(d.filename) LIKE '%SPEC%' THEN 0 ELSE 1 END), d.captured_at DESC
+				LIMIT 1`, tenant, style).Scan(&foundID) == nil {
+				resolvedID = foundID
+			}
+		}
+	}
+
+	if resolvedID == "" {
+		writeDrawingsJSON(map[string]any{
+			"ok":          true,
+			"style_code":  style,
+			"document_id": "",
+			"filename":    "",
+			"drawings":    []buyerDrawing{},
+		})
+		return
+	}
+
+	src, err := readBuyerSource(ctx, tx, tenant, resolvedID)
+	if err != nil {
+		writeDrawingsJSON(map[string]any{
+			"ok":          true,
+			"style_code":  style,
+			"document_id": resolvedID,
+			"filename":    "",
+			"drawings":    []buyerDrawing{},
+		})
+		return
+	}
+	roleLabel := "Tech Pack"
+	if strings.Contains(strings.ToUpper(src.Filename), "PO") && !strings.Contains(strings.ToUpper(src.Filename), "TECH") && !strings.Contains(strings.ToUpper(src.Filename), "TECK") {
+		roleLabel = "PO"
+	}
+	drawings := extractPDFDrawings(ctx, tx, tenant, src, roleLabel, limit)
+	if drawings == nil {
+		drawings = []buyerDrawing{}
+	}
+	writeDrawingsJSON(map[string]any{
+		"ok":          true,
+		"style_code":  style,
+		"document_id": src.ID,
+		"filename":    src.Filename,
+		"drawings":    drawings,
+	})
 }
 
 func readExistingBuyerDrafts(ctx context.Context, tx *sql.Tx, tenant, poDocID, bomDocID string) []buyerSavedDraft {
@@ -1484,9 +1899,12 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		opts, _, issues := detectBuyerOptions(po.Segments)
 		_, mats, bomIssues := detectBuyerOptions(bom.Segments)
 		techHints, techCoverage, techIssues := detectTechPackBOM(bom.Segments)
-		drawings := extractPDFDrawings(ctx, tx, tenant, po, "PO", 4)
-		if req.BOMDocumentID != req.PODocumentID {
-			drawings = append(drawings, extractPDFDrawings(ctx, tx, tenant, bom, "Tech Pack", 6)...)
+		var drawings []buyerDrawing
+		if req.BOMDocumentID == req.PODocumentID {
+			drawings = extractPDFDrawings(ctx, tx, tenant, bom, "Tech Pack", 10)
+		} else {
+			drawings = extractPDFDrawings(ctx, tx, tenant, po, "PO", 4)
+			drawings = append(drawings, extractPDFDrawings(ctx, tx, tenant, bom, "Tech Pack", 10)...)
 		}
 		existingDrafts := readExistingBuyerDrafts(ctx, tx, tenant, po.ID, bom.ID)
 		issues = append(issues, bomIssues...)

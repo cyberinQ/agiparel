@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -143,5 +147,62 @@ func TestBuyerReviewWarnsOnIncompleteSourceRows(t *testing.T) {
 	_, mats, issues := detectBuyerOptions(bom)
 	if len(mats) != 1 || len(issues) != 2 || !strings.Contains(issues[0], "segment 3") || !strings.Contains(issues[1], "segment 4") {
 		t.Fatalf("incomplete/invalid BOM rows hidden: materials=%+v issues=%v", mats, issues)
+	}
+}
+
+func TestDrawingNormalizationAndPriority(t *testing.T) {
+	// High-res image (2400x1600) must be downscaled cleanly instead of dropped
+	big := image.NewRGBA(image.Rect(0, 0, 2400, 1600))
+	for y := 0; y < 1600; y += 8 {
+		for x := 0; x < 2400; x += 8 {
+			big.SetRGBA(x, y, color.RGBA{R: uint8((x + y) % 255), G: 120, B: 200, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, big, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("jpeg encode: %v", err)
+	}
+	dataURL, w, h, ok := normalizeDrawingBytes(buf.Bytes(), "jpg")
+	if !ok || !strings.HasPrefix(dataURL, "data:image/jpeg;base64,") || w > 1200 || h > 1200 || w < 800 {
+		t.Fatalf("expected downscaled JPEG <=1200px, got ok=%v w=%d h=%d prefix=%q", ok, w, h, dataURL[:min(30, len(dataURL))])
+	}
+	// Tiny icon must be rejected
+	tiny := image.NewRGBA(image.Rect(0, 0, 80, 60))
+	buf.Reset()
+	_ = jpeg.Encode(&buf, tiny, &jpeg.Options{Quality: 85})
+	if _, _, _, okTiny := normalizeDrawingBytes(buf.Bytes(), "jpg"); okTiny {
+		t.Fatal("tiny 80x60 icon should be rejected")
+	}
+	// Construction drawings must outrank Sample Comment fit photos
+	pDraw := drawingPagePriority(6, "SAVANE SWBS9064 Inside Drawing_27059_WB")
+	pSample := drawingPagePriority(25, "SAVANE SWBS9064 Sample Comments_PP_SU_MEGA")
+	if pDraw <= pSample {
+		t.Fatalf("expected drawing page (%d) to outrank sample comment page (%d)", pDraw, pSample)
+	}
+}
+
+func TestTechPackInquiryProfileCleansMultiColumnBuyerBleed(t *testing.T) {
+	src := buyerSource{
+		ID:       "DOC-TEST-TP",
+		Filename: "Flat Front Pant WM-GM09Y094 Tech Pack.pdf",
+		Format:   "PDF",
+		Segments: []buyerEvidence{
+			{
+				Ordinal: 1,
+				Kind:    "PAGE",
+				Locator: json.RawMessage(`{"page":1}`),
+				Content: "Style No: WM-GM09Y094\nCustomer: Walmart                                                 Licensor Status\nBrand: George       Department: Menswear\nDescription: Flat Front Pant       Season: SPRING 2026\n98% COTTON 2% SPANDEX 240 GSM",
+			},
+		},
+	}
+	prof := extractTechPackInquiryProfile(src, nil, nil)
+	if prof.StyleCode != "WM-GM09Y094" {
+		t.Fatalf("expected WM-GM09Y094, got %q", prof.StyleCode)
+	}
+	if prof.Buyer != "Walmart · George" {
+		t.Fatalf("expected clean 'Walmart · George', got %q", prof.Buyer)
+	}
+	if prof.ItemDesc != "Flat Front Pant" {
+		t.Fatalf("expected clean 'Flat Front Pant', got %q", prof.ItemDesc)
 	}
 }

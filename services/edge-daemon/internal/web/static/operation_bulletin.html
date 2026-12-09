@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/ux_unified.css" />
   <link rel="stylesheet" href="/static/operation_bulletin.css" />
   <script src="/static/workspace_nav.js" defer></script>
+  <script src="/static/techpack_drawings_panel.js" defer></script>
 </head>
 <body data-ag-phase="ob" data-view-mode="full">
   <main class="ob-workspace">
@@ -146,6 +147,9 @@
 
       <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>
     </section>
+
+    <!-- In-Situ Tech Pack Drawings & Sketches (visible while building/reviewing OB, hidden on formal print) -->
+    <div id="ob-drawings-host" class="no-print" style="margin:0 0 14px;"></div>
 
     <!-- Formal Printable Operation Breakdown Sheet -->
     <article id="ob-sheet" class="ob-sheet">

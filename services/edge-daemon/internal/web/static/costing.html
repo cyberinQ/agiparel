@@ -6,6 +6,7 @@
   <title>Agiparel · Commercial Costing &amp; Margin</title>
   <link rel="stylesheet" href="/static/ux_unified.css" />
   <script src="/static/workspace_nav.js" defer></script>
+  <script src="/static/techpack_drawings_panel.js" defer></script>
   <style>
     .costing-shell { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; padding: 16px; max-width: 1460px; margin: 0 auto; }
     @media (max-width: 980px) { .costing-shell { grid-template-columns: 1fr; } }
@@ -157,6 +158,8 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
         </div>
         <p id="status-msg" style="margin-top:10px;font-weight:600;"></p>
       </div>
+
+      <div id="costing-drawings-host" class="s1-hide" style="margin-bottom:14px;"></div>
 
       <div class="panel-card">
         <div class="tab-bar" role="tablist">

@@ -376,15 +376,28 @@
     return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  function refreshOBBulletinLink() {
-    const link = $('link-open-ob-bulletin');
-    if (!link) return;
+  function refreshCostingDrawings() {
+    const host = $('costing-drawings-host');
+    if (!host || !window.AgiparelDrawingsPanel) return;
     const styleCode = ($('style-id')?.value || '').trim().toUpperCase();
     const poNum = ($('po-ref')?.value || '').trim();
-    const qs = new URLSearchParams();
-    if (styleCode) qs.set('style', styleCode);
-    if (poNum) qs.set('po', poNum);
-    link.href = '/operation-bulletin' + (qs.toString() ? '?' + qs.toString() : '');
+    void window.AgiparelDrawingsPanel.loadInto(host, { style: styleCode, po: poNum, limit: 10 }, {
+      title: 'Tech Pack Drawings & Sketches (In-Situ Reference)',
+      defaultOpen: true
+    });
+  }
+
+  function refreshOBBulletinLink() {
+    const link = $('link-open-ob-bulletin');
+    const styleCode = ($('style-id')?.value || '').trim().toUpperCase();
+    const poNum = ($('po-ref')?.value || '').trim();
+    if (link) {
+      const qs = new URLSearchParams();
+      if (styleCode) qs.set('style', styleCode);
+      if (poNum) qs.set('po', poNum);
+      link.href = '/operation-bulletin' + (qs.toString() ? '?' + qs.toString() : '');
+    }
+    refreshCostingDrawings();
   }
 
   async function syncOBBulletinIntoCosting(styleCode, poNum, showMsg) {
@@ -1034,6 +1047,7 @@
     renderPriceSummary(d.price_summary);
     $('status-msg').textContent = `Opened saved sheet ${d.po_ref} (v${d.version_no} · ${d.state}).`;
     applyStageView('S2');
+    refreshOBBulletinLink();
     void loadPersistedScenarios(d.sheet_id);
     void loadNegotiations();
   }
@@ -1175,4 +1189,5 @@
 
   void populatePODiffPicker();
   void loadNegotiations();
+  refreshOBBulletinLink();
 })();

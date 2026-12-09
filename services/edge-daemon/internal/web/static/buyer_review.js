@@ -201,7 +201,8 @@ function applyMod02Step(step){
  if(host){
   setVis(host.querySelector('.po-reconcile-card'),showAll||activeMod02Step==='1');
   setVis(host.querySelector('.po-details-card'),showAll||activeMod02Step==='1');
-  setVis(host.querySelector('.po-drawings-card'),showAll||activeMod02Step==='1');
+  // Keep Tech Pack drawings & sketches accessible across ALL steps (Spec, Matrix, BOM, Pre-OB)
+  setVis(host.querySelector('.po-drawings-card'),true);
   setVis(host.querySelector('.po-pivot-card'),showAll||activeMod02Step==='2');
   setVis(host.querySelector('.po-preob-card'),showAll||activeMod02Step==='4');
  }
@@ -1342,21 +1343,28 @@ function renderDrawingsCard(){
  let box=host.querySelector('.po-drawings-card');
  if(!drawings||!drawings.length){if(box)box.remove();return;}
  host.hidden=false;
- if(!box){box=elt('details','techpack-panel po-drawings-card',undefined,host);box.open=true;}
+ if(!box){
+  box=elt('details','techpack-panel po-drawings-card',undefined,host);
+  box.open=true;
+ }
  box.replaceChildren();
- elt('summary','',`Product drawings & construction sketches (${drawings.length})`,box);
+ elt('summary','',`Tech Pack & product drawings / sketches (${drawings.length}) — click any sketch to zoom`,box);
  const grid=elt('div','po-drawings-grid',undefined,box);
- for(const d of drawings){
+ drawings.forEach((d,idx)=>{
   const card=elt('figure','po-drawing-item',undefined,grid);
   const img=elt('img','po-drawing-img',undefined,card);
   img.src=d.data_url;img.alt=d.title;img.loading='lazy';
   const cap=elt('figcaption','po-drawing-cap',undefined,card);
   elt('strong','',d.title,cap);
-  elt('span','',`${d.source} · ${d.width}×${d.height}px · Click to enlarge`,cap);
-  card.addEventListener('click',()=>openDrawingLightbox(d));
- }
+  elt('span','',`${d.source} · Page ${d.page||'?'} · ${d.width}×${d.height}px · Click to enlarge`,cap);
+  card.addEventListener('click',()=>openDrawingLightbox(d,idx));
+ });
 }
-function openDrawingLightbox(d){
+function openDrawingLightbox(d,idx=0){
+ if(typeof window!=='undefined' && window.AgiparelDrawingsPanel && typeof window.AgiparelDrawingsPanel.openLightbox==='function'){
+  window.AgiparelDrawingsPanel.openLightbox(drawings,idx);
+  return;
+ }
  let modal=document.querySelector?.('.po-drawing-modal');
  if(modal)modal.remove();
  modal=elt('div','po-drawing-modal',undefined,document.body);

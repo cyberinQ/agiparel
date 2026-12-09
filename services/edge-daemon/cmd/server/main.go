@@ -267,6 +267,7 @@ func main() {
 	mux.HandleFunc("/documents", server.handleDocumentWorkspace)
 	mux.HandleFunc("/api/v1/documents", server.handleDocuments)
 	mux.HandleFunc("/api/v1/documents/uploads", server.handleDocumentUpload)
+	mux.HandleFunc("/api/v1/documents/drawings", server.handleDocumentDrawings)
 	mux.HandleFunc("/api/v1/documents/", server.handleDocumentDetail)
 	// Batch 07A: tenant-scoped, append-only observed roll passports and read-only material ledger overview.
 	mux.HandleFunc("/stores", server.handleStoresWorkspace)

@@ -871,6 +871,17 @@
     }
   }
 
+  function refreshOBDrawings() {
+    const host = $('ob-drawings-host');
+    if (!host || !window.AgiparelDrawingsPanel) return;
+    const style = String($('inp-style')?.value || state.doc.style_code || '').trim().toUpperCase();
+    const po = String($('inp-po')?.value || state.doc.po_number || '').trim();
+    void window.AgiparelDrawingsPanel.loadInto(host, { style, po, limit: 10 }, {
+      title: 'Tech Pack Drawings & Construction Sketches (In-Situ Reference)',
+      defaultOpen: true
+    });
+  }
+
   function syncHeaderInputsFromState() {
     const d = state.doc;
     d.fabric = sanitizeFabricLabel(d.fabric || '');
@@ -910,6 +921,7 @@
         ? 'Publish this bulletin’s stations, operators, and targets directly to the sewing floor (ob_assignments_v52)'
         : 'Save and mark Manager Reviewed or Approved before publishing to the floor';
     }
+    refreshOBDrawings();
   }
 
   function renderSectionFilters(sectionSummary) {
@@ -2082,6 +2094,7 @@
         $(id).value = v;
         state.doc[field] = v;
         syncHeaderPrintMirrors();
+        if (field === 'style_code' || field === 'po_number') refreshOBDrawings();
       });
     });
 
