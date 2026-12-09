@@ -191,26 +191,28 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 		firstPagesText += "\n" + seg.Content
 	}
 
-	// 1. Style Code (explicit label -> filename token -> header token; never Fab.Ref.#)
-	if len(existingOpts) > 0 && strings.TrimSpace(existingOpts[0].StyleCode) != "" {
+	// 1. Style Code (must contain at least one digit so garment words like DRESS/SLIM/PANT never match)
+	hasDigit := regexp.MustCompile(`\d`)
+	if len(existingOpts) > 0 && strings.TrimSpace(existingOpts[0].StyleCode) != "" && hasDigit.MatchString(existingOpts[0].StyleCode) {
 		prof.StyleCode = strings.ToUpper(strings.TrimSpace(existingOpts[0].StyleCode))
 	}
 	if prof.StyleCode == "" {
-		prof.StyleCode = strings.ToUpper(strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
-			`(?im)\bStyle(?:\s*(?:No\.?|#|Code))?\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
-			`(?im)\bArticle(?:\s*(?:No\.?|#))?\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
-			`(?im)\bProduct(?:\s*(?:No\.?|#|Code))?\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
+		cand := strings.ToUpper(strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
+			`(?im)\bStyle\s*(?:No\.?|#|Code)\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
+			`(?im)\bArticle\s*(?:No\.?|#)\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
+			`(?im)\bProduct\s*(?:No\.?|#|Code)\s*[:#]\s*([A-Z0-9][A-Z0-9_./-]{2,24})`,
 		)))
+		if hasDigit.MatchString(cand) {
+			prof.StyleCode = cand
+		}
 	}
 	if prof.StyleCode == "" {
-		// Filename pattern like "SWBS9064 -Teckpack.pdf", "Flat Front Pant WM-GM09Y094 Tech Pack.pdf", "Pleated Pant_220988 Tech Pack.pdf"
 		base := strings.TrimSuffix(bom.Filename, filepath.Ext(bom.Filename))
 		if m := regexp.MustCompile(`(?i)\b([A-Z]{2,5}[-\s]?\d{3,6}[A-Z0-9]{0,5}|WM-[A-Z0-9]{5,12}|\d{5,8})\b`).FindStringSubmatch(base); len(m) > 1 {
 			prof.StyleCode = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(m[1]), " ", ""))
 		}
 	}
 	if prof.StyleCode == "" {
-		// Header line pattern like "SAVANE SWBS9064 SPRING 2019 Summary"
 		cleaned := regexp.MustCompile(`(?im)Fab\.?\s*Ref\.?\s*#?\s*:\s*\S+`).ReplaceAllString(firstPagesText, "")
 		if m := regexp.MustCompile(`\b([A-Z]{2,5}\d{3,6}[A-Z0-9]{0,4})\b`).FindStringSubmatch(cleaned); len(m) > 1 {
 			prof.StyleCode = strings.ToUpper(strings.TrimSpace(m[1]))
@@ -220,27 +222,32 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 		prof.StyleCode = "STYLE-01"
 	}
 
-	// 2. Brand & Buyer / Customer (generic across PLM Tech Packs: Gerber, Centric, Bamboo Rose, Excel, PDF)
-	prof.Brand = strings.TrimSpace(extractFirstMatch(firstPagesText,
-		`(?im)\bBrand\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,64})`,
-		`(?im)\bLabel\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,64})`,
-	))
-	if prof.Brand == "" && prof.StyleCode != "" {
-		// e.g., "SAVANE SWBS9064 SPRING 2019" -> brand before style code
+	// 2. Brand & Buyer / Customer (reject care-label instructions and GSpecs/Type noise)
+	badBrandRe := regexp.MustCompile(`(?i)\b(DEVELOPED|LOCALLY|GSPEC|TYPE|PAGE|STYLE|TECH|PACK|SUMMARY|BOM|SPEC|DATE|SEE\s+BOM|CARE|WASH|NONE|N/A)\b`)
+	if prof.StyleCode != "" {
+		// e.g., "SAVANE SWBS9064 SPRING 2019" -> brand immediately before style code
 		re := regexp.MustCompile(`(?im)\b([A-Z][A-Z0-9&' -]{2,28}?)\s+` + regexp.QuoteMeta(prof.StyleCode) + `\b`)
 		if m := re.FindStringSubmatch(firstPagesText); len(m) > 1 {
 			cand := strings.TrimSpace(m[1])
-			if !regexp.MustCompile(`(?i)^(STYLE|PAGE|TECH|PACK|SUMMARY|BOM|SPEC|DATE)$`).MatchString(cand) {
+			if !badBrandRe.MatchString(cand) {
 				prof.Brand = cand
 			}
 		}
 	}
+	if prof.Brand == "" {
+		cand := strings.TrimSpace(extractFirstMatch(firstPagesText, `(?im)\bBrand\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,48})`))
+		if cand != "" && !badBrandRe.MatchString(cand) {
+			prof.Brand = cand
+		}
+	}
 	prof.Buyer = strings.TrimSpace(extractFirstMatch(firstPagesText+"\n"+fullText,
-		`(?im)\b(?:Customer|Buyer|Account|Client)\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,72})`,
 		`(?im)\bSUB\s*-\s*([A-Z][A-Z0-9 &.,'/-]{3,60}?)(?:\s+Fab\.|\s+Description|\s+SPRING|\s+FALL|\s+SUMMER|\s+WINTER|\n|$)`,
+		`(?im)\b(?:Customer|Buyer|Account|Client)\s*[:\-]\s*([A-Za-z0-9 &.,'/-]{2,72})`,
 		`(?im)\b([A-Z][A-Z0-9 &'.,-]{3,52}\s+(?:INTERNATIONAL|APPAREL|STORES|RETAIL|BRANDS|LLC|INC|LTD|CORP)\b[^|\n]{0,20})`,
 	))
-	// Strip trailing PLM header bleed like "BOTTOMS Fab.Ref"
+	if badBrandRe.MatchString(prof.Buyer) {
+		prof.Buyer = ""
+	}
 	if idx := strings.Index(strings.ToUpper(prof.Buyer), "FAB."); idx > 3 {
 		prof.Buyer = strings.TrimSpace(prof.Buyer[:idx])
 	}

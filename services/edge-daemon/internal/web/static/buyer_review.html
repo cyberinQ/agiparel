@@ -33,15 +33,8 @@
    <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f766e;"><input type="radio" name="intake-mode" id="mode-rfq" value="rfq" checked style="width:auto;min-height:auto;"> 1. Tech Pack Inquiry (No PO Yet — Assess &amp; Quote Price)</label>
    <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f172a;"><input type="radio" name="intake-mode" id="mode-po" value="po" style="width:auto;min-height:auto;"> 2. Buyer PO Arrived (Match Final PO + Tech Pack)</label>
   </div>
-  <p class="support" id="choose-mode-help">Stage 1 (Pre-PO): Select the buyer’s Tech Pack and tentative inquiry quantities to build a draft BOM, Pre-OB, and run Costing &amp; Negotiation before any PO is issued.</p>
+  <p class="support" id="choose-mode-help">Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials &amp; draft OB, then quote a price before any PO is issued.</p>
   <div class="select-grid"><label id="po-source-wrap" hidden>Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / spec sheet<select id="bom-source"><option value="">Choose file…</option></select></label></div>
-  <div id="rfq-inquiry-panel" class="select-grid" style="margin-top:10px;padding:10px 12px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;">
-   <div id="rfq-extracted-badge" style="grid-column:1/-1;font-size:12px;font-weight:700;color:#0f766e;" hidden></div>
-   <label>Buyer / Brand Name<input id="rfq-buyer" maxlength="80" placeholder="Auto-extracted from Tech Pack"></label>
-   <label>Estimated Inquiry Qty (pcs)<input id="rfq-qty" type="number" min="1" step="100" placeholder="From Tech Pack (or enter qty, e.g. 5000)"></label>
-   <label>Colors (comma-separated)<input id="rfq-colors" maxlength="200" placeholder="Auto-extracted from Tech Pack"></label>
-   <label>Target Ex-Factory Date<input id="rfq-ship-date" type="date"></label>
-  </div>
   <div class="actions"><button class="primary" type="button" id="analyze">Assess Tech Pack &amp; Build Draft OB →</button></div>
   <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded Tech Packs…</p>
  </section>

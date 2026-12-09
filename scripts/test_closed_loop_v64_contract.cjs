@@ -10,8 +10,9 @@ const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 // Block A: Prospect / RFQ Mode in Module 02 + Negotiation Loop & PO Diff in Costing
 const buyerHTML = read('services/edge-daemon/internal/web/static/buyer_review.html');
 const buyerJS = read('services/edge-daemon/internal/web/static/buyer_review.js');
-assert.ok(buyerHTML.includes('id="mode-rfq"') && buyerHTML.includes('id="rfq-inquiry-panel"'), 'Module 02 missing Prospect/RFQ toggle');
-assert.ok(buyerJS.includes('mode=rfq') && buyerJS.includes('rfq_buyer'), 'buyer_review.js missing RFQ query parameters');
+assert.ok(buyerHTML.includes('id="mode-rfq"') && buyerHTML.includes('id="mode-po"'), 'Module 02 missing Tech Pack Inquiry / Buyer PO toggle');
+assert.ok(!buyerHTML.includes('id="rfq-inquiry-panel"'), 'Module 02 must not show redundant inquiry sub-panel');
+assert.ok(buyerJS.includes('mode=rfq'), 'buyer_review.js missing Tech Pack inquiry mode');
 
 const costingHTML = read('services/edge-daemon/internal/web/static/costing.html');
 const costingJS = read('services/edge-daemon/internal/web/static/costing.js');

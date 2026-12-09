@@ -336,8 +336,7 @@ async function loadSources(){
    const preferredTP=techPacks[0]||otherFiles[0]||sources[0];
    if(preferredTP){
     $('bom-source').value=preferredTP.id;
-    resetRFQInputs();
-    report('load-message',`Reading Tech Pack ${preferredTP.filename} to extract buyer, style, colors, sizes, BOM & Pre-OB…`);
+    report('load-message',`Reading Tech Pack ${preferredTP.filename}…`);
     void analyze();
    } else {
     report('load-message','No Tech Pack uploaded yet. Click "Upload records ↗" to upload a buyer Tech Pack.');
@@ -1875,28 +1874,14 @@ function renderTechPackHints(){
 function sourceExcerpts(src,target,title){$(target).replaceChildren();$(title).textContent=src.filename;const segments=src.segments||[];for(const s of segments.slice(0,35)){const row=elt('div','source-row',undefined,$(target)),lnk=elt('a','',`Page/Row #${s.ordinal}`,row);lnk.href=`/documents?document=${encodeURIComponent(src.id)}&segment=${s.ordinal}`;lnk.target='_blank';lnk.rel='noopener';elt('span','',` · ${s.kind} · `,row);const pre=elt('pre','',s.content.slice(0,360)+(s.content.length>360?'…':''),row)}if(segments.length>35)elt('p','',`Showing 35 of ${segments.length} snippets. Open the document to search the rest.`,$(target))}
 function optEl(id){return typeof document.querySelector==='function'?document.querySelector('#'+id):null;}
 function isRFQMode(){return Boolean(optEl('mode-rfq')?.checked);}
-const rfqDirty={buyer:false,qty:false,colors:false,ship:false};
-function resetRFQInputs(){
- rfqDirty.buyer=false;rfqDirty.qty=false;rfqDirty.colors=false;rfqDirty.ship=false;
- if(optEl('rfq-buyer'))optEl('rfq-buyer').value='';
- if(optEl('rfq-qty'))optEl('rfq-qty').value='';
- if(optEl('rfq-colors'))optEl('rfq-colors').value='';
- if(optEl('rfq-ship-date'))optEl('rfq-ship-date').value='';
- const b=optEl('rfq-extracted-badge');if(b){b.hidden=true;b.textContent='';}
-}
-if(optEl('rfq-buyer'))optEl('rfq-buyer').addEventListener('input',()=>{rfqDirty.buyer=true;});
-if(optEl('rfq-qty'))optEl('rfq-qty').addEventListener('input',()=>{rfqDirty.qty=true;});
-if(optEl('rfq-colors'))optEl('rfq-colors').addEventListener('input',()=>{rfqDirty.colors=true;});
-if(optEl('rfq-ship-date'))optEl('rfq-ship-date').addEventListener('input',()=>{rfqDirty.ship=true;});
 function syncIntakeModeUI(){
  const rfq=isRFQMode();
- const poWrap=optEl('po-source-wrap'),rfqPanel=optEl('rfq-inquiry-panel'),help=optEl('choose-mode-help'),an=optEl('analyze');
+ const poWrap=optEl('po-source-wrap'),help=optEl('choose-mode-help'),an=optEl('analyze');
  if(poWrap)poWrap.hidden=rfq;
- if(rfqPanel)rfqPanel.hidden=!rfq;
  if(help)help.textContent=rfq
-  ?'Stage 1 (Pre-PO): Select a buyer Tech Pack — Buyer/Brand, Colors, Sizes, Fabric, BOM & Draft OB auto-fill from the PDF. Adjust Inquiry Qty or Ship Date anytime and click Re-Assess.'
+  ?'Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials & draft OB, then quote a price before any PO is issued.'
   :'Stage 2 (Buyer PO Arrived): Match the formal Purchase Order with its Tech Pack to confirm final quantities, lock the Operation Bulletin & reserve store stock.';
- if(an)an.textContent=rfq?'Assess / Update Tech Pack Inquiry →':'Match PO with Tech Pack →';
+ if(an)an.textContent=rfq?'Assess Tech Pack & Build Draft OB →':'Match PO with Tech Pack →';
  if(rfq && sources.length){
   syncScopedBOMOptions('', true);
   const tp=sources.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||sources[0];
@@ -1908,7 +1893,7 @@ function syncIntakeModeUI(){
  }
 }
 if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
-if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();resetRFQInputs();syncIntakeModeUI();if($('bom-source').value)void analyze();});
+if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();if($('bom-source').value)void analyze();});
 syncIntakeModeUI();
 async function analyze(){
  const rfq=isRFQMode();
@@ -1917,51 +1902,13 @@ async function analyze(){
  if(!rfq&&(!po||!bom)){report('load-message','Choose both files. If one file contains both, select it twice.',true);return}
  const epoch=++analysisEpoch;
  preview=null;analyzedSources=null;$('review').hidden=true;$('result').hidden=true;
- report('load-message',rfq?'Extracting Buyer, Style, Colors, Sizes, BOM & Pre-OB from Tech Pack…':'Reading source evidence…');$('analyze').disabled=true;
+ report('load-message',rfq?'Reading Tech Pack details…':'Reading source evidence…');$('analyze').disabled=true;
  try{
   let reviewUrl=`/api/v1/buyer-review?po_document_id=${encodeURIComponent(po)}&bom_document_id=${encodeURIComponent(bom)}`;
-  if(rfq){
-   reviewUrl+='&mode=rfq';
-   if(rfqDirty.buyer && optEl('rfq-buyer')?.value.trim())reviewUrl+=`&rfq_buyer=${encodeURIComponent(optEl('rfq-buyer').value.trim())}`;
-   if(rfqDirty.qty && optEl('rfq-qty')?.value.trim())reviewUrl+=`&rfq_qty=${encodeURIComponent(optEl('rfq-qty').value.trim())}`;
-   if(rfqDirty.colors && optEl('rfq-colors')?.value.trim())reviewUrl+=`&rfq_colors=${encodeURIComponent(optEl('rfq-colors').value.trim())}`;
-   if(rfqDirty.ship && optEl('rfq-ship-date')?.value.trim())reviewUrl+=`&rfq_ship_date=${encodeURIComponent(optEl('rfq-ship-date').value.trim())}`;
-  }
+  if(rfq)reviewUrl+='&mode=rfq';
   const out=await api(reviewUrl);
   if(epoch!==analysisEpoch||(!rfq&&$('po-source').value!==po)||$('bom-source').value!==bom)return;
   preview=out;analyzedSources={po,bom};canViewCosts=out.can_view_costs!==false;poOptions=out.po_options||[];
-  // Auto-populate the Stage 1 Tech Pack Inquiry panel with the ACTUAL details extracted from the Tech Pack!
-  if(rfq && out.techpack_profile){
-   const tp=out.techpack_profile;
-   const opt0=poOptions[0];
-   const det=opt0?.details||{};
-   if(!rfqDirty.buyer && optEl('rfq-buyer'))optEl('rfq-buyer').value=tp.buyer||det.customer||'';
-   if(!rfqDirty.colors && optEl('rfq-colors')){
-    const cols=(tp.colors&&tp.colors.length)?tp.colors:Array.from(new Set((opt0?.skus||[]).map(s=>s.color).filter(Boolean)));
-    optEl('rfq-colors').value=cols.join(', ');
-   }
-   if(!rfqDirty.qty && optEl('rfq-qty')){
-    const tot=(opt0?.skus||[]).reduce((a,s)=>a+(Number(s.quantity)||0),0);
-    optEl('rfq-qty').value=tp.estimated_qty?String(tp.estimated_qty):(tot?String(tot):'');
-   }
-   if(!rfqDirty.ship && optEl('rfq-ship-date') && (tp.target_ship_date||det.ex_factory_date)){
-    optEl('rfq-ship-date').value=String(tp.target_ship_date||det.ex_factory_date).slice(0,10);
-   }
-   const badge=optEl('rfq-extracted-badge');
-   if(badge){
-    const bits=[
-     tp.style_code?`Style: ${tp.style_code}`:'',
-     tp.season?`Season: ${tp.season}`:'',
-     tp.item_desc?tp.item_desc:'',
-     tp.fabric_ref||tp.fabric_content||tp.fabric_gsm?`Fabric: ${[tp.fabric_ref,tp.fabric_content,tp.fabric_gsm].filter(Boolean).join(' · ')}`:'',
-     (tp.sizes&&tp.sizes.length)?`Sizes (${tp.sizes.length}): ${tp.sizes.join(', ')}`:'',
-     (out.techpack_material_hints&&out.techpack_material_hints.length)?`${out.techpack_material_hints.length} BOM items`:'',
-     (out.drawings&&out.drawings.length)?`${out.drawings.length} sketch(es)`:''
-    ].filter(Boolean);
-    badge.textContent='✓ Auto-extracted from Tech Pack — ' + bits.join(' · ');
-    badge.hidden=false;
-   }
-  }
   materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
   if($('stage'))$('stage').textContent=canViewCosts?'Save draft order →':'Save Draft & Send to CEO for Costing →';
   applyCostVisibility();
@@ -2147,7 +2094,6 @@ $('po-source').addEventListener('change',()=>{
 $('bom-source').addEventListener('change',()=>{
  invalidateReview();
  if(isRFQMode() && $('bom-source').value){
-  resetRFQInputs();
   void analyze();
  }
 });
