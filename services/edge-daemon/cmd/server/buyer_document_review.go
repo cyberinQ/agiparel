@@ -313,6 +313,8 @@ func extractTechPackInquiryProfile(bom buyerSource, techHints []buyerBOMHint, ex
 	addColor := func(raw string) {
 		c := strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(raw, " "))
 		c = strings.Trim(c, " -:,;|()[]{}")
+		// Strip trailing single-letter truncation artifacts (e.g. "BLACK W/" split on "/" -> "BLACK W")
+		c = strings.TrimSpace(regexp.MustCompile(`(?i)\s+[A-Z]$`).ReplaceAllString(c, ""))
 		if len(c) < 3 || len(c) > 30 || noiseColor.MatchString(c) {
 			return
 		}
@@ -1960,13 +1962,9 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 				buyerName = "Buyer / Brand (enter above)"
 			}
 			totalQty := rfqQty
-			qtyWasEstimated := false
+			perPieceBasis := false
 			if totalQty <= 0 && tpProfile.EstimatedQty > 0 {
 				totalQty = tpProfile.EstimatedQty
-			}
-			if totalQty <= 0 {
-				totalQty = 5000
-				qtyWasEstimated = true
 			}
 			colors := []string{}
 			if rfqColors != "" {
@@ -1991,28 +1989,47 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			} else {
 				sizes = []string{"S", "M", "L", "XL"}
 			}
-			skus := make([]buyerSKU, 0, len(colors)*len(sizes))
-			slotCount := int64(len(colors) * len(sizes))
-			baseSlot := totalQty / slotCount
-			rem := totalQty - baseSlot*slotCount
-			idx := 0
-			for _, col := range colors {
-				for _, sz := range sizes {
-					q := baseSlot
-					if idx == 0 {
-						q += rem
-					}
-					idx++
-					if q <= 0 {
-						q = 1
-					}
+			var skus []buyerSKU
+			if totalQty <= 0 {
+				// Per-garment (1 pc) Tech Pack costing basis: NEVER fabricate a fake 5,000 pcs PO volume.
+				// Use 1 pc at the base/sample size per colorway so BOM & Costing compute clean per-piece cost.
+				perPieceBasis = true
+				baseSize := sizes[len(sizes)/2]
+				skus = make([]buyerSKU, 0, len(colors))
+				for _, col := range colors {
 					skus = append(skus, buyerSKU{
 						Color:         col,
-						Size:          sz,
-						Quantity:      q,
+						Size:          baseSize,
+						Quantity:      1,
 						UnitCost:      rfqTargetFOB,
 						SourceOrdinal: 1,
 					})
+				}
+				totalQty = int64(len(skus))
+			} else {
+				skus = make([]buyerSKU, 0, len(colors)*len(sizes))
+				slotCount := int64(len(colors) * len(sizes))
+				baseSlot := totalQty / slotCount
+				rem := totalQty - baseSlot*slotCount
+				idx := 0
+				for _, col := range colors {
+					for _, sz := range sizes {
+						q := baseSlot
+						if idx == 0 {
+							q += rem
+						}
+						idx++
+						if q <= 0 {
+							q = 1
+						}
+						skus = append(skus, buyerSKU{
+							Color:         col,
+							Size:          sz,
+							Quantity:      q,
+							UnitCost:      rfqTargetFOB,
+							SourceOrdinal: 1,
+						})
+					}
 				}
 			}
 			shipDate := rfqShipDate
@@ -2049,8 +2066,8 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 			}
 			opts = []buyerOrderOption{rfqOpt}
 			qtyNote := fmt.Sprintf("%d pcs", totalQty)
-			if qtyWasEstimated {
-				qtyNote = fmt.Sprintf("%d pcs (default estimate — Tech Pack has no PO qty; edit projected quantities in Step 3 · Matrix & Packing)", totalQty)
+			if perPieceBasis {
+				qtyNote = "1 pc/colorway (per-garment costing basis)"
 			}
 			issues = append([]string{fmt.Sprintf("Tech Pack Inquiry (%s): extracted Buyer/Brand=%s, Style=%s, %d color(s), %d size(s), %s from %s.", rfqPO, buyerName, styleCode, len(colors), len(sizes), qtyNote, bom.Filename)}, issues...)
 		}
