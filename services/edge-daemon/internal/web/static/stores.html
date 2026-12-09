@@ -23,7 +23,7 @@
 <body data-ag-workflow="simple" data-ag-phase="stores" data-ag-simple-header="true">
 
 <main>
-<section class="intro"><span class="chapter-label">MODULE 03 · MATERIALS &amp; STORES</span><h1>Unified Fabric &amp; Trim Control Tower</h1><p>Live inventory balance across Fabric &amp; all Trims, Buyer-Supplied stock, Awaited ETA orders, real-time OB Soft/Hard locks, and 4-point roll inspection.</p><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></section>
+<section class="intro"><span class="chapter-label">MODULE 03 · FABRIC &amp; TRIMS STORE</span><h1>Fabric &amp; Trims Store</h1><p>Track all Fabric &amp; Trims in stock, Buyer-Supplied stock, Orders on the way (ETA), stock reserved for draft/approved Operation Bulletins, and 4-point roll checks.</p><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></section>
 <section class="store-snapshot" aria-label="Fabric summary">
  <div><span>Rolls shown</span><strong id="observed">—</strong></div>
  <div><span>Reported pass (shown)</span><strong id="passed">—</strong></div>
@@ -32,20 +32,20 @@
 <p class="store-count-note" id="roll-count-note" role="status">Loading observed roll coverage…</p>
 <p class="safety-note"><strong>Checks are not stock approval.</strong> A reported PASS does not create available stock. Stock entry requires two separate external-IdP signatures before a new roll enters the stock ledger.</p>
 <nav class="store-tabs" aria-label="Materials and stores workspaces" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;">
-  <button type="button" class="store-tab-btn active" data-store-tab="control-tower">1. Live Inventory &amp; ETA (Fabric + Trims)</button>
-  <button type="button" class="store-tab-btn" data-store-tab="ob-locks">2. OB Soft/Hard Locks &amp; Exceptions</button>
-  <button type="button" class="store-tab-btn" data-store-tab="inspect">3. Fabric Roll Check &amp; 4-Pt QC</button>
-  <button type="button" class="store-tab-btn" data-store-tab="picks">4. Order Pick Proposals</button>
-  <button type="button" class="store-tab-btn" data-store-tab="checks">5. Reconciliation &amp; Stock Book</button>
+  <button type="button" class="store-tab-btn active" data-store-tab="control-tower">1. Stock Balance &amp; On Order (Fabric + Trims)</button>
+  <button type="button" class="store-tab-btn" data-store-tab="ob-locks">2. OB Reservations, Rejects &amp; Extra Pcs</button>
+  <button type="button" class="store-tab-btn" data-store-tab="inspect">3. Fabric Roll Check (4-Point QC)</button>
+  <button type="button" class="store-tab-btn" data-store-tab="picks">4. Roll Issue Suggestions</button>
+  <button type="button" class="store-tab-btn" data-store-tab="checks">5. Stock Book &amp; Tally</button>
   <button type="button" class="store-tab-btn" data-store-tab="all">Show All</button>
 </nav>
 
 <!-- UNIFIED CONTROL TOWER TAB 1: LIVE FABRIC + TRIM BALANCE SHEET & AWAITED ETA -->
-<section class="panel ct-panel" id="stores-control-tower-panel" aria-label="Unified Fabric and Trim Inventory Control Tower" style="margin-bottom:18px;">
+<section class="panel ct-panel" id="stores-control-tower-panel" aria-label="Fabric and Trim Store Balance" style="margin-bottom:18px;">
   <div class="section-head">
     <div>
-      <span class="eyebrow">UNIFIED INVENTORY · FABRIC + ALL TRIMS + BUYER-SUPPLIED + ETA</span>
-      <h2>Live Store Balance Sheet (On-Hand · Locked · Free Excess · Awaited)</h2>
+      <span class="eyebrow">FABRIC + TRIMS + BUYER-SUPPLIED + ON ORDER</span>
+      <h2>Store Stock Sheet (In Stock · Locked for OBs · Free Surplus · On Order)</h2>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <button type="button" id="ct-refresh-btn" class="refresh">Refresh Live Ledger</button>
@@ -87,12 +87,12 @@
       <thead>
         <tr>
           <th style="text-align:left;">SKU / Category</th>
-          <th style="text-align:right;">Usable On-Hand</th>
-          <th style="text-align:right;">Hard-Locked</th>
-          <th style="text-align:right;">Soft-Locked</th>
-          <th style="text-align:right;">Free / Excess</th>
-          <th style="text-align:left;">OB Breakdown</th>
-          <th style="text-align:left;">Awaited / ETA</th>
+          <th style="text-align:right;">In Stock</th>
+          <th style="text-align:right;">Locked (Approved OB)</th>
+          <th style="text-align:right;">Reserved (Draft OB)</th>
+          <th style="text-align:right;">Free Surplus</th>
+          <th style="text-align:left;">Allocated to OBs</th>
+          <th style="text-align:left;">On Order (ETA)</th>
           <th style="text-align:left;">Status</th>
           <th>Action</th>
         </tr>

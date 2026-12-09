@@ -126,16 +126,19 @@ type operationBulletinOp struct {
 	WorkstationID         string  `json:"workstation_id,omitempty"`
 	OperationID           string  `json:"operation_id"`
 	Description           string  `json:"description"`
-	Frequency             int     `json:"frequency"`
+	Frequency             int     `json:"frequency,omitempty"`
+	OperatorEffPct        float64 `json:"operator_eff_pct"`
 	ReaderID              string  `json:"reader_id,omitempty"`
 	MachineType           string  `json:"machine_type"`
 	CanonicalMachineClass string  `json:"canonical_machine_class,omitempty"`
-	SkillGrade            string  `json:"skill_grade"`
+	SkillGrade            string  `json:"skill_grade,omitempty"`
 	SAM                   float64 `json:"sam"`
 	NoOfOperators         float64 `json:"no_of_operators"`
 	NoOfWS                float64 `json:"no_of_ws"`
 	TargetPerHr           int     `json:"target_per_hr"`
 	TargetPerDay          int     `json:"target_per_day"`
+	TargetPerHrOverride   *int    `json:"target_per_hr_override,omitempty"`
+	TargetPerDayOverride  *int    `json:"target_per_day_override,omitempty"`
 	CycleTimePerWS        float64 `json:"cycle_time_per_ws"`
 	IsBottleneck          bool    `json:"is_bottleneck,omitempty"`
 	TrackBundleAlone      bool    `json:"track_bundle_alone,omitempty"`
@@ -625,6 +628,16 @@ func computeOperationBulletin(
 		if op.Frequency <= 0 {
 			op.Frequency = 1
 		}
+		if op.OperatorEffPct <= 0 || math.IsNaN(op.OperatorEffPct) || math.IsInf(op.OperatorEffPct, 0) {
+			op.OperatorEffPct = 100.0
+		}
+		if op.OperatorEffPct < 10.0 {
+			op.OperatorEffPct = 10.0
+		}
+		if op.OperatorEffPct > 200.0 {
+			op.OperatorEffPct = 200.0
+		}
+		op.OperatorEffPct = roundTo1(op.OperatorEffPct)
 		op.MachineType = normalizeIEMachineType(op.MachineType)
 		op.CanonicalMachineClass = canonicalMachineClassForIECode(op.MachineType)
 		g := strings.ToUpper(strings.TrimSpace(op.SkillGrade))
@@ -739,14 +752,20 @@ func computeOperationBulletin(
 		} else {
 			op.NoOfOperators = 0
 		}
+		opEffFactor := op.OperatorEffPct / 100.0
+		if opEffFactor <= 0 {
+			opEffFactor = 1.0
+		}
 		if op.SAM > 0 {
-			op.TargetPerHr = int(math.Round(60.0 / op.SAM))
-			op.TargetPerDay = int(math.Round((effShiftMin / op.SAM) * op.NoOfWS))
+			calcHr := int(math.Round((60.0 / op.SAM) * opEffFactor))
+			calcDay := int(math.Round((effShiftMin / op.SAM) * op.NoOfWS * opEffFactor))
+			op.TargetPerHr = calcHr
+			op.TargetPerDay = calcDay
 			if op.NoOfWS > 0 {
-				stationCycle := op.SAM / op.NoOfWS
+				stationCycle := (op.SAM / op.NoOfWS) / opEffFactor
 				if op.WorkstationID != "" {
 					if grp := wsGroups[op.WorkstationID]; grp != nil && grp.count > 1 && grp.ws > 0 {
-						stationCycle = grp.sam / grp.ws
+						stationCycle = (grp.sam / grp.ws) / opEffFactor
 					}
 				}
 				op.CycleTimePerWS = roundTo2(stationCycle)
@@ -759,6 +778,12 @@ func computeOperationBulletin(
 			op.TargetPerHr = 0
 			op.TargetPerDay = peakTarget
 			op.CycleTimePerWS = 0
+		}
+		if op.TargetPerHrOverride != nil && *op.TargetPerHrOverride >= 0 {
+			op.TargetPerHr = *op.TargetPerHrOverride
+		}
+		if op.TargetPerDayOverride != nil && *op.TargetPerDayOverride >= 0 {
+			op.TargetPerDay = *op.TargetPerDayOverride
 		}
 
 		machWSMap[op.MachineType] += op.NoOfWS
@@ -874,16 +899,19 @@ func computeOperationBulletin(
 
 	govWarnings := []string{}
 	if len(shortages) > 0 {
-		govWarnings = append(govWarnings, fmt.Sprintf("Machine capacity shortfall on %d machine class(es): %s", len(shortages), strings.Join(shortages, "; ")))
+		govWarnings = append(govWarnings, fmt.Sprintf("Machine shortage on %d type(s): %s. Suggested fix: Run Auto-Balance in 'Fit Factory Machines' mode, shift work to a standby machine, or move a spare machine from another line.", len(shortages), strings.Join(shortages, "; ")))
 	}
 	if lineBalanceEff > 0 && lineBalanceEff < 75.0 && len(cleaned) >= 4 {
-		govWarnings = append(govWarnings, fmt.Sprintf("Low line balance efficiency (%.1f%% < 75%%): bottleneck %s caps output at %d/day vs %d theoretical — run Auto-Balance.", lineBalanceEff, bottleneckOpID, achievableTarget, peakTarget))
+		govWarnings = append(govWarnings, fmt.Sprintf("Line bottleneck at %s (%s) — balance is %.1f%% and output caps at %d pcs/day vs %d target. Suggested fix: Add +1 operator/machine to %s, swap in a faster operator, or click Auto-Balance Line.", bottleneckOpID, bottleneckDesc, lineBalanceEff, achievableTarget, peakTarget, bottleneckOpID))
+	}
+	if bottleneckIdx >= 0 && cleaned[bottleneckIdx].OperatorEffPct < 80.0 {
+		govWarnings = append(govWarnings, fmt.Sprintf("Bottleneck %s has an operator running at %.0f%% historical efficiency. Suggested fix: Put a faster operator (90%%+) on %s, add a helper to split prep work, or increase seats by +0.5 W/S.", bottleneckOpID, cleaned[bottleneckIdx].OperatorEffPct, bottleneckOpID))
 	}
 	if targetEfficiencyPct >= 95.0 && len(cleaned) > 0 {
-		govWarnings = append(govWarnings, fmt.Sprintf("Target efficiency is %.0f%% (theoretical); typical steady-state sewing floor efficiency is 65–75%%.", targetEfficiencyPct))
+		govWarnings = append(govWarnings, fmt.Sprintf("Line efficiency is set to %.0f%% (theoretical max). Suggested fix: Lower Line Efficiency to 65–75%% for realistic daily sewing targets.", targetEfficiencyPct))
 	}
 	if len(cleaned) >= 6 && checkerWS <= 0 {
-		govWarnings = append(govWarnings, "No QC CHECKER / Validate gate assigned in bulletin — add inline/endline inspection before floor release.")
+		govWarnings = append(govWarnings, "No Quality Checker row in this bulletin. Suggested fix: Add an Endline Quality Check (CHECKER) row before sending to the floor.")
 	}
 
 	summary := operationBulletinSummary{

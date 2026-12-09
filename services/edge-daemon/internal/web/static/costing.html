@@ -83,13 +83,13 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
 <body data-ag-phase="buyer">
   <div style="max-width:1460px;margin:12px auto 0;padding:0 16px;">
     <div class="stage-bar">
-      <div><strong>Costing &amp; Feasibility Control (S1–S5)</strong></div>
+      <div><strong>Costing &amp; Buyer Quote</strong></div>
       <div class="stage-pills" id="stage-pills">
-        <span class="stage-pill active" data-stage="S1">S1 · Register</span>
-        <span class="stage-pill" data-stage="S2">S2 · Cost &amp; Preview</span>
-        <span class="stage-pill" data-stage="S3">S3 · Bottleneck Detail</span>
-        <span class="stage-pill" data-stage="S4">S4 · Approval</span>
-        <span class="stage-pill" data-stage="S5">S5 · Confirm &amp; Freeze</span>
+        <span class="stage-pill active" data-stage="S1">S1 · Saved Quotes</span>
+        <span class="stage-pill" data-stage="S2">S2 · Cost Sheet &amp; Margin</span>
+        <span class="stage-pill" data-stage="S3">S3 · Line Load &amp; Scenarios</span>
+        <span class="stage-pill" data-stage="S4">S4 · Owner Approval</span>
+        <span class="stage-pill" data-stage="S5">S5 · Lock Confirmed Order</span>
       </div>
     </div>
   </div>
@@ -98,7 +98,7 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
     <div>
       <div class="panel-card s1-hide">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h2 style="margin:0;">S2–S5 · Order &amp; Costing Sheet</h2>
+          <h2 style="margin:0;">Order Costing &amp; Quote Sheet</h2>
           <div style="display:flex;gap:8px;align-items:center;">
             <label style="margin:0;font-size:12px;">Active Role:
               <select id="active-role" style="min-height:34px;padding:4px 8px;">
@@ -149,27 +149,27 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
           <label>FX Rate to Base <input id="fx-rate" type="number" step="0.0001" value="1.0000" /></label>
         </div>
         <div class="btn-row">
-          <button id="btn-save-draft" type="button">Save Draft &amp; Recompute Totals (V1–V6)</button>
-          <button id="btn-run-preview" type="button" class="secondary">Run Planning Preview (FR-5–FR-8)</button>
-          <button id="btn-submit" type="button" disabled>Submit for Approval (V7 / D5 Gate)</button>
-          <button id="btn-approve" type="button" class="secondary" disabled>S4 · Approve &amp; Hold Capacity (D2)</button>
-          <button id="btn-confirm" type="button" class="secondary" disabled>S5 · Confirm Order &amp; Freeze Baseline (FR-13)</button>
+          <button id="btn-save-draft" type="button">Save Draft &amp; Calculate FOB</button>
+          <button id="btn-run-preview" type="button" class="secondary">Check Delivery &amp; Line Load</button>
+          <button id="btn-submit" type="button" disabled>Send for Owner Approval</button>
+          <button id="btn-approve" type="button" class="secondary" disabled>Approve Quote &amp; Hold Line Capacity</button>
+          <button id="btn-confirm" type="button" class="secondary" disabled>Confirm Buyer Order &amp; Lock Plan</button>
         </div>
         <p id="status-msg" style="margin-top:10px;font-weight:600;"></p>
       </div>
 
       <div class="panel-card">
         <div class="tab-bar" role="tablist">
-          <button type="button" class="tab-btn active" data-tab="tab-matrix" data-stage-tab="S2">1. Order Matrix (FR-1)</button>
-          <button type="button" class="tab-btn" data-tab="tab-bom" data-stage-tab="S2">2. BOM &amp; Stock Netting (FR-2)</button>
-          <button type="button" class="tab-btn" data-tab="tab-ob" data-stage-tab="S2">3. CM &amp; Pinned OB (FR-3)</button>
-          <button type="button" class="tab-btn" data-tab="tab-other" data-stage-tab="S2">4. Other Costs &amp; Margin (FR-4)</button>
-          <button type="button" class="tab-btn" data-tab="tab-price" data-stage-tab="S2">5. Price Summary (FR-4)</button>
-          <button type="button" class="tab-btn" data-tab="tab-s3" data-stage-tab="S3">5. S3 Bottlenecks &amp; Scenarios (FR-11)</button>
-          <button type="button" class="tab-btn" data-tab="tab-tna" data-stage-tab="S3">6. Sampling TNA (FR-14)</button>
-          <button type="button" class="tab-btn" data-tab="tab-cuttag" data-stage-tab="S3">7. Cut &amp; RFID Tags (FR-9)</button>
-          <button type="button" class="tab-btn" data-tab="tab-carton" data-stage-tab="S3">8. Carton Plan (FR-10)</button>
-          <button type="button" class="tab-btn" data-tab="tab-reg" data-stage-tab="S1">S1 · Costing Register</button>
+          <button type="button" class="tab-btn active" data-tab="tab-matrix" data-stage-tab="S2">1. Size &amp; Color Qty</button>
+          <button type="button" class="tab-btn" data-tab="tab-bom" data-stage-tab="S2">2. Fabric &amp; Trims (BOM)</button>
+          <button type="button" class="tab-btn" data-tab="tab-ob" data-stage-tab="S2">3. Stitching Cost (OB)</button>
+          <button type="button" class="tab-btn" data-tab="tab-other" data-stage-tab="S2">4. Packing &amp; Overheads</button>
+          <button type="button" class="tab-btn" data-tab="tab-price" data-stage-tab="S2">5. FOB Price Summary</button>
+          <button type="button" class="tab-btn" data-tab="tab-s3" data-stage-tab="S3">Line Load &amp; Scenarios</button>
+          <button type="button" class="tab-btn" data-tab="tab-tna" data-stage-tab="S3">Sample Dates (TNA)</button>
+          <button type="button" class="tab-btn" data-tab="tab-cuttag" data-stage-tab="S3">Cutting &amp; Tag Estimate</button>
+          <button type="button" class="tab-btn" data-tab="tab-carton" data-stage-tab="S3">Carton &amp; Box Plan</button>
+          <button type="button" class="tab-btn" data-tab="tab-reg" data-stage-tab="S1">Saved Quotes</button>
         </div>
 
         <div id="tab-matrix" class="tab-pane">
@@ -328,8 +328,8 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
       <div class="panel-card" id="negotiation-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <div>
-            <h3 style="margin:0;">Iterative Negotiation Loop &amp; Quote-to-PO Conversion</h3>
-            <p style="margin:4px 0 0;font-size:12px;color:#475569;">Log back-and-forth factory quotes &amp; buyer counter-offers until convergence, then attach the formal PO to diff terms and promote straight into the official Operation Bulletin.</p>
+            <h3 style="margin:0;">Price Negotiation &amp; Final PO Check</h3>
+            <p style="margin:4px 0 0;font-size:12px;color:#475569;">Track each price quote and buyer counter-offer until both sides agree, then match the final Buyer PO against your agreed quote and open the official Operation Bulletin.</p>
           </div>
           <button type="button" class="secondary" id="btn-refresh-negotiations">↻ Refresh Rounds</button>
         </div>

@@ -23,6 +23,8 @@ type attendanceWorkerRowV64 struct {
 	PrimarySkill      string  `json:"primary_skill"`
 	SecondarySkill    string  `json:"secondary_skill"`
 	SkillGrade        string  `json:"skill_grade"`
+	HistoricalEffPct  float64 `json:"historical_eff_pct"`
+	SampleCount       int     `json:"sample_count"`
 	HourlyRateINR     float64 `json:"hourly_rate_inr"`
 	Status            string  `json:"status"` // PRESENT | LATE | ABSENT | ON_LEAVE | UNMARKED
 	AssignedLineID    string  `json:"assigned_line_id"`
@@ -63,6 +65,7 @@ type stationWorkerTargetV64 struct {
 	IsClubbed        bool    `json:"is_clubbed"`
 	IsBottleneck     bool    `json:"is_bottleneck"`
 	AlertNote        string  `json:"alert_note,omitempty"`
+	SuggestedFix     string  `json:"suggested_fix,omitempty"`
 }
 
 type dailyShiftPlanDocV64 struct {
@@ -118,6 +121,7 @@ func normalizeSkillGradeV64(raw string) string {
 }
 
 func loadAttendanceSnapshotV64(ctx context.Context, tx *sql.Tx, tenant, shiftDate string) ([]attendanceWorkerRowV64, map[string]int, error) {
+	effMap := loadOperatorEfficiencyMapV65(ctx, tx, tenant)
 	rows, err := tx.QueryContext(ctx, `
 		SELECT w.id, w.employee_code, w.name, w.primary_skill, w.secondary_skill, w.skill_grade,
 		       w.hourly_rate_inr, COALESCE(a.status, 'UNMARKED'),
@@ -127,7 +131,7 @@ func loadAttendanceSnapshotV64(ctx context.Context, tx *sql.Tx, tenant, shiftDat
 		LEFT JOIN public.attendance_register a
 		       ON a.tenant_id = w.tenant_id AND a.worker_id = w.id AND a.shift_date = $2::date
 		WHERE w.tenant_id = $1
-		ORDER BY w.skill_grade ASC, w.employee_code ASC, w.name ASC`, tenant, shiftDate)
+		ORDER BY w.employee_code ASC, w.name ASC`, tenant, shiftDate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,6 +149,7 @@ func loadAttendanceSnapshotV64(ctx context.Context, tx *sql.Tx, tenant, shiftDat
 		); err != nil {
 			continue
 		}
+		r.HistoricalEffPct = lookupOperatorEffPctV65(effMap, nonEmptyOr(r.WorkerID, r.EmployeeCode), "ALL")
 		counts["total"]++
 		switch strings.ToUpper(r.Status) {
 		case "PRESENT":
@@ -786,10 +791,11 @@ func (s *EdgeServer) handleFloorDailyPlanV64(w http.ResponseWriter, r *http.Requ
 		OBID                string  `json:"ob_id"`
 		StyleCode           string  `json:"style_code"`
 		PONumber            string  `json:"po_number"`
-		ShiftMinutes        int     `json:"shift_minutes"`
-		TargetEfficiencyPct float64 `json:"target_efficiency_pct"`
-		Deploy              bool    `json:"deploy"`
-		Notes               string  `json:"notes"`
+		ShiftMinutes           int     `json:"shift_minutes"`
+		TargetEfficiencyPct    float64 `json:"target_efficiency_pct"`
+		ManagerTargetDay       int     `json:"manager_target_day"`
+		Deploy                 bool    `json:"deploy"`
+		Notes                  string  `json:"notes"`
 	}
 	if !candidateJSONBody(w, r, 32768, &req) {
 		return
@@ -863,6 +869,28 @@ func (s *EdgeServer) handleFloorDailyPlanV64(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		http.Error(w, "Failed to compute daily plan: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if req.ManagerTargetDay > 0 {
+		// Manager explicitly overrode today's daily line target — honor it and re-normalize hourly slots to match!
+		plan.SituationalLineTargetDay = req.ManagerTargetDay
+		shiftHrs := float64(plan.ShiftMinutes) / 60.0
+		if shiftHrs <= 0 {
+			shiftHrs = 8.0
+		}
+		plan.SituationalLineTargetHr = math.Round((float64(req.ManagerTargetDay)/shiftHrs)*10) / 10
+		if plan.IELineTargetDay > 0 {
+			plan.AttainmentVsIEPct = math.Round((float64(req.ManagerTargetDay)/float64(plan.IELineTargetDay))*1000) / 10
+		}
+		cum := 0
+		for i := range plan.HourlyTargets {
+			if i == len(plan.HourlyTargets)-1 {
+				plan.HourlyTargets[i].TargetPcs = maxInt(0, req.ManagerTargetDay-cum)
+			} else {
+				plan.HourlyTargets[i].TargetPcs = int(math.Round(float64(req.ManagerTargetDay) * (plan.HourlyTargets[i].WeightPct / 100.0)))
+			}
+			cum += plan.HourlyTargets[i].TargetPcs
+			plan.HourlyTargets[i].CumulativePcs = cum
+		}
 	}
 	if strings.TrimSpace(req.Notes) != "" {
 		plan.Notes = strings.TrimSpace(req.Notes)
@@ -1194,50 +1222,56 @@ func computeFiveLevelDailyPlanV64(
 			st.SkillGrade = w.SkillGrade
 			st.AttendanceStatus = w.Status
 			st.AssignedWorkers = 1
+			histEff := w.HistoricalEffPct
+			if histEff <= 0 {
+				histEff = 100.0
+			}
+			profFactor = histEff / 100.0
 			if alreadyLoaded {
 				st.IsClubbed = true
 				hasStaffShortage = true
-				// Operator splitting time across 2 clubbed operations → effective seat share halves
 				effectiveSeats = math.Min(effectiveSeats, 0.55)
-				st.AlertNote = "Clubbed operator sharing workstation due to morning headcount gap"
+				st.AlertNote = "Operator covering 2 stations today due to morning absence"
+				st.SuggestedFix = "Pull a spare operator from another line or shift prep work to a helper."
 			} else if reqSeats > 1 && len(available) < len(ops)+reqSeats-1 {
-				// Fewer total workers than multi-seat demand
 				effectiveSeats = math.Max(1.0, float64(reqSeats)*float64(len(available))/math.Max(1, float64(len(ops))))
 				if effectiveSeats < float64(reqSeats)-0.15 {
 					hasStaffShortage = true
-					st.AlertNote = fmt.Sprintf("Under-staffed multi-seat op (%.1f vs %.1f planned WS)", effectiveSeats, plannedWS)
+					st.AlertNote = fmt.Sprintf("Short-staffed multi-machine step (%.1f vs %.1f planned seats)", effectiveSeats, plannedWS)
+					st.SuggestedFix = "Assign a floater or add 30–45 min overtime on this operation to protect line pace."
 				}
 			}
 			if !isManual && !machineClassMatchesV64(op.MachineType, w.PrimarySkill) {
 				if machineClassMatchesV64(op.MachineType, w.SecondarySkill) {
-					profFactor = 0.85
+					profFactor *= 0.90
 				} else {
-					profFactor = 0.78
+					profFactor *= 0.82
 				}
 			}
 			if strings.EqualFold(w.Status, "LATE") {
 				availShiftMin = math.Max(180, float64(shiftMin)-45)
 				st.AlertNote = "Late arrival (-45m shift window)"
+				st.SuggestedFix = "Have a floater cover the first hour or add 45m make-up time."
 			}
 			workerLoadMin[w.WorkerID] += sam
 		} else {
-			// No workers registered at all — compute clean baseline seats from OB
 			st.OperatorID = fmt.Sprintf("SEAT-%02d", idx+1)
-			st.OperatorName = fmt.Sprintf("Unassigned Seat (%s)", nonEmptyOr(op.SkillGrade, "B"))
-			st.SkillGrade = nonEmptyOr(op.SkillGrade, "B")
+			st.OperatorName = "Open Seat (100% Base)"
+			st.SkillGrade = ""
 			st.AttendanceStatus = "UNMARKED"
 			st.AssignedWorkers = reqSeats
 			if len(workers) > 0 {
 				hasStaffShortage = true
 				effectiveSeats = 0.5
-				st.AlertNote = "No present operator available for seat"
+				st.AlertNote = "No present operator assigned to this step"
+				st.SuggestedFix = "Assign a present floater or combine this step with an adjacent same-machine operation."
 			}
 		}
 
 		if mcStatus == "BREAKDOWN" {
-			// Machine down — fallback manual/standby penalty (50% throughput until repaired or substituted)
 			profFactor *= 0.50
-			st.AlertNote = "Machine class in BREAKDOWN — see Plan Tweaks for substitution"
+			st.AlertNote = "Machine down (BREAKDOWN)"
+			st.SuggestedFix = "Borrow a spare machine from another line or approve the standby method in Suggested Floor Fixes."
 		}
 
 		st.ProficiencyPct = int(math.Round(profFactor * 100))
@@ -1284,6 +1318,9 @@ func computeFiveLevelDailyPlanV64(
 	for i := range stations {
 		if stations[i].OperationCode == bottleneckOp {
 			stations[i].IsBottleneck = true
+			if stations[i].SuggestedFix == "" {
+				stations[i].SuggestedFix = "Slowest step on line: put your fastest operator here, add a helper for prep/trim, or add +1 machine."
+			}
 		}
 		if stations[i].WorkerTargetDay > 0 {
 			stations[i].LoadPct = math.Round((float64(situationalDay)/float64(stations[i].WorkerTargetDay))*1000) / 10

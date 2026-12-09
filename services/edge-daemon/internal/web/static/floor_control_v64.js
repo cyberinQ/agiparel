@@ -40,31 +40,62 @@
       const data = await res.json();
       const c = data.counts || {};
       if ($('fc-att-summary')) {
-        $('fc-att-summary').textContent = `Roster: ${c.total || 0} · Present: ${c.present || 0} · Late: ${c.late || 0} · Absent: ${c.absent || 0} · Leave: ${c.on_leave || 0} · Unmarked: ${c.unmarked || 0} (Present Grades: A=${c.present_A || 0}, B=${c.present_B || 0}, C=${c.present_C || 0})`;
+        $('fc-att-summary').textContent = `Operators: ${c.total || 0} · Present: ${c.present || 0} · Late: ${c.late || 0} · Absent: ${c.absent || 0} · On Leave: ${c.on_leave || 0} · Unmarked: ${c.unmarked || 0}`;
       }
       const tb = $('fc-att-body');
       if (!tb) return;
       const rows = data.workers || [];
       if (!rows.length) {
-        tb.innerHTML = '<tr><td colspan="6" style="color:#64748b;">No workers registered yet. Add operators below or upload Worker Roster in Module 01.</td></tr>';
+        tb.innerHTML = '<tr><td colspan="6" style="color:#64748b;">No operators listed yet. Add operators above or upload your operator list in Module 01.</td></tr>';
         return;
       }
       tb.innerHTML = rows.map(w => {
         const st = w.status || 'UNMARKED';
+        const eff = Number(w.historical_eff_pct || 100);
+        const effCol = eff >= 85 ? '#15803d' : eff >= 70 ? '#b45309' : '#b91c1c';
         const pillBg = st === 'PRESENT' ? '#dcfce7;color:#166534' : st === 'LATE' ? '#fef3c7;color:#92400e' : st === 'ABSENT' ? '#fee2e2;color:#991b1b' : '#f1f5f9;color:#475569';
         return `<tr>
           <td><strong>${esc(w.employee_code)}</strong> · ${esc(w.name)}</td>
           <td>${esc(w.primary_skill)}${w.secondary_skill ? ' / ' + esc(w.secondary_skill) : ''}</td>
-          <td><strong>${esc(w.skill_grade)}</strong></td>
+          <td style="font-weight:800;color:${effCol};" title="New operators start at 100% and adjust as stitched pieces are logged">${eff.toFixed(0)}%</td>
           <td>${esc(w.assigned_line_id || 'LINE-01')}</td>
           <td><span style="padding:3px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${pillBg};">${esc(st)}</span></td>
           <td style="white-space:nowrap;">
             <button type="button" class="secondary fc-att-set" data-wid="${esc(w.worker_id)}" data-st="PRESENT" style="padding:4px 7px;font-size:11px;">Present</button>
             <button type="button" class="secondary fc-att-set" data-wid="${esc(w.worker_id)}" data-st="LATE" style="padding:4px 7px;font-size:11px;">Late</button>
             <button type="button" class="secondary fc-att-set" data-wid="${esc(w.worker_id)}" data-st="ABSENT" style="padding:4px 7px;font-size:11px;color:#b91c1c;">Absent</button>
+            <button type="button" class="secondary fc-log-eff" data-wid="${esc(w.worker_id)}" data-code="${esc(w.employee_code)}" data-name="${esc(w.name)}" data-mc="${esc(w.primary_skill)}" style="padding:4px 7px;font-size:11px;color:#0f766e;" title="Log stitched pieces to update this operator's historical efficiency">Log Output</button>
           </td>
         </tr>`;
       }).join('');
+      tb.querySelectorAll('.fc-log-eff').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const pcs = Number(window.prompt(`Pieces stitched by ${btn.dataset.name} today:`, '420'));
+          if (!Number.isFinite(pcs) || pcs < 0) return;
+          const sam = Number(window.prompt(`Operation SAM (minutes/pc):`, '0.85'));
+          if (!Number.isFinite(sam) || sam <= 0) return;
+          const mins = Number(window.prompt(`Minutes worked:`, '480')) || 480;
+          const r = await fetch('/api/v1/operators/efficiency', {
+            method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              worker_id: btn.dataset.wid,
+              employee_code: btn.dataset.code,
+              operator_name: btn.dataset.name,
+              machine_type: btn.dataset.mc,
+              shift_date: dt,
+              sam_minutes: sam,
+              pieces_completed: Math.round(pcs),
+              minutes_worked: mins,
+              source: 'SUPERVISOR_ENTRY'
+            })
+          });
+          if (r.ok) {
+            const out = await r.json();
+            setStatus(`${btn.dataset.name}: today ${out.shift_eff_pct}% → updated historical efficiency ${out.accumulated_eff_pct}%.`);
+            void loadAttendance();
+          }
+        });
+      });
       tb.querySelectorAll('.fc-att-set').forEach(btn => {
         btn.addEventListener('click', async () => {
           const r = await fetch('/api/v1/floor/attendance', {
@@ -111,7 +142,7 @@
           employee_code: ($('fc-new-w-code')?.value || '').trim(),
           primary_skill: $('fc-new-w-skill')?.value || 'SNLS',
           secondary_skill: ($('fc-new-w-skill2')?.value || '').trim(),
-          skill_grade: $('fc-new-w-grade')?.value || 'B',
+          skill_grade: 'B',
           line_id: $('fc-line-id')?.value || 'LINE-01',
           mark_present: true
         }
@@ -157,10 +188,10 @@
         return `<tr${s.is_bottleneck ? ' style="background:#fff7ed;"' : ''}>
           <td><small style="color:#64748b;">${esc(s.section)}</small><br><strong>${esc(s.operation_code)}</strong> · ${esc(s.operation_desc)}</td>
           <td>${esc(s.machine_type)}<br><small style="color:#64748b;">${esc(s.machine_id)} (${esc(s.machine_status)})</small></td>
-          <td><strong>${esc(s.operator_name)}</strong> (${esc(s.skill_grade)})<br><small style="color:#64748b;">${esc(s.attendance_status)} · ${s.proficiency_pct}% prof</small></td>
+          <td><strong>${esc(s.operator_name)}</strong><br><small style="color:#64748b;">${esc(s.attendance_status)} · ${s.proficiency_pct}% eff.</small></td>
           <td><strong>${s.machine_target_hr}/hr</strong> · ${s.machine_target_day}/day</td>
           <td><strong>${s.worker_target_hr}/hr</strong> · ${s.worker_target_day}/day</td>
-          <td><strong>${Number(s.load_pct || 0).toFixed(0)}%</strong><br>${flags.join(' ')}${s.alert_note ? `<div style="font-size:10px;color:#b45309;margin-top:2px;">${esc(s.alert_note)}</div>` : ''}</td>
+          <td><strong>${Number(s.load_pct || 0).toFixed(0)}%</strong> ${flags.join(' ')}${s.alert_note ? `<div style="font-size:11px;color:#b45309;margin-top:2px;">⚠ ${esc(s.alert_note)}</div>` : ''}${s.suggested_fix ? `<div style="font-size:11px;color:#0f766e;margin-top:2px;"><strong>Suggested fix:</strong> ${esc(s.suggested_fix)}</div>` : ''}</td>
         </tr>`;
       }).join('');
     }
@@ -204,6 +235,7 @@
         ob_id: obId,
         shift_minutes: Number($('fc-shift-min')?.value) || 480,
         target_efficiency_pct: Number($('fc-eff-pct')?.value) || 70,
+        manager_target_day: Number($('fc-mgr-target-day')?.value) || 0,
         deploy: Boolean(deploy)
       })
     });

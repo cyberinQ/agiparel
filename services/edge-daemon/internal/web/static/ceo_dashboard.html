@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Agiparel · Command Tower</title>
+  <title>Agiparel · Factory Owner Dashboard</title>
   <link rel="stylesheet" href="/static/ux_unified.css" />
   <script src="/static/workspace_nav.js" defer></script>
   <style>
@@ -32,11 +32,11 @@
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <h2 style="margin:0;">CEO Command Tower · Live Plant, Finance, OB &amp; Store Control</h2>
-          <p style="margin:4px 0 0;color:#475569;">Live PostgreSQL telemetry across Operation Bulletins, Unified Fabric &amp; Trim Stores, Finance GL Variances, RFID Pool &amp; 3-Layer DPP.</p>
+          <h2 style="margin:0;">Factory Owner Dashboard · Floor, Bulletins, Store &amp; Profit Control</h2>
+          <p style="margin:4px 0 0;color:#475569;">Live factory overview across Operation Bulletins, Fabric &amp; Trims Store, Cost Variances, RFID Tags, Morning Attendance &amp; Daily Output.</p>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" id="ceo-refresh-all" class="mini" style="padding:7px 11px;background:#0f172a;color:#fff;border-color:#0f172a;">↻ Refresh Live Tower</button>
+          <button type="button" id="ceo-refresh-all" class="mini" style="padding:7px 11px;background:#0f172a;color:#fff;border-color:#0f172a;">↻ Refresh Dashboard</button>
           <a href="/api/v1/integrations/erp/orders" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">ERP JSON ↗</a>
           <a href="/api/v1/integrations/finance/ledger" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Finance GL JSON ↗</a>
           <a href="/api/v1/integrations/finance/ledger?format=csv" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Finance CSV ↓</a>
@@ -66,33 +66,33 @@
     <div class="card" id="ceo-tweaks-panel" style="border-color:#99f6e4;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div>
-          <h3 style="margin:0;">⚡ Real-Time Optimization &amp; Plan-Tweak Recommendations</h3>
-          <p style="margin:3px 0 0;color:#475569;font-size:12px;">Live plant disruptions (absenteeism, machine breakdown, vendor delay, bottleneck drift, excess stock) ranked by Profit ($), Efficiency (%), Ship Date &amp; Worker Happiness. 1-click Approve &amp; Deploy applies live changes.</p>
+          <h3 style="margin:0;">⚡ Suggested Floor &amp; Cost Fixes (Approve to Apply)</h3>
+          <p style="margin:3px 0 0;color:#475569;font-size:12px;">Practical fixes for absences, machine breakdowns, supplier delays, line bottlenecks, and surplus fabric — ranked by Profit ($), Efficiency (%), Delivery Date &amp; Worker Impact.</p>
         </div>
         <div style="display:flex;gap:8px;">
-          <button type="button" id="ceo-scan-tweaks" class="mini" style="padding:6px 10px;background:#0f766e;color:#fff;border-color:#0f766e;">↻ Scan Plant &amp; Generate Tweaks</button>
-          <a href="/sewing" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Morning Floor Command ↗</a>
+          <button type="button" id="ceo-scan-tweaks" class="mini" style="padding:6px 10px;background:#0f766e;color:#fff;border-color:#0f766e;">↻ Check Floor &amp; Suggest Fixes</button>
+          <a href="/sewing" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Morning Roll-Call &amp; Targets ↗</a>
         </div>
       </div>
       <table>
         <thead>
           <tr>
-            <th>Trigger &amp; Scope</th>
-            <th>Recommended Plan Tweak &amp; Rationale</th>
-            <th>Profit Δ ($) · Eff Δ · Ship Δ</th>
-            <th>Worker Happiness</th>
-            <th>Executive Action</th>
+            <th>Issue &amp; Line</th>
+            <th>Suggested Fix &amp; Why</th>
+            <th>Profit ($) · Eff · Ship</th>
+            <th>Worker Impact</th>
+            <th>Owner Decision</th>
           </tr>
         </thead>
-        <tbody id="ceo-tweaks-body"><tr><td colspan="5" style="color:#64748b;">Scanning live plant signals…</td></tr></tbody>
+        <tbody id="ceo-tweaks-body"><tr><td colspan="5" style="color:#64748b;">Checking floor for issues…</td></tr></tbody>
       </table>
     </div>
 
     <div class="card" id="ceo-approvals-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div>
-          <h3 style="margin:0;">Executive Approvals · Operation Bulletins (Soft → Hard Lock) &amp; Exceptions / Over-Runs</h3>
-          <p style="margin:3px 0 0;color:#475569;font-size:12px;">Approving an OB atomically promotes its Module 03 Material, Machine &amp; Skill Soft-Locks to Hard-Locks.</p>
+          <h3 style="margin:0;">Approvals Needed · Operation Bulletins &amp; Store Requests</h3>
+          <p style="margin:3px 0 0;color:#475569;font-size:12px;">Approving a bulletin locks its Fabric, Trims, and Machines in the Store so another order cannot take them.</p>
         </div>
         <div style="display:flex;gap:8px;">
           <a href="/operation-bulletin" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Open OB Bulletin ↗</a>
@@ -175,8 +175,8 @@
     <div class="card" id="dpp-three-layer-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <h3 style="margin:0;">3-Layer Daily Production Plan (DPP) · Realism vs Execution</h3>
-          <p style="margin:4px 0 0;color:#475569;font-size:13px;">Layer 1: IE-Default → Layer 2: Factory Head Adjusted (reason code required) → Layer 3: RFID/Floor Actual.</p>
+          <h3 style="margin:0;">Daily Line Target vs. Actual Stitched</h3>
+          <p style="margin:4px 0 0;color:#475569;font-size:13px;">OB Standard Target → Manager Adjusted Target (with reason) → Actual Stitched on Floor.</p>
         </div>
         <button type="button" id="dpp-export" class="mini" style="padding:7px 12px;" disabled>Export DPP Audit CSV ↓</button>
       </div>

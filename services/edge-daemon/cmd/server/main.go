@@ -299,6 +299,7 @@ func main() {
 	mux.HandleFunc("/api/v1/recommendations", server.handleRecommendationsV64)
 	mux.HandleFunc("/api/v1/recommendations/generate", server.handleRecommendationsV64)
 	mux.HandleFunc("/api/v1/recommendations/decide", server.handleRecommendationsV64)
+	mux.HandleFunc("/api/v1/operators/efficiency", server.handleOperatorsEfficiencyV65)
 	mux.HandleFunc("/api/v1/order-intake", server.handleOrderIntake)
 	mux.HandleFunc("/api/v1/order-adjustments", server.handleOrderAdjustmentsV58)
 	mux.HandleFunc("/api/v1/tabular-preview", server.handleTabularPreview)

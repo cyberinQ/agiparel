@@ -13,7 +13,7 @@ func TestRemainingChaptersUseProgressiveWorkerFlow(t *testing.T) {
 		file, phase, chapter string
 		critical             []string
 	}{
-		{"stores.html", "stores", "MODULE 03 · MATERIALS &amp; STORES", []string{"passport-form", "roll-list", "pick-form", "reconciliation-form", "admission-queue", "secure-reservations"}},
+		{"stores.html", "stores", "MODULE 03 · FABRIC &amp; TRIMS STORE", []string{"passport-form", "roll-list", "pick-form", "reconciliation-form", "admission-queue", "secure-reservations"}},
 		{"cutting_view.html", "cutting", "MODULE 04 · CUTTING", []string{"cut-form", "cut-register", "cut-bundles", "spread-form", "cut-release-evidence", "cut-source-facts"}},
 		{"sewing_execution.html", "sewing", "MODULE 05 · SEWING", []string{"lay", "group", "op", "scanButtons", "claim", "complete", "cycles", "feedback"}},
 		{"quality_execution.html", "quality", "MODULE 06 · QUALITY", []string{"serial", "pass", "fail", "repair", "repass", "refail", "finish", "bind", "units"}},

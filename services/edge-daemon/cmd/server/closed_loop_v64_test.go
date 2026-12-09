@@ -106,3 +106,58 @@ func TestFiveLevelDailyPlanMathV64(t *testing.T) {
 		t.Fatal("expected bottleneck station to be marked")
 	}
 }
+
+func TestOperatorEfficiencyModulationV65(t *testing.T) {
+	// Every brand-new operator begins at 100.0%
+	if eff := computeAccumulatedOperatorEffV65(0, 0); eff != 100.0 {
+		t.Fatalf("expected new operator to start at 100.0%%, got %.1f%%", eff)
+	}
+	// After 1 shift (480 min) at 70% pace (336 earned min), efficiency modulates down smoothly from 100% -> 80%
+	eff1 := computeAccumulatedOperatorEffV65(336, 480)
+	if eff1 >= 100.0 || eff1 <= 70.0 {
+		t.Fatalf("expected smooth modulation between 70%% and 100%%, got %.1f%%", eff1)
+	}
+	// After 10 shifts (4800 min) at 70% pace (3360 earned min), converges tightly near ~71.4%
+	eff10 := computeAccumulatedOperatorEffV65(3360, 4800)
+	if eff10 < 70.0 || eff10 > 73.0 {
+		t.Fatalf("expected long-run convergence near 71.4%%, got %.1f%%", eff10)
+	}
+}
+
+func TestOBOperatorEffAndManagerOverridesV65(t *testing.T) {
+	hrOv := 95
+	dayOv := 760
+	ops := []operationBulletinOp{
+		{Section: "Back Section", OperationID: "OP-1", Description: "Welt Pocket", MachineType: "APW", SAM: 1.0, NoOfWS: 1, OperatorEffPct: 75.0},
+		{Section: "Front Section", OperationID: "OP-2", Description: "Zipper Fly", MachineType: "SNLS", SAM: 0.6, NoOfWS: 1, OperatorEffPct: 100.0, TargetPerHrOverride: &hrOv, TargetPerDayOverride: &dayOv},
+		{Section: "Assembly", OperationID: "OP-3", Description: "Side Seam", MachineType: "5T O/L", SAM: 0.5, NoOfWS: 1},
+		{Section: "Assembly", OperationID: "OP-4", Description: "Bottom Hem", MachineType: "BLIND STITCH", SAM: 0.4, NoOfWS: 1},
+	}
+	resOps, sum := computeOperationBulletin(ops, 480, 70, 0, nil)
+	if resOps[0].TargetPerHr != 45 {
+		t.Fatalf("expected OP-1 @ 75%% eff (SAM 1.0) to yield 45/hr, got %d", resOps[0].TargetPerHr)
+	}
+	if resOps[1].TargetPerHr != 95 || resOps[1].TargetPerDay != 760 {
+		t.Fatalf("expected manager overrides (95/hr, 760/day) preserved, got %d/%d", resOps[1].TargetPerHr, resOps[1].TargetPerDay)
+	}
+	if resOps[2].OperatorEffPct != 100.0 {
+		t.Fatalf("expected unset OperatorEffPct to default to 100.0%%, got %.1f%%", resOps[2].OperatorEffPct)
+	}
+	if len(sum.GovernanceWarnings) == 0 {
+		t.Fatal("expected bottleneck/efficiency warning with suggested fix")
+	}
+	for _, w := range sum.GovernanceWarnings {
+		if len(w) < 20 || !containsSubstr(w, "Suggested fix:") {
+			t.Fatalf("every OB warning must include a Suggested fix, got: %q", w)
+		}
+	}
+}
+
+func containsSubstr(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

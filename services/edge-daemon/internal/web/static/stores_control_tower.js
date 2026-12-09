@@ -128,8 +128,16 @@
         for (const r of rows) {
           const tr = document.createElement('tr');
           const obList = (r.ob_allocations || []).map((a) =>
-            `<div style="font-size:11px;"><strong>${esc(a.style_code)}</strong> (${a.lock_tier === 'HARD_LOCK' ? '🔒 HARD' : '🟡 SOFT'}): ${Number(a.remaining_lock_qty || 0).toFixed(1)} ${esc(r.uom)}${a.contended ? ' <span style="color:#b91c1c;font-weight:800;">CONTENDED</span>' : ''}</div>`
-          ).join('') || '<span style="color:#94a3b8;font-size:11px;">Unallocated</span>';
+            `<div style="font-size:11px;"><strong>${esc(a.style_code)}</strong> (${a.lock_tier === 'HARD_LOCK' ? '🔒 Locked' : '🟡 Reserved'}): ${Number(a.remaining_lock_qty || 0).toFixed(1)} ${esc(r.uom)}${a.contended ? ' <span style="color:#b91c1c;font-weight:800;">SHORT</span>' : ''}</div>`
+          ).join('') || '<span style="color:#94a3b8;font-size:11px;">Free stock</span>';
+
+          const fixHint = r.readiness_status === 'SHORTAGE'
+            ? '<div style="font-size:10px;color:#0f766e;margin-top:3px;"><strong>Fix:</strong> Order shortfall from backup supplier, or swap BOM item.</div>'
+            : r.readiness_status === 'LATE_ETA_RISK'
+            ? '<div style="font-size:10px;color:#0f766e;margin-top:3px;"><strong>Fix:</strong> Cut ready color first, or switch to faster backup supplier.</div>'
+            : r.readiness_status === 'SOFT_CONTENDED'
+            ? '<div style="font-size:10px;color:#0f766e;margin-top:3px;"><strong>Fix:</strong> Split stock by ship date or order top-up lot before approving OB.</div>'
+            : '';
 
           const etaList = (r.awaited_orders || []).map((p) =>
             `<div style="font-size:11px;"><strong>${esc(p.supplier_po_no)}</strong> (${esc(p.supplier_name)}): ${Number(p.pending_qty || 0).toFixed(1)} · ETA ${esc(p.eta_date || 'TBD')}</div>`
@@ -148,10 +156,10 @@
             <td style="text-align:right;font-variant-numeric:tabular-nums;"><strong>${Number(r.usable_on_hand_qty || 0).toFixed(2)} ${esc(r.uom)}</strong>${r.quarantined_qty > 0 ? `<div style="font-size:10px;color:#b91c1c;">QC Hold: ${Number(r.quarantined_qty).toFixed(1)}</div>` : ''}${r.remnant_qty > 0 ? `<div style="font-size:10px;color:#92400e;">Remnant: ${Number(r.remnant_qty).toFixed(1)}</div>` : ''}${ownTag}${trackTag}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums;color:#1e3a8a;font-weight:700;">${Number(r.hard_locked_qty || 0).toFixed(2)}</td>
             <td style="text-align:right;font-variant-numeric:tabular-nums;color:#92400e;font-weight:700;">${Number(r.soft_locked_qty || 0).toFixed(2)}</td>
-            <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:800;color:${r.free_excess_qty < 0 ? '#b91c1c' : '#166534'};">${Number(r.free_excess_qty || 0).toFixed(2)}<div style="font-size:10px;font-weight:600;color:#64748b;">After soft: ${Number(r.free_after_soft_qty || 0).toFixed(1)}</div></td>
+            <td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:800;color:${r.free_excess_qty < 0 ? '#b91c1c' : '#166534'};">${Number(r.free_excess_qty || 0).toFixed(2)}<div style="font-size:10px;font-weight:600;color:#64748b;">After reserved: ${Number(r.free_after_soft_qty || 0).toFixed(1)}</div></td>
             <td>${obList}</td>
             <td><strong>${Number(r.awaited_eta_qty || 0).toFixed(1)} ${esc(r.uom)}</strong>${etaList}</td>
-            <td>${statusBadgeHTML(r.readiness_status)}</td>
+            <td>${statusBadgeHTML(r.readiness_status)}${fixHint}</td>
             <td><button type="button" class="secondary ct-prefill-lot" data-sku="${esc(r.sku_code)}" data-uom="${esc(r.uom)}" data-cat="${esc(r.category)}" style="font-size:11px;padding:3px 7px;">+ Lot</button></td>
           `;
           tbody.appendChild(tr);

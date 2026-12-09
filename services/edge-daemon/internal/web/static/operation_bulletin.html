@@ -37,11 +37,11 @@
           <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
         </label>
         <label class="ob-ctrl ob-ctrl-sm">
-          <span>Eff. (%)</span>
+          <span>Line Eff. (%)</span>
           <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
         </label>
         <label class="ob-ctrl ob-ctrl-sm">
-          <span>Target/Day (0=Auto)</span>
+          <span>Manager Target/Day (0=Auto)</span>
           <input id="inp-planned-target" type="number" min="0" step="10" value="0" />
         </label>
       </div>
@@ -49,14 +49,14 @@
       <div class="ob-toolbar-row ob-toolbar-actions">
         <div class="ob-btn-group">
           <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Operation</button>
-          <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Auto-allocate workstations, club compatible under-utilized ops, and lift line balance efficiency">⚡ Auto-Balance Line</button>
-          <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Assign stage-driven NFC/UHF reader IDs and bundle/single-piece/validate flags">Auto-Assign RFID</button>
-          <button type="button" id="btn-import-ch02" class="ob-btn secondary">Import Ch 02 Draft</button>
+          <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators & machines across operations and fix line bottlenecks">⚡ Auto-Balance Line</button>
+          <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and bundle/piece scan steps">Auto-Assign RFID</button>
+          <button type="button" id="btn-import-ch02" class="ob-btn secondary">Import Buyer Order Draft</button>
           <button type="button" id="btn-save-draft" class="ob-btn primary">Save Draft</button>
-          <button type="button" id="btn-mgr-review" class="ob-btn secondary">Mark Manager Reviewed</button>
-          <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (CEO/Approver)</button>
+          <button type="button" id="btn-mgr-review" class="ob-btn secondary">Manager Reviewed</button>
+          <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (Owner / CEO)</button>
           <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>Create Revised Version (vN+1)</button>
-          <button type="button" id="btn-publish-floor" class="ob-btn floor" disabled title="Approve or review bulletin to publish workstation assignments to the sewing floor">Publish to Floor (Assigned OB)</button>
+          <button type="button" id="btn-publish-floor" class="ob-btn floor" disabled title="Send this bulletin's stations, operators, and targets to the sewing floor">Publish to Floor (Assigned OB)</button>
         </div>
         <div class="ob-btn-group">
           <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
@@ -68,11 +68,11 @@
       <div id="ob-balancer-bar" class="ob-balancer-bar no-print">
         <div class="ob-balancer-controls">
           <label class="ob-mini-ctrl">
-            <span>Balance Mode</span>
+            <span>Line Balance Goal</span>
             <select id="sel-balance-mode">
-              <option value="target">PO / Target-Driven</option>
-              <option value="manpower">Optimize Current Headcount</option>
-              <option value="roster">Factory Roster-Safe (Zero Shortages)</option>
+              <option value="target">Hit Order Delivery Date</option>
+              <option value="manpower">Best Balance for Current Staff</option>
+              <option value="roster">Fit Factory Machines (No Shortages)</option>
             </select>
           </label>
           <label class="ob-mini-ctrl">
@@ -214,15 +214,14 @@
                 <th class="col-rfid">W/S ID</th>
                 <th class="col-opid">Op ID</th>
                 <th class="col-desc">Operation Description</th>
-                <th class="col-freq">Freq</th>
+                <th class="col-eff" title="Operator's accumulated historical efficiency for this operation (new operators start at 100%)">Op. Eff. %</th>
                 <th class="col-rfid">Reader ID</th>
                 <th class="col-mc">Machine Type</th>
-                <th class="col-skill">Skill</th>
                 <th class="col-num">SAM</th>
-                <th class="col-num">No. of Ops</th>
+                <th class="col-num">Calc. Ops</th>
                 <th class="col-num">No. of W/S</th>
-                <th class="col-num">Target / Hr</th>
-                <th class="col-num">Target / Day</th>
+                <th class="col-num" title="Editable by manager — type to override calculated hourly target">Target / Hr ✎</th>
+                <th class="col-num" title="Editable by manager — type to override calculated daily target">Target / Day ✎</th>
                 <th class="col-rfid col-trk" title="Bundle Alone">Bundle Alone</th>
                 <th class="col-rfid col-trk" title="Bundle with Bundle">Bundle + Bundle</th>
                 <th class="col-rfid col-trk" title="Single Piece">Single Pc</th>

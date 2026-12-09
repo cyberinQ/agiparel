@@ -248,6 +248,8 @@
       const sam = Math.max(0, round2(Number(raw.sam) || 0));
       const ws = Math.max(0, round2(Number(raw.no_of_ws) > 0 ? Number(raw.no_of_ws) : 1));
       const freq = Math.max(1, Math.round(Number(raw.frequency) || 1));
+      const rawEff = Number(raw.operator_eff_pct);
+      const opEffPct = Number.isFinite(rawEff) && rawEff > 0 ? round1(Math.min(200, Math.max(10, rawEff))) : 100.0;
       const grade = ['A', 'B', 'C'].includes(String(raw.skill_grade || '').toUpperCase())
         ? String(raw.skill_grade).toUpperCase()
         : 'B';
@@ -257,6 +259,8 @@
       else if (mt === 'I-TABLE') { manualSAM += sam; pressWS += ws; }
       else if (mt === 'CHECKER') { manualSAM += sam; checkerWS += ws; }
       else { machineSAM += sam; machineWS += ws; }
+      const thrOv = raw.target_per_hr_override !== undefined && raw.target_per_hr_override !== null && raw.target_per_hr_override !== '' ? Math.max(0, Math.round(Number(raw.target_per_hr_override))) : null;
+      const tdayOv = raw.target_per_day_override !== undefined && raw.target_per_day_override !== null && raw.target_per_day_override !== '' ? Math.max(0, Math.round(Number(raw.target_per_day_override))) : null;
       return {
         ...raw,
         section: sec,
@@ -264,11 +268,14 @@
         operation_id: String(raw.operation_id || `OP-${String(idx + 1).padStart(3, '0')}`).trim(),
         description: String(raw.description || '').trim(),
         frequency: freq,
+        operator_eff_pct: opEffPct,
         machine_type: mt,
         canonical_machine_class: canonicalClassForIE(mt),
         skill_grade: grade,
         sam,
         no_of_ws: ws,
+        target_per_hr_override: thrOv,
+        target_per_day_override: tdayOv,
         operator_id: String(raw.operator_id || '').trim(),
         workstation_id: String(raw.workstation_id || '').trim(),
         reader_id: String(raw.reader_id || '').trim(),
@@ -326,12 +333,15 @@
       } else {
         op.no_of_operators = 0;
       }
+      const opEffFactor = (op.operator_eff_pct || 100) / 100;
       if (op.sam > 0) {
-        op.target_per_hr = Math.round(60 / op.sam);
-        op.target_per_day = Math.round((effShift / op.sam) * op.no_of_ws);
-        let stationCycle = op.no_of_ws > 0 ? (op.sam / op.no_of_ws) : 0;
+        op.calc_target_per_hr = Math.round((60 / op.sam) * opEffFactor);
+        op.calc_target_per_day = Math.round((effShift / op.sam) * op.no_of_ws * opEffFactor);
+        op.target_per_hr = op.target_per_hr_override !== null && op.target_per_hr_override !== undefined ? op.target_per_hr_override : op.calc_target_per_hr;
+        op.target_per_day = op.target_per_day_override !== null && op.target_per_day_override !== undefined ? op.target_per_day_override : op.calc_target_per_day;
+        let stationCycle = op.no_of_ws > 0 ? ((op.sam / op.no_of_ws) / opEffFactor) : 0;
         if (op.workstation_id && wsGroups[op.workstation_id] && wsGroups[op.workstation_id].count > 1 && wsGroups[op.workstation_id].ws > 0) {
-          stationCycle = wsGroups[op.workstation_id].sam / wsGroups[op.workstation_id].ws;
+          stationCycle = (wsGroups[op.workstation_id].sam / wsGroups[op.workstation_id].ws) / opEffFactor;
         }
         op.cycle_time_per_ws = round2(stationCycle);
         if (op.machine_type !== 'CHECKER' && op.no_of_ws > 0 && stationCycle > maxCycle) {
@@ -339,8 +349,10 @@
           bnIdx = idx;
         }
       } else {
-        op.target_per_hr = 0;
-        op.target_per_day = peakTarget;
+        op.calc_target_per_hr = 0;
+        op.calc_target_per_day = peakTarget;
+        op.target_per_hr = op.target_per_hr_override !== null && op.target_per_hr_override !== undefined ? op.target_per_hr_override : 0;
+        op.target_per_day = op.target_per_day_override !== null && op.target_per_day_override !== undefined ? op.target_per_day_override : peakTarget;
         op.cycle_time_per_ws = 0;
       }
 
@@ -411,16 +423,19 @@
 
     const govWarnings = [];
     if (shortages.length) {
-      govWarnings.push(`Machine capacity shortfall on ${shortages.length} machine class(es): ${shortages.join('; ')}`);
+      govWarnings.push(`Machine shortage on ${shortages.length} type(s): ${shortages.join('; ')}. Suggested fix: Balance to fit factory machines, swap to a standby machine, or borrow from another line.`);
     }
     if (balanceEff > 0 && balanceEff < 75 && cleaned.length >= 4) {
-      govWarnings.push(`Low line balance efficiency (${balanceEff.toFixed(1)}% < 75%): bottleneck ${bnOp} caps output at ${achievableTarget}/day vs ${peakTarget} theoretical — run Auto-Balance.`);
+      govWarnings.push(`Line bottleneck at ${bnOp} (${bnDesc}) — line balance is ${balanceEff.toFixed(1)}% and output caps at ${achievableTarget} pcs/day vs ${peakTarget} target. Suggested fix: Add +1 operator/machine to ${bnOp}, assign a faster operator, or click Auto-Balance Line.`);
+    }
+    if (bnIdx >= 0 && cleaned[bnIdx].operator_eff_pct < 80) {
+      govWarnings.push(`Bottleneck ${bnOp} operator is at ${cleaned[bnIdx].operator_eff_pct.toFixed(0)}% historical efficiency. Suggested fix: Move a faster operator (90%+) to ${bnOp}, add a helper to share prep work, or add +0.5 W/S.`);
     }
     if (ePct >= 95 && cleaned.length > 0) {
-      govWarnings.push(`Target efficiency is ${Math.round(ePct)}% (theoretical); typical steady-state sewing floor efficiency is 65–75%.`);
+      govWarnings.push(`Line efficiency is set to ${Math.round(ePct)}% (theoretical max). Suggested fix: Set Line Efficiency to 65–75% for realistic sewing floor targets.`);
     }
     if (cleaned.length >= 6 && checkerWS <= 0) {
-      govWarnings.push('No QC CHECKER / Validate gate assigned in bulletin — add inline/endline inspection before floor release.');
+      govWarnings.push('No Quality Checker row in this bulletin. Suggested fix: Add an Endline Quality Check (CHECKER) row before sending to the floor.');
     }
 
     return {
@@ -661,12 +676,12 @@
       ['Buyer', doc.buyer, 'Ref #', doc.ref_no, 'Size Range', doc.size_range, 'Fabric', doc.fabric].map(esc).join(','),
       ['Total SAM', summary.total_sam.toFixed(2), 'Machine SAM', summary.machine_sam.toFixed(2), 'Manual SAM', summary.manual_sam.toFixed(2), 'Basic Pitch', summary.basic_pitch_time.toFixed(2), 'Achievable Target', summary.achievable_target, 'Peak Target', summary.peak_target, 'Total Manpower', summary.total_manpower].map(esc).join(','),
       '',
-      ['Section', 'Sl #', 'Operator ID', 'W/S ID', 'Op ID', 'Operation Description', 'Freq', 'Reader ID', 'Machine Type', 'Skill', 'SAM', 'No. of Ops', 'No. of W/S', 'Target / Hr', 'Target / Day', 'Bundle Alone', 'Bundle + Bundle', 'Single Pc', 'Validate'].map(esc).join(',')
+      ['Section', 'Sl #', 'Operator ID', 'W/S ID', 'Op ID', 'Operation Description', 'Op. Eff. %', 'Reader ID', 'Machine Type', 'SAM', 'Calc. Ops', 'No. of W/S', 'Target / Hr', 'Target / Day', 'Bundle Alone', 'Bundle + Bundle', 'Single Pc', 'Validate'].map(esc).join(',')
     ];
     for (const op of operations) {
       lines.push([
         op.section, op.sl_no, op.operator_id, op.workstation_id, op.operation_id, op.description,
-        op.frequency, op.reader_id, op.machine_type, op.skill_grade,
+        `${(op.operator_eff_pct || 100).toFixed(0)}%`, op.reader_id, op.machine_type,
         op.sam.toFixed(2), op.no_of_operators.toFixed(1), op.no_of_ws.toFixed(2),
         op.target_per_hr, op.target_per_day,
         op.track_bundle_alone ? 'Y' : '', op.track_bundle_with_bundle ? 'Y' : '',
@@ -770,6 +785,8 @@
     canApprove: false,
     currentActor: '',
     ownedMachines: {},
+    operatorEffMap: {},
+    operatorsList: [],
     rfidSummary: null,
     bulletinsList: [],
     versions: [],
@@ -975,12 +992,12 @@
       }
     }
 
-    // Governance & Feasibility Advisories Banner
+    // Bottleneck & Warning Advisories Banner with 1-Click Manager Fixes
     const advEl = $('ob-advisories-bar');
     if (advEl) {
       const warnings = [...(summary.governance_warnings || [])];
       if (d.prepared_by && d.reviewed_by && d.prepared_by.toLowerCase() === d.reviewed_by.toLowerCase()) {
-        warnings.push(`Separation-of-duties advisory: Prepared By (${d.prepared_by}) and Manager Review (${d.reviewed_by}) are the same account.`);
+        warnings.push(`Same person prepared and reviewed (${d.prepared_by}). Suggested fix: Have a second manager or owner sign off before sending to the floor.`);
       }
       if (!warnings.length) {
         advEl.hidden = true;
@@ -988,7 +1005,73 @@
       } else {
         advEl.hidden = false;
         advEl.className = 'ob-advisories-bar no-print' + (summary.machine_shortage_count > 0 ? ' has-critical' : '');
-        advEl.innerHTML = warnings.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join('');
+        advEl.replaceChildren();
+        for (const w of warnings) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:3px 0;';
+          const txt = document.createElement('span');
+          txt.textContent = '⚠ ' + w;
+          row.appendChild(txt);
+          if (!locked) {
+            const btnWrap = document.createElement('span');
+            btnWrap.style.cssText = 'display:inline-flex;gap:6px;flex-wrap:wrap;';
+            if (/bottleneck/i.test(w) && summary.bottleneck_operation_id) {
+              const b1 = document.createElement('button');
+              b1.type = 'button'; b1.className = 'ob-mini-btn';
+              b1.textContent = `+1 W/S on ${summary.bottleneck_operation_id}`;
+              b1.addEventListener('click', () => {
+                const targetOp = state.doc.operations.find((o) => o.operation_id === summary.bottleneck_operation_id);
+                if (targetOp) { targetOp.no_of_ws = round2((Number(targetOp.no_of_ws) || 1) + 1); renderSheet(); setStatus(`Added +1 workstation on bottleneck ${summary.bottleneck_operation_id}.`, 'ok'); }
+              });
+              const b2 = document.createElement('button');
+              b2.type = 'button'; b2.className = 'ob-mini-btn';
+              b2.textContent = '⚡ Auto-Balance Line';
+              b2.addEventListener('click', () => { $('btn-auto-balance')?.click(); });
+              btnWrap.append(b1, b2);
+            } else if (/Machine shortage/i.test(w)) {
+              const b1 = document.createElement('button');
+              b1.type = 'button'; b1.className = 'ob-mini-btn';
+              b1.textContent = 'Fit Factory Machines';
+              b1.addEventListener('click', () => {
+                if ($('sel-balance-mode')) $('sel-balance-mode').value = 'roster';
+                $('btn-auto-balance')?.click();
+              });
+              btnWrap.appendChild(b1);
+            } else if (/theoretical max/i.test(w)) {
+              const b1 = document.createElement('button');
+              b1.type = 'button'; b1.className = 'ob-mini-btn';
+              b1.textContent = 'Set 70% Line Eff.';
+              b1.addEventListener('click', () => {
+                state.doc.target_efficiency_pct = 70;
+                if ($('inp-eff-pct')) $('inp-eff-pct').value = '70';
+                renderSheet();
+                setStatus('Line efficiency set to realistic 70%.', 'ok');
+              });
+              btnWrap.appendChild(b1);
+            } else if (/Quality Checker/i.test(w)) {
+              const b1 = document.createElement('button');
+              b1.type = 'button'; b1.className = 'ob-mini-btn';
+              b1.textContent = '+ Add Endline QC Checker';
+              b1.addEventListener('click', () => {
+                state.doc.operations.push({
+                  section: 'Quality & Pressing',
+                  operation_id: 'QC-END',
+                  description: 'Endline Quality Check',
+                  operator_eff_pct: 100,
+                  machine_type: 'CHECKER',
+                  sam: 0,
+                  no_of_ws: 1,
+                  track_validate: true
+                });
+                renderSheet();
+                setStatus('Added Endline Quality Check (CHECKER) row.', 'ok');
+              });
+              btnWrap.appendChild(b1);
+            }
+            if (btnWrap.children.length) row.appendChild(btnWrap);
+          }
+          advEl.appendChild(row);
+        }
       }
     }
     syncHeaderPrintMirrors();
@@ -1008,7 +1091,7 @@
 
     if (!secBuckets.size) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="19" style="text-align:center;padding:18px;color:#64748b;">No operations yet. Click <strong>+ Add Operation</strong> or <strong>Import Ch 02 Draft</strong> to start building the Operation Breakdown.</td>`;
+      tr.innerHTML = `<td colspan="18" style="text-align:center;padding:18px;color:#64748b;">No operations yet. Click <strong>+ Add Operation</strong> or <strong>Import Buyer Order Draft</strong> to build the Operation Bulletin.</td>`;
       tbody.appendChild(tr);
     } else {
       for (const [secName, items] of secBuckets.entries()) {
@@ -1016,7 +1099,7 @@
         const secTr = document.createElement('tr');
         secTr.className = 'ob-sec-row';
         const secTd = document.createElement('td');
-        secTd.colSpan = 19;
+        secTd.colSpan = 18;
         secTd.innerHTML = `<div class="ob-sec-flex"><span>${escHtml(secName)}</span><span class="ob-sec-sub">${sr ? `${sr.op_count} ops · SAM ${sr.total_sam.toFixed(2)} · W/S ${sr.total_ws.toFixed(2)}` : ''}</span></div>`;
         secTr.appendChild(secTd);
         tbody.appendChild(secTr);
@@ -1071,7 +1154,27 @@
           slTd.textContent = String(op.sl_no);
           tr.appendChild(slTd);
 
-          mkTextTd(op.operator_id, 'operator_id', 'col-rfid', 'ID', false);
+          // Operator ID (auto-loads operator's historical accumulated efficiency; new operators start at 100%)
+          const opIdCell = document.createElement('td');
+          opIdCell.className = 'col-rfid';
+          if (locked) {
+            opIdCell.textContent = op.operator_id || '';
+          } else {
+            const opInp = document.createElement('input');
+            opInp.value = op.operator_id || '';
+            opInp.placeholder = 'Op ID';
+            opInp.setAttribute('list', 'ob-operator-datalist');
+            opInp.addEventListener('change', () => {
+              const val = opInp.value.trim();
+              state.doc.operations[gIdx].operator_id = val;
+              const histEff = lookupOperatorEff(val, op.operation_id);
+              state.doc.operations[gIdx].operator_eff_pct = histEff;
+              renderSheet();
+            });
+            opIdCell.appendChild(opInp);
+            addPrintSpan(opIdCell, op.operator_id || '');
+          }
+          tr.appendChild(opIdCell);
           mkTextTd(op.workstation_id, 'workstation_id', 'col-rfid', 'W/S', true);
           mkTextTd(op.operation_id, 'operation_id', 'col-opid ob-bold', 'OP', false);
 
@@ -1095,6 +1198,7 @@
             const bn = document.createElement('span');
             bn.className = 'ob-bn-chip';
             bn.textContent = 'BOTTLENECK';
+            bn.title = 'Slowest step on the line — add +1 W/S, move a faster operator here, or run Auto-Balance';
             descTd.appendChild(bn);
           }
           if (op.notes && (op.machine_type === 'CHECKER' || op.notes.startsWith('CTQ:'))) {
@@ -1105,23 +1209,30 @@
           }
           tr.appendChild(descTd);
 
-          // Frequency
-          const freqTd = document.createElement('td');
-          freqTd.className = 'ob-num';
+          // Operator Historical Efficiency % (replaces Freq; new operators begin at 100%)
+          const effTd = document.createElement('td');
+          effTd.className = 'ob-num col-eff';
+          const effVal = Number(op.operator_eff_pct || 100);
+          effTd.title = op.operator_id
+            ? `Historical efficiency for ${op.operator_id} (new operators start at 100% and adjust from stitched history)`
+            : 'Default 100% for new/unassigned operator — edit anytime';
           if (locked) {
-            freqTd.textContent = String(op.frequency);
+            effTd.textContent = `${effVal.toFixed(0)}%`;
           } else {
             const inp = document.createElement('input');
-            inp.type = 'number'; inp.min = '1'; inp.step = '1'; inp.value = String(op.frequency);
-            inp.style.width = '46px';
+            inp.type = 'number'; inp.min = '10'; inp.max = '200'; inp.step = '1';
+            inp.value = String(Math.round(effVal));
+            inp.style.width = '54px';
+            if (effVal < 80) inp.style.borderColor = '#d97706';
             inp.addEventListener('change', () => {
-              state.doc.operations[gIdx].frequency = Math.max(1, Math.round(Number(inp.value) || 1));
+              const v = Math.min(200, Math.max(10, Number(inp.value) || 100));
+              state.doc.operations[gIdx].operator_eff_pct = v;
               renderSheet();
             });
-            freqTd.appendChild(inp);
-            addPrintSpan(freqTd, String(op.frequency));
+            effTd.appendChild(inp);
+            addPrintSpan(effTd, `${Math.round(effVal)}%`);
           }
-          tr.appendChild(freqTd);
+          tr.appendChild(effTd);
 
           // Reader ID + live RFID WIP badge when tags are scanned at this operation
           const rdrTd = document.createElement('td');
@@ -1184,30 +1295,7 @@
           }
           tr.appendChild(mcTd);
 
-          // Skill Grade
-          const skTd = document.createElement('td');
-          skTd.className = 'col-skill';
-          if (locked) {
-            skTd.style.textAlign = 'center';
-            skTd.textContent = op.skill_grade;
-          } else {
-            const sel = document.createElement('select');
-            for (const g of ['A', 'B', 'C']) {
-              const o = document.createElement('option');
-              o.value = g; o.textContent = g;
-              if (g === op.skill_grade) o.selected = true;
-              sel.appendChild(o);
-            }
-            sel.addEventListener('change', () => {
-              state.doc.operations[gIdx].skill_grade = sel.value;
-              renderSheet();
-            });
-            skTd.appendChild(sel);
-            addPrintSpan(skTd, op.skill_grade);
-          }
-          tr.appendChild(skTd);
-
-          // SAM
+          // SAM (Skill A/B/C column intentionally removed — Op. Eff. % governs performance)
           const samTd = document.createElement('td');
           samTd.className = 'ob-num ob-bold';
           if (locked) {
@@ -1247,15 +1335,82 @@
           }
           tr.appendChild(wsTd);
 
-          // Target / Hr & Target / Day
+          // Manager-Editable Target / Hr & Target / Day (override any calculated target!)
+          const shiftHrs = Math.max(1, (Number(d.shift_minutes) || 480) / 60);
           const thrTd = document.createElement('td');
           thrTd.className = 'ob-num';
-          thrTd.textContent = op.target_per_hr > 0 ? op.target_per_hr.toLocaleString() : '0';
+          const hrOverridden = op.target_per_hr_override !== null && op.target_per_hr_override !== undefined;
+          if (locked) {
+            thrTd.textContent = op.target_per_hr > 0 ? op.target_per_hr.toLocaleString() : '0';
+          } else {
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+            const inp = document.createElement('input');
+            inp.type = 'number'; inp.min = '0'; inp.step = '1';
+            inp.value = String(op.target_per_hr || 0);
+            inp.style.width = '58px';
+            if (hrOverridden) { inp.style.background = '#fef3c7'; inp.style.borderColor = '#d97706'; inp.title = `Manager override (auto was ${op.calc_target_per_hr || 0}/hr)`; }
+            else { inp.title = 'Click to override hourly target'; }
+            inp.addEventListener('change', () => {
+              const v = Math.max(0, Math.round(Number(inp.value) || 0));
+              state.doc.operations[gIdx].target_per_hr_override = v;
+              state.doc.operations[gIdx].target_per_day_override = Math.round(v * shiftHrs);
+              renderSheet();
+            });
+            wrap.appendChild(inp);
+            if (hrOverridden) {
+              const rst = document.createElement('button');
+              rst.type = 'button'; rst.className = 'ob-mini-btn no-print'; rst.textContent = '↺';
+              rst.title = 'Reset to calculated target';
+              rst.style.padding = '1px 4px';
+              rst.addEventListener('click', () => {
+                delete state.doc.operations[gIdx].target_per_hr_override;
+                delete state.doc.operations[gIdx].target_per_day_override;
+                renderSheet();
+              });
+              wrap.appendChild(rst);
+            }
+            thrTd.appendChild(wrap);
+            addPrintSpan(thrTd, op.target_per_hr > 0 ? op.target_per_hr.toLocaleString() : '0');
+          }
           tr.appendChild(thrTd);
 
           const tdayTd = document.createElement('td');
           tdayTd.className = 'ob-num';
-          tdayTd.textContent = op.target_per_day > 0 ? op.target_per_day.toLocaleString() : '0';
+          const dayOverridden = op.target_per_day_override !== null && op.target_per_day_override !== undefined;
+          if (locked) {
+            tdayTd.textContent = op.target_per_day > 0 ? op.target_per_day.toLocaleString() : '0';
+          } else {
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+            const inp = document.createElement('input');
+            inp.type = 'number'; inp.min = '0'; inp.step = '5';
+            inp.value = String(op.target_per_day || 0);
+            inp.style.width = '64px';
+            if (dayOverridden) { inp.style.background = '#fef3c7'; inp.style.borderColor = '#d97706'; inp.title = `Manager override (auto was ${op.calc_target_per_day || 0}/day)`; }
+            else { inp.title = 'Click to override daily target'; }
+            inp.addEventListener('change', () => {
+              const v = Math.max(0, Math.round(Number(inp.value) || 0));
+              state.doc.operations[gIdx].target_per_day_override = v;
+              state.doc.operations[gIdx].target_per_hr_override = Math.round(v / shiftHrs);
+              renderSheet();
+            });
+            wrap.appendChild(inp);
+            if (dayOverridden) {
+              const rst = document.createElement('button');
+              rst.type = 'button'; rst.className = 'ob-mini-btn no-print'; rst.textContent = '↺';
+              rst.title = 'Reset to calculated target';
+              rst.style.padding = '1px 4px';
+              rst.addEventListener('click', () => {
+                delete state.doc.operations[gIdx].target_per_hr_override;
+                delete state.doc.operations[gIdx].target_per_day_override;
+                renderSheet();
+              });
+              wrap.appendChild(rst);
+            }
+            tdayTd.appendChild(wrap);
+            addPrintSpan(tdayTd, op.target_per_day > 0 ? op.target_per_day.toLocaleString() : '0');
+          }
           tr.appendChild(tdayTd);
 
           // 4 RFID Tracking Flags
@@ -1345,7 +1500,7 @@
       }
     }
 
-    // Operations Footer Totals
+    // Operations Footer Totals (18 columns: Freq replaced by Op. Eff. %, Skill removed)
     const tfoot = $('ob-ops-tfoot');
     tfoot.replaceChildren();
     const ftr = document.createElement('tr');
@@ -1355,10 +1510,9 @@
       <td class="col-rfid"></td>
       <td class="col-opid">TOTAL</td>
       <td class="col-desc">${operations.length} Operations</td>
-      <td class="col-freq"></td>
+      <td class="col-eff"></td>
       <td class="col-rfid"></td>
       <td class="col-mc"></td>
-      <td class="col-skill"></td>
       <td class="ob-num">${summary.total_sam.toFixed(2)}</td>
       <td class="ob-num">${summary.total_calc_operators.toFixed(2)}</td>
       <td class="ob-num">${summary.total_ws_total.toFixed(2)}</td>
@@ -1955,9 +2109,43 @@
     });
   }
 
+  function lookupOperatorEff(operatorID, operationID) {
+    const key = String(operatorID || '').trim().toUpperCase();
+    if (!key) return 100;
+    const byOp = state.operatorEffMap && state.operatorEffMap[key];
+    if (!byOp) return 100;
+    const opK = String(operationID || '').trim().toUpperCase();
+    if (opK && Number(byOp[opK]) > 0) return Number(byOp[opK]);
+    if (Number(byOp.ALL) > 0) return Number(byOp.ALL);
+    return 100;
+  }
+
+  async function loadOperatorEfficiencies() {
+    try {
+      const res = await fetch('/api/v1/operators/efficiency', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      state.operatorEffMap = data.lookup_map || {};
+      state.operatorsList = data.operators || [];
+      let dl = document.getElementById('ob-operator-datalist');
+      if (!dl) {
+        dl = document.createElement('datalist');
+        dl.id = 'ob-operator-datalist';
+        document.body.appendChild(dl);
+      }
+      dl.replaceChildren();
+      for (const op of state.operatorsList) {
+        const opt = document.createElement('option');
+        opt.value = op.employee_code || op.worker_id;
+        opt.label = `${op.operator_name} (${Number(op.current_eff_pct || 100).toFixed(0)}% eff · ${op.sample_count || 0} shifts)`;
+        dl.appendChild(opt);
+      }
+    } catch {}
+  }
+
   async function init() {
     bindEvents();
-    await refreshBulletinsList();
+    await Promise.all([refreshBulletinsList(), loadOperatorEfficiencies()]);
 
     const params = new URLSearchParams(window.location.search);
     const id = params.get('id') || '';

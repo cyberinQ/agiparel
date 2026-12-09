@@ -11,7 +11,7 @@ import (
 func TestChapterThreeFourShareHomeVisualContract(t *testing.T) {
 	for _, sample := range []struct{ page, chapter, phase, color string }{
 		{"material_planning", "MODULE 03 · LEGACY EXCEL SANDBOX", "material", "#7759B2"},
-		{"stores", "MODULE 03 · MATERIALS &amp; STORES", "stores", "#A87A25"},
+		{"stores", "MODULE 03 · FABRIC &amp; TRIMS STORE", "stores", "#A87A25"},
 	} {
 		t.Run(sample.page, func(t *testing.T) {
 			body, err := staticFS.ReadFile("static/" + sample.page + ".html")
