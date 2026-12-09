@@ -80,6 +80,9 @@ function applyCostVisibility(){
  document.querySelectorAll('a[href^="/costing"], a[href="/ceo"], a[href="/static/costing.html"]').forEach(a=>{
   a.hidden=!canViewCosts;
   a.style.display=canViewCosts?'':'none';
+  if(a.previousElementSibling && a.previousElementSibling.textContent?.trim()==='→'){
+   a.previousElementSibling.style.display=canViewCosts?'':'none';
+  }
  });
 }
 let workDraftTimer=null;
@@ -1032,7 +1035,7 @@ function renderReconciliationCard(){
  box.replaceChildren();
  const blockers=reconciliationFlags.filter(f=>f.severity==='BLOCKER').length;
  const warns=reconciliationFlags.filter(f=>f.severity==='WARN').length;
- const cardTitle=isRfqMode()
+ const cardTitle=isRFQMode()
   ?`Tech Pack Missing Info & Spec Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`
   :`PO vs. Tech Pack Reconciliation & Missing Info Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`;
  elt('summary','',cardTitle,box);
