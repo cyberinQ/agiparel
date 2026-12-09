@@ -3,16 +3,15 @@
 (function () {
   'use strict';
 
+  // Universal garment-agnostic stages (never hardcode trouser/shirt-only parts like Waistband or Collar).
+  // Any garment-specific sections come dynamically from the operations in THIS bulletin or user custom sections.
   const STANDARD_SECTIONS = [
-    'Prep & Fusing',
-    'Back Section',
-    'Front Section',
-    'Collar & Cuff',
-    'Sleeve Section',
-    'Pocket Section',
-    'Waist Band Section',
+    'Prep',
+    'Front',
+    'Back',
+    'Sub-Assembly',
     'Assembly',
-    'Quality & Pressing',
+    'Pressing & QC',
     'Finishing & Packing'
   ];
 
@@ -817,11 +816,32 @@
     }
   };
 
+  let toastTimer = null;
+  function showToast(msg, cls) {
+    const t = $('ob-toast');
+    if (!t || !msg) return;
+    t.textContent = msg;
+    t.className = 'ob-toast no-print' + (cls ? ' ' + cls : '');
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 5500);
+  }
+
+  function flashTable() {
+    const tbl = $('ob-ops-table');
+    if (!tbl) return;
+    tbl.classList.remove('ob-table-flash');
+    void tbl.offsetWidth;
+    tbl.classList.add('ob-table-flash');
+  }
+
   function setStatus(msg, cls) {
     const el = $('ob-status-banner');
-    if (!el) return;
-    el.className = 'ob-status' + (cls ? ' ' + cls : '');
-    el.textContent = msg || '';
+    if (el) {
+      el.className = 'ob-status' + (cls ? ' ' + cls : '');
+      el.textContent = msg || '';
+    }
+    if (cls === 'ok' || cls === 'err') showToast(msg, cls);
   }
 
   function isLocked() {
@@ -896,17 +916,49 @@
     const host = $('ob-section-filters');
     if (!host) return;
     host.replaceChildren();
+    const totalOps = state.doc.operations.length;
+    const selectSection = (val, label) => {
+      state.sectionFilter = val;
+      renderSheet();
+      flashTable();
+      const secEl = $('ob-ops-section');
+      if (secEl && typeof secEl.scrollIntoView === 'function') {
+        secEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      showToast(val === 'ALL' ? `Showing all ${totalOps} operations.` : `Filtered table to ${label}.`, 'ok');
+    };
     const mkPill = (val, label) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'ob-filter-pill' + (state.sectionFilter === val ? ' active' : '');
+      b.setAttribute('aria-pressed', state.sectionFilter === val ? 'true' : 'false');
       b.textContent = label;
-      b.addEventListener('click', () => { state.sectionFilter = val; renderSheet(); });
+      b.addEventListener('click', () => selectSection(val, label));
       host.appendChild(b);
     };
-    mkPill('ALL', `All Sections (${state.doc.operations.length})`);
+    mkPill('ALL', `All Sections (${totalOps})`);
+    // Only show sections that actually exist in THIS garment's bulletin (never hardcoded trouser/shirt parts!)
     for (const s of sectionSummary) {
       mkPill(s.section, `${s.section} (${s.op_count})`);
+    }
+    const banner = $('ob-section-active-banner');
+    if (banner) {
+      if (state.sectionFilter === 'ALL') {
+        banner.hidden = true;
+        banner.replaceChildren();
+      } else {
+        const cur = sectionSummary.find((x) => x.section === state.sectionFilter);
+        banner.hidden = false;
+        banner.replaceChildren();
+        banner.appendChild(document.createTextNode(`Showing: ${state.sectionFilter} (${cur ? cur.op_count : 0} of ${totalOps} ops) `));
+        const clr = document.createElement('button');
+        clr.type = 'button';
+        clr.className = 'ob-mini-btn';
+        clr.style.marginLeft = '6px';
+        clr.textContent = 'Show All';
+        clr.addEventListener('click', () => selectSection('ALL', 'All Sections'));
+        banner.appendChild(clr);
+      }
     }
   }
 
@@ -1026,7 +1078,7 @@
               const b2 = document.createElement('button');
               b2.type = 'button'; b2.className = 'ob-mini-btn';
               b2.textContent = '⚡ Auto-Balance Line';
-              b2.addEventListener('click', () => { $('btn-auto-balance')?.click(); });
+              b2.addEventListener('click', () => { void runAutoBalance(); });
               btnWrap.append(b1, b2);
             } else if (/Machine shortage/i.test(w)) {
               const b1 = document.createElement('button');
@@ -1034,7 +1086,7 @@
               b1.textContent = 'Fit Factory Machines';
               b1.addEventListener('click', () => {
                 if ($('sel-balance-mode')) $('sel-balance-mode').value = 'roster';
-                $('btn-auto-balance')?.click();
+                void runAutoBalance('roster');
               });
               btnWrap.appendChild(b1);
             } else if (/theoretical max/i.test(w)) {
@@ -1045,6 +1097,7 @@
                 state.doc.target_efficiency_pct = 70;
                 if ($('inp-eff-pct')) $('inp-eff-pct').value = '70';
                 renderSheet();
+                flashTable();
                 setStatus('Line efficiency set to realistic 70%.', 'ok');
               });
               btnWrap.appendChild(b1);
@@ -1054,7 +1107,7 @@
               b1.textContent = '+ Add Endline QC Checker';
               b1.addEventListener('click', () => {
                 state.doc.operations.push({
-                  section: 'Quality & Pressing',
+                  section: 'Pressing & QC',
                   operation_id: 'QC-END',
                   description: 'Endline Quality Check',
                   operator_eff_pct: 100,
@@ -1063,7 +1116,9 @@
                   no_of_ws: 1,
                   track_validate: true
                 });
+                state.sectionFilter = 'ALL';
                 renderSheet();
+                flashTable();
                 setStatus('Added Endline Quality Check (CHECKER) row.', 'ok');
               });
               btnWrap.appendChild(b1);
@@ -1447,17 +1502,32 @@
           actWrap.className = 'ob-row-acts';
 
           const secSel = document.createElement('select');
-          secSel.title = 'Move to section';
+          secSel.title = 'Move to section (or add custom section)';
           secSel.disabled = locked;
-          secSel.style.width = '88px';
-          const secOpts = STANDARD_SECTIONS.includes(op.section) ? STANDARD_SECTIONS : [op.section, ...STANDARD_SECTIONS];
+          secSel.style.width = '98px';
+          const docSections = Array.from(new Set(state.doc.operations.map((x) => x.section).filter(Boolean)));
+          const secOpts = Array.from(new Set([...docSections, ...STANDARD_SECTIONS]));
           for (const sn of secOpts) {
             const o = document.createElement('option');
             o.value = sn; o.textContent = sn.replace(' Section', '');
             if (sn === op.section) o.selected = true;
             secSel.appendChild(o);
           }
+          const customOpt = document.createElement('option');
+          customOpt.value = '__CUSTOM__';
+          customOpt.textContent = '+ Custom section…';
+          secSel.appendChild(customOpt);
           secSel.addEventListener('change', () => {
+            if (secSel.value === '__CUSTOM__') {
+              const custom = (window.prompt('Enter section name for this garment (e.g., Neck Rib, Sleeve, Collar, Hemming):', op.section) || '').trim();
+              if (custom) {
+                state.doc.operations[gIdx].section = custom;
+                renderSheet();
+              } else {
+                secSel.value = op.section;
+              }
+              return;
+            }
             state.doc.operations[gIdx].section = secSel.value;
             renderSheet();
           });
@@ -1944,6 +2014,57 @@
     }
   }
 
+  async function runAutoBalance(modeOverride) {
+    if (!state.doc.operations.length) {
+      setStatus('Add or import operations before balancing the line.', 'err');
+      return;
+    }
+    const mode = modeOverride || $('sel-balance-mode')?.value || 'target';
+    if ($('sel-balance-mode') && modeOverride) $('sel-balance-mode').value = modeOverride;
+    const beforeShortages = computeBulletin(state.doc.operations, state.doc.shift_minutes, state.doc.target_efficiency_pct, 0, state.ownedMachines).summary.machine_shortage_count || 0;
+    const payload = {
+      operations: state.doc.operations,
+      shift_minutes: state.doc.shift_minutes || 480,
+      target_efficiency_pct: state.doc.target_efficiency_pct || 70,
+      mode,
+      desired_daily_output: state.doc.planned_target_per_day || 0,
+      order_qty: Number($('inp-order-qty')?.value) || 0,
+      available_days: Number($('inp-avail-days')?.value) || 0,
+      line_count: Number($('inp-line-count')?.value) || 1,
+      minute_cost: Number($('inp-minute-cost')?.value) || 0,
+      fob_price: Number($('inp-fob-price')?.value) || 0,
+      enable_clubbing: $('chk-enable-clubbing') ? $('chk-enable-clubbing').checked : true,
+      auto_assign_rfid: true
+    };
+    setStatus(mode === 'roster' ? 'Fitting operations to owned factory machines…' : 'Balancing sewing line…');
+    let report = null;
+    try {
+      const res = await fetch('/api/v1/operation-bulletin/balance', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) report = await res.json();
+    } catch {}
+    if (!report) {
+      report = autoBalanceOperations(state.doc.operations, payload, state.ownedMachines);
+    }
+    state.doc.operations = report.operations || state.doc.operations;
+    state.sectionFilter = 'ALL';
+    renderSheet();
+    flashTable();
+    const afterShortages = report.summary?.machine_shortage_count ?? 0;
+    const subNote = report.substituted_count > 0
+      ? ` · Routed ${report.substituted_count} op(s) to owned machines (${(report.substitutions || []).join(', ')})`
+      : '';
+    const shortNote = mode === 'roster' ? ` · Machine shortages: ${beforeShortages} → ${afterShortages}` : '';
+    setStatus(
+      `✓ Line Balanced (${mode === 'roster' ? 'Fitted to Factory Machines' : mode})${subNote}${shortNote} · Balance: ${Number(report.before_balance_eff_pct || 0).toFixed(1)}% → ${Number(report.after_balance_eff_pct || 0).toFixed(1)}% · Target: ${report.before_achievable_target || 0} → ${report.after_achievable_target || 0} pcs/day. Click Save Draft to keep.`,
+      'ok'
+    );
+  }
+
   function bindEvents() {
     const today = new Date();
     const isoDay = (d) => d.toISOString().slice(0, 10);
@@ -1969,46 +2090,7 @@
     });
 
     if ($('btn-auto-balance')) {
-      $('btn-auto-balance').addEventListener('click', async () => {
-        if (!state.doc.operations.length) {
-          setStatus('Add or import operations before running Auto-Balance.', 'err');
-          return;
-        }
-        const payload = {
-          operations: state.doc.operations,
-          shift_minutes: state.doc.shift_minutes || 480,
-          target_efficiency_pct: state.doc.target_efficiency_pct || 70,
-          mode: $('sel-balance-mode')?.value || 'target',
-          desired_daily_output: state.doc.planned_target_per_day || 0,
-          order_qty: Number($('inp-order-qty')?.value) || 0,
-          available_days: Number($('inp-avail-days')?.value) || 0,
-          line_count: Number($('inp-line-count')?.value) || 1,
-          minute_cost: Number($('inp-minute-cost')?.value) || 0,
-          fob_price: Number($('inp-fob-price')?.value) || 0,
-          enable_clubbing: $('chk-enable-clubbing') ? $('chk-enable-clubbing').checked : true,
-          auto_assign_rfid: true
-        };
-        setStatus('Running IE Auto-Balancer & Workstation Clubbing solver…');
-        let report = null;
-        try {
-          const res = await fetch('/api/v1/operation-bulletin/balance', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) report = await res.json();
-        } catch {}
-        if (!report) {
-          report = autoBalanceOperations(state.doc.operations, payload, state.ownedMachines);
-        }
-        state.doc.operations = report.operations || state.doc.operations;
-        renderSheet();
-        setStatus(
-          `Balanced (${report.mode}) · Balance Eff: ${Number(report.before_balance_eff_pct || 0).toFixed(1)}% → ${Number(report.after_balance_eff_pct || 0).toFixed(1)}% · Achievable Target: ${report.before_achievable_target || 0} → ${report.after_achievable_target || 0}/day · ${report.clubbed_workstations || 0} clubbed station(s). Click Save Draft to persist.`,
-          'ok'
-        );
-      });
+      $('btn-auto-balance').addEventListener('click', () => { void runAutoBalance(); });
     }
 
     if ($('btn-auto-rfid')) {
@@ -2054,16 +2136,19 @@
         section: sec,
         operation_id: `OP-${String(n).padStart(3, '0')}`,
         description: 'New Operation',
-        frequency: 1,
+        operator_eff_pct: 100,
         reader_id: sec === 'Assembly' ? `UHF-${n}` : `NFC-${n}`,
         machine_type: 'SNLS',
-        skill_grade: 'B',
         sam: 0.50,
         no_of_ws: 1.0,
         track_bundle_alone: sec !== 'Assembly',
         track_single_pc: sec === 'Assembly'
       });
       renderSheet();
+      flashTable();
+      const rows = $('ob-ops-tbody')?.querySelectorAll('tr');
+      if (rows && rows.length) rows[rows.length - 1].scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showToast(`Added OP-${String(n).padStart(3, '0')} to ${sec}.`, 'ok');
     });
 
     $('btn-import-ch02').addEventListener('click', () => {

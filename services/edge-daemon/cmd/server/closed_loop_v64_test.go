@@ -153,6 +153,32 @@ func TestOBOperatorEffAndManagerOverridesV65(t *testing.T) {
 	}
 }
 
+func TestFitFactoryMachinesEliminatesShortagesV65(t *testing.T) {
+	// Factory only owns 5 SNLS and 2 4T O/L — zero APW, zero 3T O/L, zero BLIND STITCH
+	owned := map[string]int{
+		"SINGLE_NEEDLE_LOCKSTITCH": 5,
+		"OVERLOCK_4_THREAD":        2,
+	}
+	ops := []operationBulletinOp{
+		{Section: "Back", OperationID: "B1", Description: "Welt Pocket", MachineType: "APW", SAM: 1.2, NoOfWS: 2},
+		{Section: "Front", OperationID: "F1", Description: "Serging", MachineType: "3T O/L", SAM: 0.6, NoOfWS: 2},
+		{Section: "Assembly", OperationID: "A1", Description: "Side Join", MachineType: "SNLS", SAM: 1.5, NoOfWS: 4},
+		{Section: "Assembly", OperationID: "A2", Description: "Bottom Hem", MachineType: "BLIND STITCH", SAM: 0.7, NoOfWS: 1},
+	}
+	rep := autoBalanceOperationBulletin(obBalanceRequest{
+		Operations:          ops,
+		ShiftMinutes:        480,
+		TargetEfficiencyPct: 70,
+		Mode:                "roster",
+	}, owned)
+	if rep.SubstitutedCount < 3 {
+		t.Fatalf("expected >= 3 unowned specialty machine substitutions, got %d (%v)", rep.SubstitutedCount, rep.Substitutions)
+	}
+	if rep.Summary.MachineShortageCount != 0 {
+		t.Fatalf("expected 0 machine shortages after Fit Factory Machines, got %d: %v", rep.Summary.MachineShortageCount, rep.Summary.MachineShortages)
+	}
+}
+
 func containsSubstr(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

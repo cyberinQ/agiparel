@@ -113,7 +113,6 @@
       </div>
 
       <div class="ob-toolbar-row ob-filter-row">
-        <div id="ob-section-filters" class="ob-filter-pills" role="group" aria-label="Filter by section"></div>
         <label class="ob-inline-check">
           <input id="chk-active-machines" type="checkbox" />
           <span>Machinery table: active types only</span>
@@ -204,7 +203,12 @@
       </section>
 
       <!-- Section-Grouped Operations Breakdown Table -->
-      <section class="ob-ops-section" aria-label="Operations table">
+      <section class="ob-ops-section" id="ob-ops-section" aria-label="Operations table">
+        <div class="ob-ops-filter-bar no-print">
+          <span class="ob-filter-label">Filter by Section:</span>
+          <div id="ob-section-filters" class="ob-filter-pills" role="group" aria-label="Filter operations by section"></div>
+          <span id="ob-section-active-banner" class="ob-section-active-banner" hidden></span>
+        </div>
         <div class="ob-table-scroll">
           <table id="ob-ops-table" class="ob-ops-table">
             <thead>
@@ -309,6 +313,7 @@
     </article>
   </main>
 
+  <div id="ob-toast" class="ob-toast no-print" role="status" aria-live="polite" hidden></div>
   <script src="/static/operation_bulletin.js"></script>
 </body>
 </html>

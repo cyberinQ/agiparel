@@ -1015,9 +1015,68 @@ type obBalanceReport struct {
 	BeforeAchievableTarget int                      `json:"before_achievable_target"`
 	AfterAchievableTarget  int                      `json:"after_achievable_target"`
 	ClubbedWorkstations    int                      `json:"clubbed_workstations"`
+	SubstitutedCount       int                      `json:"substituted_count,omitempty"`
+	Substitutions          []string                 `json:"substitutions,omitempty"`
 	DeliveryPlan           *obDeliveryFeasibility   `json:"delivery_plan,omitempty"`
 	Operations             []operationBulletinOp    `json:"operations"`
 	Summary                operationBulletinSummary `json:"summary"`
+}
+
+// findOwnedSubstituteMachine returns an owned fallback IE machine type and realistic
+// method SAM addition when the factory owns 0 units of the requested machine type.
+func findOwnedSubstituteMachine(mt string, ownedByCanonical map[string]int) (string, float64) {
+	if len(ownedByCanonical) == 0 || isManualMachineType(mt) {
+		return mt, 0
+	}
+	if lookupOwnedMachineCount(mt, ownedByCanonical) > 0 {
+		return mt, 0
+	}
+	type subRule struct {
+		target   string
+		extraSAM float64
+	}
+	var chain []subRule
+	switch mt {
+	case "APW":
+		chain = []subRule{{"SNLS", 0.40}, {"DNLS", 0.35}, {"SNCS", 0.40}}
+	case "SNCS", "SNEC":
+		chain = []subRule{{"SNLS", 0.05}, {"DNLS", 0.08}}
+	case "DNCS", "DNLS", "KANSAI":
+		chain = []subRule{{"DNLS", 0.05}, {"SNLS", 0.25}}
+	case "3T O/L", "5T O/L":
+		chain = []subRule{{"4T O/L", 0.08}, {"5T O/L", 0.05}, {"3T O/L", 0.05}, {"SNLS", 0.20}}
+	case "4T O/L":
+		chain = []subRule{{"5T O/L", 0.05}, {"3T O/L", 0.05}, {"SNLS", 0.20}}
+	case "2T F/L", "3T F/L", "4T F/L", "5T F/L":
+		chain = []subRule{{"4T F/L", 0.05}, {"3T F/L", 0.05}, {"DNLS", 0.15}, {"SNLS", 0.22}}
+	case "BLIND STITCH":
+		chain = []subRule{{"SNLS", 0.20}, {"4T F/L", 0.15}}
+	case "BARTACK", "SPOT TACK":
+		chain = []subRule{{"BARTACK", 0}, {"SNLS", 0.15}}
+	case "BUTTON HOLE", "KEY HOLE":
+		chain = []subRule{{"BUTTON HOLE", 0}, {"KEY HOLE", 0}, {"SNLS", 0.25}}
+	case "BUTTON STITCH", "SNAP":
+		chain = []subRule{{"BUTTON STITCH", 0}, {"SNAP", 0}, {"HELPER", 0.25}}
+	default:
+		chain = []subRule{{"SNLS", 0.15}, {"4T O/L", 0.15}}
+	}
+	for _, c := range chain {
+		if c.target == "HELPER" || lookupOwnedMachineCount(c.target, ownedByCanonical) > 0 {
+			return c.target, c.extraSAM
+		}
+	}
+	bestMT := ""
+	bestCnt := 0
+	for _, std := range standardIEMachineTypes {
+		if cnt := lookupOwnedMachineCount(std, ownedByCanonical); cnt > bestCnt {
+			bestCnt = cnt
+			bestMT = std
+		}
+	}
+	if bestMT != "" {
+		return bestMT, 0.20
+	}
+	return mt, 0
 }
 
 // autoBalanceOperationBulletin is a generic, garment-agnostic IE line-balancing & workstation-clubbing solver.
@@ -1054,6 +1113,42 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 		}
 	}
 
+	// In "roster" (Fit Factory Machines) mode, first re-route any operation needing an unowned
+	// specialty machine (owned == 0) onto an owned substitute machine in the factory.
+	workingOps := make([]operationBulletinOp, len(beforeOps))
+	copy(workingOps, beforeOps)
+	substCount := 0
+	substSeen := map[string]bool{}
+	substList := []string{}
+	if mode == "roster" && len(ownedByCanonical) > 0 {
+		for i := range workingOps {
+			op := &workingOps[i]
+			if isManualMachineType(op.MachineType) {
+				continue
+			}
+			if lookupOwnedMachineCount(op.MachineType, ownedByCanonical) <= 0 {
+				subMT, extraSAM := findOwnedSubstituteMachine(op.MachineType, ownedByCanonical)
+				if subMT != op.MachineType {
+					origMT := op.MachineType
+					op.MachineType = subMT
+					op.CanonicalMachineClass = canonicalMachineClassForIECode(subMT)
+					if op.SAM > 0 && extraSAM > 0 {
+						op.SAM = roundTo2(op.SAM + extraSAM)
+					}
+					if !strings.Contains(op.Notes, "Fitted from ") {
+						op.Notes = strings.TrimSpace(op.Notes + fmt.Sprintf(" [Fitted from %s → owned %s]", origMT, subMT))
+					}
+					substCount++
+					key := origMT + " → " + subMT
+					if !substSeen[key] {
+						substSeen[key] = true
+						substList = append(substList, key)
+					}
+				}
+			}
+		}
+	}
+
 	// Determine target takt time T (minutes/piece) based on selected mode
 	targetOutput := req.DesiredDailyOutput
 	switch mode {
@@ -1070,9 +1165,8 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 			targetOutput = int(math.Round(effShiftMin / takt))
 		}
 	case "roster":
-		// Max daily output achievable without exceeding owned machines on any active machine class
 		machSAM := map[string]float64{}
-		for _, op := range beforeOps {
+		for _, op := range workingOps {
 			if !isManualMachineType(op.MachineType) && op.SAM > 0 {
 				machSAM[op.MachineType] += op.SAM
 			}
@@ -1097,7 +1191,6 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 			if lines <= 0 {
 				lines = 1
 			}
-			// Account for 5-day ramp equivalent loss (1.67 days)
 			effDays := float64(req.AvailableDays) - 1.67
 			if effDays < 1 {
 				effDays = 1
@@ -1105,7 +1198,6 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 			targetOutput = int(math.Ceil(float64(req.OrderQty) / (effDays * float64(lines))))
 		}
 		if targetOutput <= 0 {
-			// Default balanced output matching current total direct manpower
 			if beforeSum.PeakTarget > 0 {
 				targetOutput = beforeSum.PeakTarget
 			} else {
@@ -1121,8 +1213,8 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 		takt = 0.05
 	}
 
-	balanced := make([]operationBulletinOp, len(beforeOps))
-	copy(balanced, beforeOps)
+	balanced := make([]operationBulletinOp, len(workingOps))
+	copy(balanced, workingOps)
 
 	// Group operations within each section to club compatible sub-takt operations
 	// sharing the same Section + MachineType without crossing CHECKER gates.
@@ -1241,6 +1333,54 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 		}
 	}
 
+	// In "roster" (Fit Factory Machines) mode, strictly cap total allocated machines per type <= owned count
+	if mode == "roster" && len(ownedByCanonical) > 0 {
+		idxsByMT := map[string][]int{}
+		sumByMT := map[string]float64{}
+		for i, op := range balanced {
+			if isManualMachineType(op.MachineType) || op.SAM <= 0 {
+				continue
+			}
+			idxsByMT[op.MachineType] = append(idxsByMT[op.MachineType], i)
+			sumByMT[op.MachineType] += op.NoOfWS
+		}
+		for mt, idxs := range idxsByMT {
+			owned := lookupOwnedMachineCount(mt, ownedByCanonical)
+			if owned <= 0 {
+				continue
+			}
+			if math.Ceil(sumByMT[mt]-1e-9) > float64(owned) {
+				scale := float64(owned) / sumByMT[mt]
+				var running float64
+				for k, idx := range idxs {
+					if k == len(idxs)-1 {
+						rem := roundTo2(float64(owned) - running)
+						if rem < 0.05 {
+							rem = 0.05
+						}
+						balanced[idx].NoOfWS = rem
+					} else {
+						w := roundTo2(balanced[idx].NoOfWS * scale)
+						if w < 0.05 {
+							w = 0.05
+						}
+						// Ensure remaining ops still have at least 0.05 each
+						maxAllowed := roundTo2(float64(owned) - running - float64(len(idxs)-1-k)*0.05)
+						if w > maxAllowed && maxAllowed >= 0.05 {
+							w = maxAllowed
+						}
+						balanced[idx].NoOfWS = w
+						running += w
+					}
+					// Club shared machines under the same workstation pool when fractional
+					if balanced[idx].NoOfWS < 1.0 {
+						balanced[idx].WorkstationID = fmt.Sprintf("POOL-%s", strings.ReplaceAll(mt, " ", ""))
+					}
+				}
+			}
+		}
+	}
+
 	if assignRFID {
 		balanced = autoAssignOBRFID(balanced)
 	}
@@ -1262,6 +1402,8 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 		BeforeAchievableTarget: beforeSum.AchievableTarget,
 		AfterAchievableTarget:  afterSum.AchievableTarget,
 		ClubbedWorkstations:    clubbedStations,
+		SubstitutedCount:       substCount,
+		Substitutions:          substList,
 		DeliveryPlan:           plan,
 		Operations:             afterOps,
 		Summary:                afterSum,
