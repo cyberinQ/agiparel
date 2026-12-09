@@ -167,8 +167,10 @@ func TestCostingRedirectAndCEOGatingAndSourceRedaction(t *testing.T) {
 	}
 }
 
-func TestTechPackOnlyAlertsAreMissingInfoNotPOFalsePositives(t *testing.T) {
-	// Tech Pack-only Inquiry (po == bom) with NO HANGER text inside Tech Pack itself and missing GSM/consumption
+func TestTechPackOnlyAlertsAreMinimalAndZeroFalsePositives(t *testing.T) {
+	// Tech Pack-only Inquiry (po == bom): must NOT fire PO-override false positives or noisy
+	// missing-GSM/width/consumption nags (managers use conservative estimates during early RFQ).
+	// Should ONLY surface real spec traps (like superseded *_DNU spec pages).
 	tp := buyerSource{
 		ID:       "DOC-TP-99",
 		Filename: "WM-GM09Y094 Tech Pack.pdf",
@@ -176,7 +178,7 @@ func TestTechPackOnlyAlertsAreMissingInfoNotPOFalsePositives(t *testing.T) {
 		Segments: []buyerEvidence{{
 			Ordinal: 1,
 			Kind:    "PAGE",
-			Content: "Style No: WM-GM09Y094\nFOLDED TABLE PROGRAM - NO HANGER\nPINCH GRIP HANGER\n98% COTTON 2% SPANDEX\n010 BLACK",
+			Content: "Style No: WM-GM09Y094\nFOLDED TABLE PROGRAM - NO HANGER\nPINCH GRIP HANGER\nGSpecs_27059_DNU\n98% COTTON 2% SPANDEX\n010 BLACK",
 		}},
 	}
 	hints := []buyerBOMHint{
@@ -193,12 +195,12 @@ func TestTechPackOnlyAlertsAreMissingInfoNotPOFalsePositives(t *testing.T) {
 	for _, f := range flags {
 		got[f.Code] = true
 	}
-	if got["PO_OVERRIDE_NO_HANGER"] || got["COLORWAY_NOT_IN_TECHPACK"] || got["ZERO_BROKEN_PREPACK_POLICY"] {
-		t.Fatalf("PO-only false-positive alert fired in Tech Pack Inquiry mode: %+v", flags)
-	}
-	for _, want := range []string{"TP_MISSING_FABRIC_GSM", "TP_MISSING_BOM_CONSUMPTION", "TP_MISSING_COMMERCIAL_TERMS"} {
-		if !got[want] {
-			t.Errorf("expected Tech Pack missing-info alert %s; got %+v", want, flags)
+	for _, forbidden := range []string{"PO_OVERRIDE_NO_HANGER", "COLORWAY_NOT_IN_TECHPACK", "ZERO_BROKEN_PREPACK_POLICY", "TP_MISSING_FABRIC_GSM", "TP_MISSING_BOM_CONSUMPTION", "TP_MISSING_COMMERCIAL_TERMS"} {
+		if got[forbidden] {
+			t.Fatalf("noisy/false-positive alert %s fired in Tech Pack Inquiry mode: %+v", forbidden, flags)
 		}
+	}
+	if !got["SPEC_DNU_PRESENT"] {
+		t.Fatalf("expected real spec trap SPEC_DNU_PRESENT; got %+v", flags)
 	}
 }

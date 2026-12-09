@@ -2582,84 +2582,10 @@ func buildBuyerReconciliationFlags(opts []buyerOrderOption, techHints []buyerBOM
 		}
 	}
 
-	// --- B. Real Missing Information in the Tech Pack (actionable gaps to confirm with buyer/mill) ---
-	// Only run missing-info completeness checks when a real Tech Pack document is present (bom.ID != "")
-	// so focused synthetic unit tests don't get flooded with unrelated warnings.
-	if bom.ID != "" {
-		tpProf := extractTechPackInquiryProfile(bom, techHints, nil)
-		// 1. Missing fabric weight (GSM / oz)
-		if tpProf.FabricGSM == "" {
-			add("TP_MISSING_FABRIC_GSM", "WARN", "FABRIC",
-				"Fabric weight (GSM / oz) missing in Tech Pack",
-				"No fabric GSM or oz/yd² was found in the Tech Pack. Confirm fabric weight with buyer/mill before locking fabric rate and marker allowance.")
-		}
-		// 2. Missing fiber content (%)
-		if tpProf.FabricContent == "" {
-			add("TP_MISSING_FABRIC_CONTENT", "WARN", "FABRIC",
-				"Fabric fiber composition (%) missing in Tech Pack",
-				"No fiber blend (e.g. 98% Cotton / 2% Spandex) was found. Confirm composition for mill costing, shrinkage allowance, and export HS code.")
-		}
-		// 3. Missing cuttable fabric width
-		hasWidth := regexp.MustCompile(`(?i)(?:CUTTABLE|USABLE|FABRIC)?\s*WIDTH\s*[:\-]?\s*[0-9]{2,3}\s*(?:"|IN|INCH|CM)|(?:\b5[0-9]|6[0-4])\s*(?:"|''|INCHES?)\s*(?:WIDTH|CUTTABLE|WIDE)|\b58\s*/\s*60\b|\b56\s*/\s*58\b|\b14[0-9]\s*CM\b|\b15[0-9]\s*CM\b`).MatchString(bomText)
-		if !hasWidth {
-			add("TP_MISSING_FABRIC_WIDTH", "INFO", "FABRIC",
-				"Cuttable fabric width not stated in Tech Pack",
-				"Confirm usable cuttable fabric width (e.g. 58\"/60\" or 148 cm) with the mill so marker efficiency and fabric consumption per garment are accurate.")
-		}
-		// 4. BOM items missing verified consumption or UOM
-		if len(techHints) == 0 {
-			add("TP_MISSING_BOM_LIST", "WARN", "BOM",
-				"No Bill of Materials (Cloth & Trims) table found in Tech Pack",
-				"Request the buyer's BOM sheet or enter shell fabric, lining, interlining, thread, labels, and trims manually in Step 2 · Cloth & Trims (BOM).")
-		} else {
-			unverified := 0
-			for _, h := range techHints {
-				if h.QuantityState != "VERIFIED" || strings.TrimSpace(h.RawQuantity) == "" || strings.TrimSpace(h.RawQuantity) == "0" || strings.TrimSpace(h.RawQuantity) == "0.000" {
-					unverified++
-				}
-			}
-			if unverified > 0 {
-				add("TP_MISSING_BOM_CONSUMPTION", "WARN", "BOM",
-					fmt.Sprintf("BOM consumption & UOM missing on %d of %d item(s)", unverified, len(techHints)),
-					"Tech Pack lists material names without verified per-garment usage/units. Enter confirmed consumption (e.g. meters/pc, pcs/garment) in Step 2 · Cloth & Trims (BOM) before costing.")
-			}
-		}
-		// 5. Missing garment colorways
-		if len(tpProf.Colors) == 0 {
-			add("TP_MISSING_COLORWAYS", "WARN", "SPEC",
-				"No garment colorways clearly specified in Tech Pack",
-				"Confirm the exact colorway list, Pantone/lab-dip references, and DTM trim shade matching with the buyer.")
-		}
-		// 6. Missing graded measurement spec / size range
-		hasSpecTable := len(tpProf.Sizes) > 0 || strings.Contains(bomText, "GSPEC") || strings.Contains(bomText, "POM") || strings.Contains(bomText, "POINTS OF MEASURE") || strings.Contains(bomText, "GRADED SPEC")
-		if !hasSpecTable {
-			add("TP_MISSING_GRADED_SPEC", "WARN", "SPEC",
-				"Graded measurement spec / size range missing in Tech Pack",
-				"No graded measurement table or size range was detected. Request the active graded spec sheet from the buyer before pattern & marker costing.")
-		}
-		// 7. Missing stitch density / sewing construction spec
-		hasStitchSpec := regexp.MustCompile(`(?i)\b(?:SPI|STITCHES?\s+PER\s+INCH|ISO\s*[0-9]{3}|301\s*LOCKSTITCH|504\s*OVERLOCK|516|401\s*CHAIN|SEAM\s+ALLOWANCE|TOPSTITCH|SINGLE\s+NEEDLE|DOUBLE\s+NEEDLE|BARTACK)\b`).MatchString(bomText)
-		if !hasStitchSpec {
-			add("TP_MISSING_STITCH_SPEC", "INFO", "SPEC",
-				"Stitch density (SPI) / seam specs not stated in Tech Pack",
-				"Confirm stitch-per-inch (SPI), seam allowance, and thread ticket specs with the buyer so IE SAM and thread consumption are accurate.")
-		}
-		// 8. Tech Pack Inquiry mode: missing target order quantity or ex-factory date
-		if !hasSeparatePO && (tpProf.EstimatedQty <= 0 || tpProf.TargetShipDate == "") {
-			missingParts := []string{}
-			if tpProf.EstimatedQty <= 0 {
-				missingParts = append(missingParts, "projected order quantity")
-			}
-			if tpProf.TargetShipDate == "" {
-				missingParts = append(missingParts, "target ex-factory / delivery date")
-			}
-			add("TP_MISSING_COMMERCIAL_TERMS", "INFO", "COMMERCIAL",
-				"Tech Pack omits " + strings.Join(missingParts, " & "),
-				"Normal for an early Tech Pack inquiry — enter projected quantities in Step 3 · Matrix & Packing and target delivery date in Costing to check line capacity and quote price.")
-		}
-	}
-
-	// --- C. Genuine Tech Pack Spec Warnings & Compliance Rules (non-false-positive) ---
+	// --- B. Genuine Tech Pack Spec Traps & Compliance Rules (Zero Noise / Zero False Positives) ---
+	// At the Tech Pack inquiry stage, factory managers intentionally use conservative domain estimates
+	// for fabric width, SPI, consumption, and projected quantities (ambiguity protects margin).
+	// Surface ONLY real hazards/traps inside the Tech Pack that would cause costly errors if overlooked.
 	if strings.Contains(bomText, "_DNU") || strings.Contains(bomText, "DNU [") {
 		add("SPEC_DNU_PRESENT", "WARN", "SPEC",
 			"Tech Pack contains superseded (DNU) measurement table",

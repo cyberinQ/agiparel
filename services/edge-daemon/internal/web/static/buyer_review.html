@@ -49,15 +49,6 @@
     <button type="button" class="secondary mod02-step-btn" data-mod02-step="all" role="tab" aria-selected="false">Show All</button>
     <span id="wip-save-status" class="message" style="margin:0 0 0 auto;font-size:12px;"></span>
   </div>
-  <div id="wip-progress-bar" style="margin:0 0 12px;padding:10px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;display:grid;gap:6px;">
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;font-size:12px;">
-      <span id="wip-progress-text" style="font-weight:700;color:#1e293b;">Progress: 0%</span>
-      <button type="button" id="wip-resume-btn" class="secondary" style="padding:4px 10px;min-height:28px;font-size:11px;" hidden>Resume where you left off →</button>
-    </div>
-    <div style="height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
-      <div id="wip-progress-fill" style="height:100%;width:0%;background:#2563eb;transition:width .2s ease;"></div>
-    </div>
-  </div>
   <div id="coverage" class="coverage" role="status" hidden></div><div id="order-summary" class="order-summary" role="status" aria-live="polite">No order quantity checked.</div><p id="order-checks" class="support" hidden></p><div id="issues" class="issues" role="alert" hidden></div>
   <div class="select-grid"><label>PO number<input id="po-number" maxlength="64" placeholder="Buyer PO number"></label><label>Style number<input id="style-code" maxlength="64" placeholder="Style or design code"></label></div>
   <div id="multiple-po" class="multiple-po" hidden><label>We found more than one order. Choose one to check.<select id="po-choice"></select></label></div>

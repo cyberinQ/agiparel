@@ -889,8 +889,9 @@ function renderOrderSummary(dirty=false){
  applyMod02Step(activeMod02Step);
  checkLiveColleagueConflict();
  const flags=[];
- if(missingUpc)flags.push(`${missingUpc} size line(s) missing UPC`);
- if(needsRate)flags.push(`${needsRate} BOM rate/unit value(s) to verify`);
+ const rfq=isRFQMode();
+ if(!rfq && missingUpc)flags.push(`${missingUpc} size line(s) missing UPC`);
+ if(!rfq && needsRate)flags.push(`${needsRate} BOM rate/unit value(s) to verify`);
  if(styleMismatches)flags.push(`${styleMismatches} BOM line(s) from another style`);
  if(!bom.some(m=>m.category==='FABRIC'))flags.push('No fabric requirement entered');
  $('order-checks').hidden=!flags.length;
@@ -1036,8 +1037,8 @@ function renderReconciliationCard(){
  const blockers=reconciliationFlags.filter(f=>f.severity==='BLOCKER').length;
  const warns=reconciliationFlags.filter(f=>f.severity==='WARN').length;
  const cardTitle=isRFQMode()
-  ?`Tech Pack Missing Info & Spec Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`
-  :`PO vs. Tech Pack Reconciliation & Missing Info Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`;
+  ?`Spec Alerts & Compliance Traps (${reconciliationFlags.length})`
+  :`PO vs. Tech Pack Reconciliation Alerts (${reconciliationFlags.length}: ${blockers} blocker, ${warns} warning)`;
  elt('summary','',cardTitle,box);
  const ul=elt('ul','',undefined,box);
  ul.style.cssText='margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.6;';
@@ -1937,10 +1938,10 @@ async function analyze(){
   $('review').hidden=false;
   const covParts=[];
   if(existingDrafts.length)covParts.push(`${existingDrafts.length} saved colleague draft(s) on file`);
-  if(techHints.length)covParts.push(`${techHints.length} Tech Pack BOM hint(s) in Step 3`);
+  if(techHints.length)covParts.push(`${techHints.length} material item(s) in Step 2 · Cloth & Trims`);
   $('coverage').hidden=!covParts.length;
   $('coverage').textContent=covParts.join(' · ');
-  const actionableIssues=(out.issues||[]).filter(msg=>!/^Structured Prepack PO\b/i.test(msg)&&!/tech-pack BOM row\(s\) were recognized as evidence only/i.test(msg));
+  const actionableIssues=(out.issues||[]).filter(msg=>!/^Structured Prepack PO\b/i.test(msg)&&!/^Tech Pack Inquiry\b/i.test(msg)&&!/tech-pack BOM row\(s\) were recognized as evidence only/i.test(msg));
   $('issues').hidden=!actionableIssues.length;
   if(actionableIssues.length)$('issues').textContent=actionableIssues.join(' · ');
   const activeStyle=($('style-code').value.trim()||poOptions[0]?.style_code||'').toUpperCase();
