@@ -483,10 +483,10 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   const pgInp=field('per_garment',item.per_garment,'1.50');pgInp.className=(pgInp.className?pgInp.className+' ':'')+'bom-num-inp';
   const uomInp=field('uom',item.uom,'m/pcs');uomInp.setAttribute('list','ag-uom-list');
   const allowVal=input(item.allowance_value??(item.category==='TRIM'?'0':'2'),'bom-num-inp','2');
-  allowVal.type='number';allowVal.step='0.1';allowVal.min='0';allowVal.dataset.field='allowance_value';
+  allowVal.type='number';allowVal.step='any';allowVal.min='0';allowVal.dataset.field='allowance_value';
   cell(r,allowVal,'Wastage %');
   const uCostInp=input(item.unit_cost??'','bom-num-inp','0.00');
-  uCostInp.type='number';uCostInp.step='0.001';uCostInp.min='0';uCostInp.dataset.field='unit_cost';
+  uCostInp.type='number';uCostInp.step='any';uCostInp.min='0';uCostInp.dataset.field='unit_cost';
   cell(r,uCostInp,'Unit Cost ($)');
   const gCostSpan=elt('span','bom-garment-cost','—');
   cell(r,gCostSpan,'Cost / pc ($)');
@@ -616,6 +616,7 @@ function applyOption(i, forceFresh=false){
    // Ignore legacy 5,000-pc placeholder WIP drafts on Tech Pack Inquiry records when fresh PDF is per-piece (1 pc/color)
    if(String(item.po_number||'').startsWith('INQ-') && srvQty===5000 && freshQty<=12)return;
    if(Array.isArray(p.skus)&&p.skus.length){
+    if(!p.saved_at && srv.updated_at)p.saved_at=Date.parse(srv.updated_at)||0;
     window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,item.po_number),JSON.stringify(p));
     applyOption(i,false);
     const st=$('wip-save-status');
@@ -679,70 +680,23 @@ function applyOption(i, forceFresh=false){
    bomList.push(rowObj);
   }
  }
- // Carry over saved Tech Pack Inquiry (Option 1) BOM work (rates, wastage %, unit costs, suppliers, custom items)
- // into Option 2 (Buyer PO Arrived) so none of the user's single-piece BOM work is lost when the PO arrives.
+ // Carry over saved Tech Pack Inquiry (Option 1) BOM work (rates, wastage %, unit costs, suppliers,
+ // renamed codes, custom items) into Option 2 (Buyer PO Arrived) — even when an older/blank PO WIP draft exists!
  carriedOverFromTPNote='';
- if(!isRFQMode() && !saved && !localDraft && !dbDraft && !forceFresh){
-  let tpMats=Array.isArray(techpackInquiryDraft?.payload?.materials)?techpackInquiryDraft.payload.materials:null;
-  let tpSourcePO=techpackInquiryDraft?.po_number||'';
-  if((!tpMats||!tpMats.length) && analyzedSources?.bom){
-   const stKey=String(item.style_code||$('style-code').value||'').trim().toUpperCase();
-   const localTP=readWorkDraft(analyzedSources.bom,analyzedSources.bom,'INQ-'+stKey);
-   if(Array.isArray(localTP?.materials)&&localTP.materials.length){
-    tpMats=localTP.materials;
-    tpSourcePO=localTP.po_number||('INQ-'+stKey);
-   }
-  }
-  if(Array.isArray(tpMats)&&tpMats.length){
-   const normKey=s=>String(s||'').trim().toUpperCase();
-   const tpByColorSku=new Map();
-   const tpBySku=new Map();
-   for(const tm of tpMats){
-    const sku=normKey(tm.material_sku);
-    if(!sku)continue;
-    const col=normKey(tm.color_code);
-    if(col)tpByColorSku.set(`${col}|${sku}`,tm);
-    if(!tpBySku.has(sku) || (tm.per_garment && !tpBySku.get(sku).per_garment) || (tm.unit_cost && !tpBySku.get(sku).unit_cost)){
-     tpBySku.set(sku,tm);
-    }
-   }
-   let matchedCount=0, addedCustom=0;
-   const presentSkus=new Set();
-   for(const b of bomList){
-    const sku=normKey(b.material_sku);
-    presentSkus.add(sku);
-    const col=normKey(b.color_code);
-    const src=(col&&tpByColorSku.get(`${col}|${sku}`))||tpBySku.get(sku);
-    if(!src)continue;
-    if(src.per_garment)b.per_garment=src.per_garment;
-    if(src.uom)b.uom=src.uom;
-    if(src.allowance_value!==undefined&&src.allowance_value!=='')b.allowance_value=src.allowance_value;
-    b.allowance_mode='PCT';
-    if(src.unit_cost!==undefined&&src.unit_cost!=='')b.unit_cost=src.unit_cost;
-    if(src.supplier_name&&!b.supplier_name)b.supplier_name=src.supplier_name;
-    if(src.description&&(!b.description||src.description.length>b.description.length))b.description=src.description;
-    matchedCount++;
-   }
-   for(const [sku,tm] of tpBySku.entries()){
-    if(presentSkus.has(sku))continue;
-    bomList.push({
-     material_sku:tm.material_sku,
-     category:tm.category||'TRIM',
-     description:tm.description||'',
-     supplier_name:tm.supplier_name||'',
-     per_garment:tm.per_garment||'',
-     uom:tm.uom||'',
-     allowance_value:tm.allowance_value??(tm.category==='TRIM'?'0':'2'),
-     allowance_mode:'PCT',
-     unit_cost:tm.unit_cost||'',
-     source_ordinal:tm.source_ordinal||0,
-     source_role:'TECH_PACK'
-    });
-    addedCustom++;
-   }
-   if(matchedCount>0||addedCustom>0){
-    carriedOverFromTPNote=`✓ Carried over ${matchedCount} BOM item(s)${addedCustom?` + ${addedCustom} custom item(s)`:''} (rates, wastage %, unit costs) from Tech Pack Inquiry${tpSourcePO?' ('+tpSourcePO+')':''} — scaled to PO color quantities.`;
-   }
+ const tpSourceObj=getTechPackInquiryBOMSource(item.style_code||$('style-code').value||'');
+ const syncTPBtn=optEl('sync-tp-bom-btn');
+ if(syncTPBtn)syncTPBtn.hidden=isRFQMode()||!tpSourceObj;
+ if(!isRFQMode() && tpSourceObj && !saved && !forceFresh){
+  const poFilledRates=bomList.filter(b=>Number(b.per_garment)>0).length;
+  const poFilledCosts=bomList.filter(b=>b.unit_cost!==undefined&&b.unit_cost!==''&&Number(b.unit_cost)>0).length;
+  const tpTime=tpSourceObj.updatedMs||0;
+  const poTime=Number(localDraft?.saved_at||0);
+  const tpIsNewer=tpTime>0 && (poTime===0 || tpTime>poTime);
+  const poHasBlankBOM=(poFilledRates===0 && poFilledCosts===0);
+  if(poHasBlankBOM || tpIsNewer || !localDraft){
+   const merged=mergeTechPackInquiryIntoPOBOM(bomList, tpSourceObj, {preferTechPack: poHasBlankBOM || tpIsNewer});
+   bomList=merged.rows;
+   carriedOverFromTPNote=merged.note;
   }
  }
  for(const row of bomList)makeRow('material',row);
@@ -831,7 +785,7 @@ function applyOption(i, forceFresh=false){
   report('stage-message','No stock, purchasing, or production records will change.');
  }
  clearConflictBanner();
- renderOrderSummary();
+ renderOrderSummary(Boolean(carriedOverFromTPNote));
 }
 function invalidateReview(){
  analysisEpoch++;preview=null;analyzedSources=null;poOptions=[];materials=[];techHints=[];reconciliationFlags=[];preOBHints=[];drawings=[];existingDrafts=[];
@@ -1047,11 +1001,110 @@ function getColorQtyMap(skus){
  }
  return m;
 }
+function normColorKey(c){
+ return String(c||'').trim().toUpperCase().replace(/[_\s]+/g,' ');
+}
+function getTechPackInquiryBOMSource(styleCode){
+ const stKey=String(styleCode||'').trim().toUpperCase();
+ let srvMats=Array.isArray(techpackInquiryDraft?.payload?.materials)?techpackInquiryDraft.payload.materials:null;
+ let srvMs=techpackInquiryDraft?.updated_at?Date.parse(techpackInquiryDraft.updated_at)||0:0;
+ let locDraft=null;
+ if(analyzedSources?.bom && stKey){
+  locDraft=readWorkDraft(analyzedSources.bom,analyzedSources.bom,'INQ-'+stKey);
+ }
+ let locMats=Array.isArray(locDraft?.materials)&&locDraft.materials.length?locDraft.materials:null;
+ let locMs=Number(locDraft?.saved_at||0);
+ if(locMats && locMs>=srvMs){
+  return {materials:locMats, poNumber:locDraft.po_number||('INQ-'+stKey), updatedMs:locMs, updatedBy:'browser'};
+ }
+ if(srvMats && srvMats.length){
+  return {materials:srvMats, poNumber:techpackInquiryDraft.po_number||('INQ-'+stKey), updatedMs:srvMs, updatedBy:techpackInquiryDraft.updated_by||'team'};
+ }
+ return null;
+}
+function mergeTechPackInquiryIntoPOBOM(poRows, tpSrc, opts={}){
+ const preferTP=Boolean(opts.preferTechPack);
+ const tpMats=tpSrc?.materials||[];
+ if(!tpMats.length)return {rows:poRows,note:''};
+ // Deduplicate Tech Pack Inquiry rows into clean per-color + base templates
+ const baseTemplate=[];
+ const seenBase=new Set();
+ const tpByColorSku=new Map();
+ const tpBySku=new Map();
+ for(const tm of tpMats){
+  const sku=String(tm.material_sku||'').trim().toUpperCase();
+  if(!sku)continue;
+  const col=normColorKey(tm.color_code);
+  const cleanItem={
+   material_sku:tm.material_sku,
+   category:tm.category||'TRIM',
+   description:tm.description||'',
+   supplier_name:tm.supplier_name||'',
+   per_garment:tm.per_garment||'',
+   uom:tm.uom||'',
+   allowance_value:tm.allowance_value??(tm.category==='TRIM'?'0':'2'),
+   allowance_mode:'PCT',
+   unit_cost:tm.unit_cost??'',
+   source_ordinal:tm.source_ordinal||0,
+   source_role:'TECH_PACK'
+  };
+  if(col)tpByColorSku.set(`${col}|${sku}`,cleanItem);
+  if(!tpBySku.has(sku) || (cleanItem.per_garment && !tpBySku.get(sku).per_garment) || (cleanItem.unit_cost!=='' && tpBySku.get(sku).unit_cost==='')){
+   tpBySku.set(sku,cleanItem);
+  }
+  if(!seenBase.has(sku)){
+   seenBase.add(sku);
+   baseTemplate.push({...cleanItem,color_code:''});
+  }
+ }
+ // When preferTP is true (PO draft had blank BOM or Tech Pack Inquiry is newer),
+ // use the user's curated Tech Pack BOM template (preserving renamed codes, descriptions, rates, wastage%, unit costs)
+ // and retain any PO-specific extra items (e.g. PO-only accessories) not already present.
+ if(preferTP){
+  const out=baseTemplate.map(x=>({...x}));
+  const poExtrasSeen=new Set(seenBase);
+  for(const b of (poRows||[])){
+   const sku=String(b.material_sku||'').trim().toUpperCase();
+   if(!sku||poExtrasSeen.has(sku))continue;
+   if(String(b.source_role||'').toUpperCase()==='PO'){
+    poExtrasSeen.add(sku);
+    out.push({...b,color_code:''});
+   }
+  }
+  return {
+   rows:out,
+   note:`✓ Carried over ${baseTemplate.length} BOM item(s) (codes, rates, wastage %, unit costs & suppliers) from Tech Pack Inquiry (${tpSrc.poNumber}) — multiplied by each PO color’s pieces.`
+  };
+ }
+ // Otherwise, backfill only blank fields on existing PO rows
+ let filled=0;
+ for(const b of (poRows||[])){
+  const sku=String(b.material_sku||'').trim().toUpperCase();
+  const col=normColorKey(b.color_code);
+  const src=(col&&tpByColorSku.get(`${col}|${sku}`))||tpBySku.get(sku);
+  if(!src)continue;
+  let changed=false;
+  if(!b.per_garment && src.per_garment){b.per_garment=src.per_garment;changed=true;}
+  if(!b.uom && src.uom){b.uom=src.uom;changed=true;}
+  if((b.unit_cost===undefined||b.unit_cost==='') && src.unit_cost!==''){b.unit_cost=src.unit_cost;changed=true;}
+  if(!b.supplier_name && src.supplier_name){b.supplier_name=src.supplier_name;changed=true;}
+  if(changed)filled++;
+ }
+ return {
+  rows:poRows,
+  note:filled?`✓ Backfilled ${filled} blank BOM row(s) from Tech Pack Inquiry (${tpSrc.poNumber}).`:''
+ };
+}
 function ensurePerColorBomRows(colors){
  if(!colors.length)return;
  const rows=Array.from($('bom-rows').querySelectorAll('tr'));
  if(!rows.length)return;
- // If all rows currently have no color_code and there are multiple colors, clone template per color
+ // Normalize any existing color_code strings so "010 BLACK" aligns cleanly with PO color "010_BLACK"
+ const canonByNorm=new Map(colors.map(c=>[normColorKey(c),c]));
+ for(const r of rows){
+  const nk=normColorKey(r.dataset.colorCode);
+  if(nk && canonByNorm.has(nk))r.dataset.colorCode=canonByNorm.get(nk);
+ }
  const hasAnyColor=rows.some(r=>Boolean(r.dataset.colorCode));
  if(!hasAnyColor && colors.length>1){
   const template=readRows('bom-rows');
@@ -1061,8 +1114,23 @@ function ensurePerColorBomRows(colors){
     makeRow('material',{...item,color_code:col});
    }
   }
- }else if(!hasAnyColor && colors.length===1){
+  return;
+ }
+ if(!hasAnyColor && colors.length===1){
   rows.forEach(r=>{r.dataset.colorCode=colors[0];});
+  return;
+ }
+ // If some PO colors don't have rows yet (e.g. carried over from single-color Tech Pack Inquiry),
+ // clone the primary color's curated BOM rows for each missing PO color automatically.
+ const allData=readRows('bom-rows');
+ const presentColors=new Set(allData.map(x=>x.color_code).filter(Boolean));
+ const seedColor=colors.find(c=>presentColors.has(c))||allData.find(x=>x.color_code)?.color_code||'';
+ const seedRows=seedColor?allData.filter(x=>x.color_code===seedColor):allData;
+ for(const col of colors){
+  if(presentColors.has(col))continue;
+  for(const item of seedRows){
+   makeRow('material',{...item,color_code:col});
+  }
  }
 }
 function copyActiveColorRatesToOthers(colors){
@@ -1127,7 +1195,13 @@ function renderBomColorBar(skus){
   const costPerPc=(grossPerPc>0 && Number.isFinite(uCost) && uCost>=0)?(grossPerPc*uCost):NaN;
   const gCostCell=r.querySelector('.bom-garment-cost');
   if(gCostCell){
-   gCostCell.textContent=Number.isFinite(costPerPc)?`$${costPerPc.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})}`:'—';
+   if(Number.isFinite(costPerPc)){
+    const maxDec=(costPerPc>0 && costPerPc<0.1)?4:3;
+    const minDec=(costPerPc>0 && costPerPc<0.1)?4:2;
+    gCostCell.textContent=`$${costPerPc.toLocaleString('en-US',{minimumFractionDigits:minDec,maximumFractionDigits:maxDec})}`;
+   }else{
+    gCostCell.textContent='—';
+   }
   }
   const netCell=r.querySelector('.bom-net-req');
   if(netCell){
@@ -2367,6 +2441,16 @@ $('review').addEventListener('click',e=>{if(e.target?.id==='assign-upcs')assignM
 $('add-material').addEventListener('click',()=>{makeRow('material',{color_code:activeBomColor&&activeBomColor!=='__ALL__'?activeBomColor:''});renderOrderSummary(true)});
 $('confirm-all-codes')?.addEventListener('click',confirmAllSuggestedCodes);
 optEl('fill-bom-defaults')?.addEventListener('click',fillConservativeBOMEstimates);
+optEl('sync-tp-bom-btn')?.addEventListener('click',()=>{
+ const tpSrc=getTechPackInquiryBOMSource($('style-code').value.trim()||poOptions[selectedOption]?.style_code||'');
+ if(!tpSrc){report('stage-message','No saved Tech Pack Inquiry BOM found for this style yet.',true);return;}
+ const merged=mergeTechPackInquiryIntoPOBOM(readRows('bom-rows'),tpSrc,{preferTechPack:true});
+ $('bom-rows').replaceChildren();
+ for(const row of merged.rows)makeRow('material',row);
+ carriedOverFromTPNote=merged.note;
+ renderOrderSummary(true);
+ report('stage-message',merged.note);
+});
 $('review').addEventListener('input',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
 $('review').addEventListener('change',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
 if(typeof document.addEventListener==='function'){
