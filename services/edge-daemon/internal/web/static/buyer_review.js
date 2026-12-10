@@ -16,7 +16,7 @@ const api=async(url,opts={})=>{
  }
  return r.json();
 };
-let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={},techpackInquiryDraft=null,carriedOverFromTPNote='';
+let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={},sharedWorkDrafts={},techpackInquiryDraft=null,carriedOverFromTPNote='';
 let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true, activeBomColor='', lastSavedStep='', lastSavedColor='';
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
@@ -103,6 +103,15 @@ function showWipToast(msg, isError=false){
  if(wipToastTimer)clearTimeout(wipToastTimer);
  wipToastTimer=setTimeout(()=>{toast.style.opacity='0';setTimeout(()=>{toast.hidden=true;},220);},3800);
 }
+function setFloatingWipState(text, mode='saved'){
+ const dock=optEl('floating-wip-bar');
+ const stateEl=optEl('floating-wip-state');
+ if(dock)dock.hidden=!analyzedSources || Boolean($('review')?.hidden);
+ if(stateEl){
+  stateEl.textContent=text;
+  stateEl.className='mod02-floating-state '+(mode==='dirty'?'is-dirty':mode==='saved'?'is-saved':'');
+ }
+}
 function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
  if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return Promise.resolve(null);
  if(workDraftTimer)clearTimeout(workDraftTimer);
@@ -113,14 +122,23 @@ function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
  }).then(async r=>{
   if(!r.ok)return null;
   const out=await r.json().catch(()=>null);
-  const st=document.getElementById?.('wip-save-status');
-  if(st&&out?.saved){
-   st.textContent=`✓ Saved (${new Date().toLocaleTimeString()})`;
-   st.style.color='#15803d';st.style.fontWeight='700';
+  if(out?.saved){
+   const nowISO=new Date().toISOString();
+   const savedRecord={po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload,updated_by:out.updated_by||preview?.current_actor||'user',updated_at:nowISO};
+   sharedWorkDrafts[poNum]=savedRecord;
+   if(poDoc===bomDoc)techpackInquiryDraft=savedRecord;
+   const tStr=new Date().toLocaleTimeString();
+   const st=document.getElementById?.('wip-save-status');
+   if(st){
+    st.textContent=`✓ Saved by ${savedRecord.updated_by} (${tStr})`;
+    st.style.color='#15803d';st.style.fontWeight='700';
+   }
+   setFloatingWipState(`✓ Saved (${savedRecord.updated_by} · ${tStr})`,'saved');
   }
   return out;
  }).catch(()=>null);
  if(immediate)return run();
+ setFloatingWipState('● Saving edits…','dirty');
  workDraftTimer=setTimeout(()=>{void run();},600);
  return Promise.resolve(null);
 }
@@ -383,10 +401,11 @@ async function loadSources(){
   if(qpStep && ['1','2','3','4','all'].includes(qpStep)){activeMod02Step=qpStep;}
   syncIntakeModeUI();
 
-  // Stage 1 (DEFAULT): Tech Pack Inquiry (Pre-PO) — list ALL Tech Packs, auto-populate from first Tech Pack!
+  // Stage 1 (DEFAULT): Tech Pack Inquiry (Pre-PO) — restore last-edited Tech Pack on refresh, or pick first Tech Pack
   if(isRFQMode()){
    const techPacks=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK');
-   const preferredTP=(qpBomDoc && sources.find(x=>x.id===qpBomDoc))||techPacks[0]||otherFiles[0]||sources[0];
+   const lastBomId=readLastSelection()?.bom_document_id||'';
+   const preferredTP=(qpBomDoc && sources.find(x=>x.id===qpBomDoc))||(lastBomId && techPacks.find(x=>x.id===lastBomId))||techPacks[0]||otherFiles[0]||sources[0];
    if(preferredTP){
     $('bom-source').value=preferredTP.id;
     report('load-message',`Reading Tech Pack ${preferredTP.filename}…`);
@@ -654,40 +673,39 @@ function mergeSavedSKUs(dbSKUs, pdfSKUs){
 function applyOption(i, forceFresh=false){
  if(!Number.isInteger(i)||i<0||i>=poOptions.length)return;
  const item=poOptions[i], saved=forceFresh?null:optionEdits.get(i);
- const localDraft=(!saved&&!forceFresh&&analyzedSources)?readWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number):null;
- const dbDraft=(!saved&&!localDraft&&!forceFresh)?existingDrafts.find(d=>d.po_number===item.po_number):null;
+ // PostgreSQL (sharedWorkDrafts) is ALWAYS the single authoritative source of truth across all users
+ // (dev, dev1, etc.). Never let a stale browser localStorage copy shadow a colleague's saved server work!
+ const srvRec=(!saved&&!forceFresh)?(sharedWorkDrafts[item.po_number]||null):null;
+ const srvPayload=srvRec&&srvRec.payload?{...srvRec.payload,saved_at:srvRec.updated_at?Date.parse(srvRec.updated_at)||Date.now():(srvRec.payload.saved_at||0),_updated_by:srvRec.updated_by||''}:null;
+ const rawLocal=(!saved&&!forceFresh&&analyzedSources)?readWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number):null;
+ const freshQty=(item.skus||[]).reduce((a,s)=>a+(Number(s.quantity)||0),0);
+ const isLegacy5k=(d)=>{
+  if(!d||!String(item.po_number||'').startsWith('INQ-'))return false;
+  const q=Array.isArray(d.skus)?d.skus.reduce((a,s)=>a+(Number(s.quantity)||0),0):0;
+  return q===5000 && freshQty<=12;
+ };
+ const activeServerDraft=(srvPayload && !isLegacy5k(srvPayload))?srvPayload:null;
+ const activeLocalFallback=(!activeServerDraft && rawLocal && !isLegacy5k(rawLocal))?rawLocal:null;
+ const activeWipDraft=activeServerDraft||activeLocalFallback;
+ if(activeServerDraft && analyzedSources){
+  try{window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,item.po_number),JSON.stringify(activeServerDraft));}catch{}
+ }
+ const dbDraft=(!saved&&!activeWipDraft&&!forceFresh)?existingDrafts.find(d=>d.po_number===item.po_number):null;
  selectedOption=i;
  confirmedSupersedeDigest=saved?.supersede_digest??'';
- anomalyResolutions={...(localDraft?.resolutions||{})};
- if(Array.isArray(localDraft?.draft_ob)&&localDraft.draft_ob.length){preOBHints=localDraft.draft_ob;}
- lastSavedStep=localDraft?.last_step||'';
- lastSavedColor=localDraft?.last_bom_color||'';
- if(localDraft?.packing_mode && item.details){item.details.packing_mode=localDraft.packing_mode;}
- if(!saved&&!localDraft&&!dbDraft&&!forceFresh&&analyzedSources){
-  const reqEpoch=analysisEpoch;
-  void loadServerWorkDraft(analyzedSources.po,analyzedSources.bom,item.po_number).then(srv=>{
-   if(!srv||!srv.payload||reqEpoch!==analysisEpoch||selectedOption!==i)return;
-   const p=srv.payload;
-   const srvQty=Array.isArray(p.skus)?p.skus.reduce((a,s)=>a+(Number(s.quantity)||0),0):0;
-   const freshQty=(item.skus||[]).reduce((a,s)=>a+(Number(s.quantity)||0),0);
-   // Ignore legacy 5,000-pc placeholder WIP drafts on Tech Pack Inquiry records when fresh PDF is per-piece (1 pc/color)
-   if(String(item.po_number||'').startsWith('INQ-') && srvQty===5000 && freshQty<=12)return;
-   if(Array.isArray(p.skus)&&p.skus.length){
-    if(!p.saved_at && srv.updated_at)p.saved_at=Date.parse(srv.updated_at)||0;
-    window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,item.po_number),JSON.stringify(p));
-    applyOption(i,false);
-    const st=$('wip-save-status');
-    if(st)st.textContent=`Restored server WIP (${srv.updated_by||'manager'} · ${new Date(srv.updated_at).toLocaleTimeString()})`;
-   }
-  });
- }
- $('po-number').value=saved?.po_number??localDraft?.po_number??dbDraft?.po_number??item.po_number;
- $('style-code').value=saved?.style_code??localDraft?.style_code??dbDraft?.style_code??item.style_code;
+ anomalyResolutions={...(activeWipDraft?.resolutions||{})};
+ if(Array.isArray(activeWipDraft?.draft_ob)&&activeWipDraft.draft_ob.length){preOBHints=activeWipDraft.draft_ob;}
+ lastSavedStep=activeWipDraft?.last_step||'';
+ lastSavedColor=activeWipDraft?.last_bom_color||'';
+ if(activeWipDraft?.packing_mode && item.details){item.details.packing_mode=activeWipDraft.packing_mode;}
+ $('po-number').value=saved?.po_number??activeWipDraft?.po_number??dbDraft?.po_number??item.po_number;
+ $('style-code').value=saved?.style_code??activeWipDraft?.style_code??dbDraft?.style_code??item.style_code;
  $('sku-rows').replaceChildren();
- const skuList=saved?.skus??localDraft?.skus??(dbDraft?.skus?.length?mergeSavedSKUs(dbDraft.skus,item.skus):item.skus);
+ const skuList=saved?.skus??(activeWipDraft?.skus?.length?activeWipDraft.skus:null)??(dbDraft?.skus?.length?mergeSavedSKUs(dbDraft.skus,item.skus):item.skus);
  for(const row of skuList)makeRow('sku',row);
  $('bom-rows').replaceChildren();
- let bomList=saved?.materials??localDraft?.materials??(dbDraft?.materials?.length?dbDraft.materials:materials.filter(m=>!m.style_code||m.style_code===item.style_code));
+ let bomList=saved?.materials??(activeWipDraft?.materials?.length?activeWipDraft.materials.map(m=>({...m})):null)??(dbDraft?.materials?.length?dbDraft.materials.map(m=>({...m})):materials.filter(m=>!m.style_code||m.style_code===item.style_code).map(m=>({...m})));
+ const loadedFromSavedWip=Boolean(activeWipDraft?.materials?.length || dbDraft?.materials?.length);
  if(!bomList.length){
   const noHangerOverride=reconciliationFlags.some(f=>f.code==='PO_OVERRIDE_NO_HANGER');
   const poHints=(item.po_materials||[]).map(h=>({...h,_role:'PO'}));
@@ -755,28 +773,43 @@ function applyOption(i, forceFresh=false){
  const tpSourceObj=getTechPackInquiryBOMSource(item.style_code||$('style-code').value||'');
  const syncTPBtn=optEl('sync-tp-bom-btn');
  if(syncTPBtn)syncTPBtn.hidden=isRFQMode()||!tpSourceObj;
+ let didCarryOverFromTP=false;
  if(!isRFQMode() && tpSourceObj && !saved && !forceFresh){
   const poFilledRates=bomList.filter(b=>Number(b.per_garment)>0).length;
   const poFilledCosts=bomList.filter(b=>b.unit_cost!==undefined&&b.unit_cost!==''&&Number(b.unit_cost)>0 && b.cost_source==='USER_OVERRIDE').length;
   const tpTime=tpSourceObj.updatedMs||0;
-  const poTime=Number(localDraft?.saved_at||0);
+  const poTime=Number(activeWipDraft?.saved_at||0);
   const tpIsNewer=tpTime>0 && (poTime===0 || tpTime>poTime);
   const poHasBlankBOM=(poFilledRates===0 && poFilledCosts===0);
-  if(poHasBlankBOM || tpIsNewer || !localDraft){
+  if(poHasBlankBOM || tpIsNewer || !activeWipDraft){
    const merged=mergeTechPackInquiryIntoPOBOM(bomList, tpSourceObj, {preferTechPack: poHasBlankBOM || tpIsNewer});
    bomList=merged.rows;
    carriedOverFromTPNote=merged.note;
+   didCarryOverFromTP=true;
   }
  }
- // Enforce 3-tier cost precedence on every row:
- // 1. Explicit manual user override (cost_source === 'USER_OVERRIDE') always stays anchored
- // 2. Explicit PO or Tech Pack printed cost overrides any earlier guessed/carried-over cost
- // 3. Otherwise keep carried-over Tech Pack Inquiry cost
- applyDocumentCostPrecedence(bomList, docCostLookup);
+ // Preserve ALL user-saved WIP entries (filled costs, intentionally blank rows, auto-populated costs, and manual overrides)
+ // verbatim when restoring a saved WIP draft! Only auto-apply document printed costs on fresh/unsaved rows,
+ // OR when a PO document explicitly prints a PO-level item cost that overrides an un-overridden Tech Pack value.
+ applyDocumentCostPrecedence(bomList, docCostLookup, {preserveSavedDraft: loadedFromSavedWip && !didCarryOverFromTP, onlyPOOverrides: didCarryOverFromTP});
  for(const row of bomList)makeRow('material',row);
  if(!bomList.length)makeRow('material');
- $('review-note').value=saved?.review_note??localDraft?.review_note??dbDraft?.review_note??'';
- $('acknowledged').checked=saved?.acknowledged??localDraft?.acknowledged??false;
+ $('review-note').value=saved?.review_note??activeWipDraft?.review_note??dbDraft?.review_note??'';
+ $('acknowledged').checked=saved?.acknowledged??activeWipDraft?.acknowledged??false;
+ const wipSt=$('wip-save-status');
+ if(activeServerDraft){
+  const who=activeServerDraft._updated_by||'team';
+  const when=activeServerDraft.saved_at?new Date(activeServerDraft.saved_at).toLocaleTimeString():'';
+  const lbl=`✓ Shared WIP (${who}${when?' · '+when:''})`;
+  if(wipSt){wipSt.textContent=lbl;wipSt.style.color='#15803d';wipSt.style.fontWeight='700';}
+  setFloatingWipState(lbl,'saved');
+ }else if(carriedOverFromTPNote){
+  setFloatingWipState('Synced from Tech Pack — click Save WIP','dirty');
+ }else{
+  if(wipSt){wipSt.textContent='';}
+  setFloatingWipState('Ready — edits save to server','');
+ }
+ const localDraft=activeWipDraft;
  $('result').querySelector?.('.reset-fresh-pdf-btn')?.remove();
  $('result').querySelector?.('.rfq-next-po-wrap')?.remove();
  const resLabel=$('result').querySelector?.('.chapter-label');
@@ -862,8 +895,9 @@ function applyOption(i, forceFresh=false){
  renderOrderSummary(Boolean(carriedOverFromTPNote));
 }
 function invalidateReview(){
- analysisEpoch++;preview=null;analyzedSources=null;poOptions=[];materials=[];techHints=[];reconciliationFlags=[];preOBHints=[];drawings=[];existingDrafts=[];
+ analysisEpoch++;preview=null;analyzedSources=null;poOptions=[];materials=[];techHints=[];reconciliationFlags=[];preOBHints=[];drawings=[];existingDrafts=[];sharedWorkDrafts={};techpackInquiryDraft=null;carriedOverFromTPNote='';
  selectedOption=-1;confirmedSupersedeDigest='';optionEdits.clear();$('review').hidden=true;$('result').hidden=true;
+ const dock=optEl('floating-wip-bar');if(dock)dock.hidden=true;
  $('analyze').disabled=false;
  clearConflictBanner();
  report('load-message','Sources changed. Read order details again before reviewing or saving.');
@@ -1095,8 +1129,10 @@ function buildDocCostLookup(poOpt){
  }
  return bySku;
 }
-function applyDocumentCostPrecedence(rows, docCostLookup){
+function applyDocumentCostPrecedence(rows, docCostLookup, opts={}){
  if(!docCostLookup||!docCostLookup.size)return;
+ const preserveSaved=Boolean(opts.preserveSavedDraft);
+ const onlyPO=Boolean(opts.onlyPOOverrides);
  for(const r of (rows||[])){
   const sku=String(r.material_sku||'').trim().toUpperCase();
   if(!sku)continue;
@@ -1104,8 +1140,23 @@ function applyDocumentCostPrecedence(rows, docCostLookup){
   if(!doc)continue;
   r.doc_unit_cost=doc.unit_cost;
   r.doc_cost_note=doc.note;
-  // Document printed cost overrides any earlier guessed/carried-over cost UNLESS the user explicitly
-  // made a manual override on this item to anchor to real-life negotiated vendor rates.
+  // If restoring an already-saved WIP draft, preserve the user's exact saved values verbatim
+  // (their manual fills, intentional blanks, kept auto-populated costs, and manual overrides).
+  if(preserveSaved){
+   if(r.unit_cost!==undefined && r.unit_cost!=='' && !r.cost_source){
+    r.cost_source=(Number(r.unit_cost)===Number(doc.unit_cost))?doc.source:'USER_OVERRIDE';
+   }
+   continue;
+  }
+  // When carrying over from Tech Pack Inquiry to PO + Tech Pack, preserve all Tech Pack Inquiry
+  // entries (including intentional blanks & manual overrides), and ONLY let an explicit PO-level
+  // printed cost (PO_DOC) override non-manual items.
+  if(onlyPO && doc.source!=='PO_DOC'){
+   if(r.unit_cost!==undefined && r.unit_cost!=='' && !r.cost_source){
+    r.cost_source=(Number(r.unit_cost)===Number(doc.unit_cost))?doc.source:'USER_OVERRIDE';
+   }
+   continue;
+  }
   if(r.cost_source!=='USER_OVERRIDE'){
    r.unit_cost=doc.unit_cost;
    r.cost_source=doc.source;
@@ -1114,19 +1165,17 @@ function applyDocumentCostPrecedence(rows, docCostLookup){
 }
 function getTechPackInquiryBOMSource(styleCode){
  const stKey=String(styleCode||'').trim().toUpperCase();
- let srvMats=Array.isArray(techpackInquiryDraft?.payload?.materials)?techpackInquiryDraft.payload.materials:null;
- let srvMs=techpackInquiryDraft?.updated_at?Date.parse(techpackInquiryDraft.updated_at)||0:0;
- let locDraft=null;
- if(analyzedSources?.bom && stKey){
-  locDraft=readWorkDraft(analyzedSources.bom,analyzedSources.bom,'INQ-'+stKey);
- }
- let locMats=Array.isArray(locDraft?.materials)&&locDraft.materials.length?locDraft.materials:null;
- let locMs=Number(locDraft?.saved_at||0);
- if(locMats && locMs>=srvMs){
-  return {materials:locMats, poNumber:locDraft.po_number||('INQ-'+stKey), updatedMs:locMs, updatedBy:'browser'};
- }
+ // Always prefer server PostgreSQL Tech Pack Inquiry draft so all colleagues (dev, dev1) stay in sync
+ const srvMats=Array.isArray(techpackInquiryDraft?.payload?.materials)?techpackInquiryDraft.payload.materials:null;
+ const srvMs=techpackInquiryDraft?.updated_at?Date.parse(techpackInquiryDraft.updated_at)||0:0;
  if(srvMats && srvMats.length){
   return {materials:srvMats, poNumber:techpackInquiryDraft.po_number||('INQ-'+stKey), updatedMs:srvMs, updatedBy:techpackInquiryDraft.updated_by||'team'};
+ }
+ if(analyzedSources?.bom && stKey){
+  const locDraft=readWorkDraft(analyzedSources.bom,analyzedSources.bom,'INQ-'+stKey);
+  if(Array.isArray(locDraft?.materials)&&locDraft.materials.length){
+   return {materials:locDraft.materials, poNumber:locDraft.po_number||('INQ-'+stKey), updatedMs:Number(locDraft.saved_at||0), updatedBy:'browser'};
+  }
  }
  return null;
 }
@@ -2198,8 +2247,13 @@ function renderTechPackHints(){
  const allHints=[...poHints,...techHints];
  box.hidden=!allHints.length && !coverage.bom_pages;
  if(box.hidden)return;
- box.open=true;
+ // Always stay collapsed by default to eliminate visual clutter; user expands via button-styled header
+ box.open=false;
  const total=Number(coverage.material_rows||techHints.length)+poHints.length;
+ const cntEl=optEl('tp-workbench-count');
+ if(cntEl)cntEl.textContent=`(${total} items)`;
+ const pillEl=optEl('tp-workbench-pill');
+ if(pillEl)pillEl.textContent='▸ Show Details';
  $('techpack-summary').textContent=`Recognized ${total} candidate component(s) (${poHints.length} from PO, ${techHints.length} from Tech Pack across ${coverage.bom_pages||0} BOM page(s)). 0 verified per-garment rates were imported from these PDF suggestions. Every candidate requires human review.`;
  for(const hint of allHints){
   const item=elt('article','tech-candidate',undefined,list);
@@ -2272,7 +2326,7 @@ async function analyze(){
   const out=await api(reviewUrl);
   if(epoch!==analysisEpoch||(!rfq&&$('po-source').value!==po)||$('bom-source').value!==bom)return;
   preview=out;analyzedSources={po,bom};canViewCosts=true;poOptions=out.po_options||[];
-  materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};techpackInquiryDraft=out.techpack_inquiry_draft||null;
+  materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};sharedWorkDrafts=out.shared_work_drafts||{};techpackInquiryDraft=out.techpack_inquiry_draft||null;
   if($('stage'))$('stage').textContent='Save Draft & Send to Costing →';
   applyCostVisibility();
   if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
@@ -2284,6 +2338,7 @@ async function analyze(){
   sourceExcerpts(out.po_source,'po-evidence','po-evidence-title');
   sourceExcerpts(out.bom_source,'bom-evidence','bom-evidence-title');
   $('review').hidden=false;
+  const dockEl=optEl('floating-wip-bar');if(dockEl)dockEl.hidden=false;
   const covParts=[];
   if(existingDrafts.length)covParts.push(`${existingDrafts.length} saved colleague draft(s) on file`);
   if(techHints.length)covParts.push(`${techHints.length} material item(s) in Step 2 · Cloth & Trims`);
@@ -2636,6 +2691,11 @@ async function handleSaveWipClick(triggerBtn){
 }
 document.getElementById?.('save-wip-btn')?.addEventListener?.('click',()=>void handleSaveWipClick($('save-wip-btn')));
 optEl('save-bom-wip-btn')?.addEventListener?.('click',()=>void handleSaveWipClick(optEl('save-bom-wip-btn')));
+optEl('floating-save-wip-btn')?.addEventListener?.('click',()=>void handleSaveWipClick(optEl('floating-save-wip-btn')));
+optEl('techpack-workbench')?.addEventListener?.('toggle',()=>{
+ const wb=optEl('techpack-workbench'), pill=optEl('tp-workbench-pill');
+ if(wb&&pill)pill.textContent=wb.open?'▾ Hide':'▸ Show Details';
+});
 document.getElementById?.('wip-resume-btn')?.addEventListener?.('click',()=>{
  if(lastSavedColor)activeBomColor=lastSavedColor;
  if(lastSavedStep)applyMod02Step(lastSavedStep);

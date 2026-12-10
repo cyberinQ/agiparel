@@ -134,6 +134,24 @@ body[data-ag-phase="buyer"] #order-checks{margin:4px 0 15px;line-height:1.5}
 #choose-drawer:not([open]) .choose-toggle-pill{background:#2563eb;color:#ffffff;border-color:#1d4ed8;padding:6px 13px;box-shadow:0 1px 3px rgba(37,99,235,0.3)}
 #choose-drawer:not([open])>.choose-summary-bar:hover .choose-toggle-pill{background:#1d4ed8}
 
+/* Button-styled collapsed "More material details found in the tech pack" drawer */
+.tp-workbench-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;border-radius:10px;padding:6px 4px;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease}
+.tp-workbench-summary::-webkit-details-marker{display:none}
+.tp-workbench-drawer:not([open]){padding:10px 14px;background:#f8fafc;border:1.5px solid #93c5fd}
+.tp-workbench-drawer:not([open]):hover{background:#eff6ff;border-color:#2563eb;box-shadow:0 3px 10px rgba(37,99,235,0.14)}
+.tp-workbench-drawer:not([open]) .choose-toggle-pill{background:#2563eb;color:#ffffff;border-color:#1d4ed8;padding:6px 13px;box-shadow:0 1px 3px rgba(37,99,235,0.28)}
+.tp-workbench-drawer:not([open]):hover .choose-toggle-pill{background:#1d4ed8}
+
+/* Floating Save WIP dock — always within reach while editing BOM/Spec/Matrix */
+.mod02-floating-save{position:fixed;right:22px;bottom:76px;z-index:45;display:inline-flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;background:#0f172a;color:#f8fafc;border-radius:999px;box-shadow:0 10px 28px rgba(15,23,42,0.32);border:1px solid #334155}
+.mod02-floating-save[hidden]{display:none!important}
+.mod02-floating-state{font-size:12px;font-weight:700;color:#cbd5e1;white-space:nowrap}
+.mod02-floating-state.is-dirty{color:#fde68a}
+.mod02-floating-state.is-saved{color:#86efac}
+.mod02-floating-btn{min-height:36px!important;padding:6px 14px!important;border-radius:999px!important;font-size:12.5px!important;background:#2563eb!important;color:#fff!important;white-space:nowrap}
+.mod02-floating-btn:hover{background:#1d4ed8!important}
+@media(max-width:600px){.mod02-floating-save{right:12px;bottom:68px;max-width:calc(100vw - 24px)}}
+
 /* Author: Sunil Jain, CyberinQ LLC — Compact BOM worksheet with Unit Cost, Cost/pc & single Wastage % */
 .bom-worksheet-table{min-width:1160px}
 .bom-worksheet-table th,.bom-worksheet-table td{padding:7px 6px}

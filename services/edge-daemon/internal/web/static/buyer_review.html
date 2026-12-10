@@ -68,8 +68,12 @@
   <p class="support" data-mod02-step-only="2">Select a colorway to verify cloth &amp; trims (if a file only has a name, we’ll suggest a code to confirm), or use "Copy Rates to Other Colors".</p>
   <div id="bom-color-bar" class="bom-color-bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;padding:10px 12px;background:#f0f6ff;border:1px solid #bfdbfe;border-radius:10px;" hidden></div>
   <div class="scroll"><table class="bom-worksheet-table"><thead><tr><th class="bom-col-code">Material code</th><th class="bom-col-type">Type</th><th class="bom-col-desc">Description</th><th class="bom-col-supp">Supplier</th><th class="bom-col-rate" title="Quantity consumed per garment">Qty / pc</th><th class="bom-col-uom">Unit</th><th class="bom-col-allow" title="Wastage / cutting buffer percentage">Wastage %</th><th class="bom-col-ucost" title="Cost per unit (e.g. $/m or $/pc)">Unit Cost ($)</th><th class="bom-col-gcost" title="Qty/pc × (1 + Wastage%) × Unit Cost">Cost / pc ($)</th><th class="bom-col-net" title="Active color total net quantity &amp; material cost">Color Net Req &amp; Cost</th><th class="bom-col-orig">Origin</th><th class="bom-col-del">Del</th></tr></thead><tbody id="bom-rows"></tbody></table></div>
-  <details id="techpack-workbench" class="techpack-panel" hidden aria-label="Tech-pack material evidence"><summary>More material details found in the tech pack</summary>
-    <p class="tech-help">Some files show <strong>0.000</strong> even when fabric is needed. This is <strong>not</strong> a zero requirement. Check the original and enter a verified rate and unit before adding material. Keep alternative cloth and packing instructions separate.</p>
+  <details id="techpack-workbench" class="techpack-panel tp-workbench-drawer" hidden aria-label="Tech-pack material evidence">
+    <summary class="tp-workbench-summary">
+      <span><strong>More material details found in the tech pack</strong> <span id="tp-workbench-count" style="font-size:12px;font-weight:600;color:#475569;"></span></span>
+      <span id="tp-workbench-pill" class="choose-toggle-pill">▸ Show Details</span>
+    </summary>
+    <p class="tech-help" style="margin-top:10px;">Some files show <strong>0.000</strong> even when fabric is needed. This is <strong>not</strong> a zero requirement. Check the original and enter a verified rate and unit before adding material. Keep alternative cloth and packing instructions separate.</p>
     <div id="techpack-summary" class="message" role="status"></div><div id="techpack-candidates" class="techpack-candidates"></div>
   </details>
   <div class="table-head"><h3>Colors, sizes &amp; pieces</h3><div class="actions"><button class="secondary" type="button" id="assign-upcs">Assign missing UPCs / SKU IDs</button><button class="secondary" type="button" id="add-sku">+ Add size</button></div></div>
@@ -88,6 +92,10 @@
  <div id="aggie-messages" class="aggie-messages" role="log" aria-live="polite" aria-relevant="additions text"><p class="aggie-msg aggie-msg-bot">Hi! What would you like to know about the order?</p></div>
  <div class="aggie-compose"><label class="aggie-label" for="aggie-input">Ask Aggie</label><div class="aggie-compose-row"><textarea id="aggie-input" rows="2" maxlength="1000" placeholder="Type your question…"></textarea><button id="aggie-send" class="aggie-send" type="button">Send</button></div><p id="aggie-status" class="aggie-status" role="status">Aggie checks the records you're allowed to see.</p></div>
 </section>
+<div id="floating-wip-bar" class="mod02-floating-save" hidden aria-live="polite">
+ <span id="floating-wip-state" class="mod02-floating-state">All changes saved</span>
+ <button type="button" id="floating-save-wip-btn" class="primary mod02-floating-btn">💾 Save WIP</button>
+</div>
 <datalist id="ag-uom-list"><option value="m"><option value="yd"><option value="pcs"><option value="set"><option value="cone"><option value="kg"><option value="g"><option value="cm"></datalist>
 </body>
 </html>

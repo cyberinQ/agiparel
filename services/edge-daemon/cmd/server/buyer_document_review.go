@@ -2078,6 +2078,33 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		}
 		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
 		preOBHints, obSpecProfile := buildBuyerPreOBHintsWithProfile(ctx, tx, tenant, opts, techHints, po, bom)
+		// Synchronously load ALL shared server WIP drafts for this exact (po.ID, bom.ID) pair so
+		// PostgreSQL is ALWAYS the single source of truth across all collaborating users (dev, dev1, etc.)
+		// with zero localStorage split-brain or async overwrite races.
+		sharedWorkDrafts := map[string]any{}
+		if wdRows, wdErr := tx.QueryContext(ctx, `
+			SELECT po_document_id, bom_document_id, po_number, payload, updated_by, updated_at
+			FROM buyer_work_drafts_v56
+			WHERE tenant_id=$1 AND po_document_id=$2 AND bom_document_id=$3
+			ORDER BY updated_at DESC`, tenant, po.ID, bom.ID); wdErr == nil {
+			for wdRows.Next() {
+				var dPO, dBOM, dNum, dBy string
+				var dPayload []byte
+				var dAt time.Time
+				if wdRows.Scan(&dPO, &dBOM, &dNum, &dPayload, &dBy, &dAt) == nil && len(dPayload) > 0 {
+					sharedWorkDrafts[dNum] = map[string]any{
+						"po_document_id":  dPO,
+						"bom_document_id": dBOM,
+						"po_number":       dNum,
+						"payload":         json.RawMessage(dPayload),
+						"updated_by":      dBy,
+						"updated_at":      dAt,
+					}
+				}
+			}
+			wdRows.Close()
+		}
+
 		// When moving from Option 1 (Tech Pack Inquiry) to Option 2 (Buyer PO Arrived),
 		// fetch the latest persisted Tech Pack Inquiry BOM/work draft so all laborious per-piece
 		// inputs (rates, wastage %, unit costs, suppliers, custom items) carry over automatically.
@@ -2129,6 +2156,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		docJSON(w, 200, map[string]any{
 			"mode":                    reviewMode,
 			"techpack_profile":        tpProfile,
+			"shared_work_drafts":      sharedWorkDrafts,
 			"techpack_inquiry_draft":  tpInquiryDraft,
 			"po_source":               po,
 			"bom_source":              bom,
