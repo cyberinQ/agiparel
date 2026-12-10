@@ -85,7 +85,44 @@ function applyCostVisibility(){
   }
  });
 }
-let workDraftTimer=null, wipToastTimer=null;
+let workDraftTimer=null, wipToastTimer=null, lastPendingDraftArgs=null;
+function buildCurrentWorkDraftPayload(){
+ if(!analyzedSources)return null;
+ let poNum=$('po-number').value.trim();
+ if(!poNum){
+  const stCode=$('style-code').value.trim().toUpperCase()||'DRAFT';
+  poNum=(analyzedSources.po===analyzedSources.bom?'INQ-':'PO-')+stCode;
+ }
+ const packMode=$('multiple-po')?.querySelector('.po-pivot-card')?.dataset?.packMode||'';
+ return {
+  poDoc:analyzedSources.po,
+  bomDoc:analyzedSources.bom,
+  poNum,
+  payload:{
+   po_number:poNum,
+   style_code:$('style-code').value.trim(),
+   packing_mode:packMode,
+   last_step:activeMod02Step,
+   last_bom_color:activeBomColor,
+   skus:readRows('sku-rows'),
+   materials:readRows('bom-rows'),
+   draft_ob:preOBHints,
+   resolutions:anomalyResolutions,
+   review_note:$('review-note').value,
+   acknowledged:$('acknowledged').checked,
+   saved_at:Date.now()
+  }
+ };
+}
+async function flushWorkDraftBeforeSwitch(){
+ if(!analyzedSources || $('review')?.hidden)return;
+ const snap=buildCurrentWorkDraftPayload();
+ if(!snap)return;
+ if(workDraftTimer){clearTimeout(workDraftTimer);workDraftTimer=null;}
+ lastPendingDraftArgs=null;
+ try{window.localStorage?.setItem(workDraftKey(snap.poDoc,snap.bomDoc,snap.poNum),JSON.stringify(snap.payload));}catch{}
+ await syncWorkDraftToServer(snap.poDoc,snap.bomDoc,snap.poNum,snap.payload,true);
+}
 function showWipToast(msg, isError=false){
  if(typeof document==='undefined'||!document.body)return;
  let toast=document.querySelector?.('.mod02-save-toast');
@@ -114,33 +151,52 @@ function setFloatingWipState(text, mode='saved'){
 }
 function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
  if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return Promise.resolve(null);
- if(workDraftTimer)clearTimeout(workDraftTimer);
- const run=()=>fetch('/api/v1/buyer-review/work-draft',{
-  method:'PUT',credentials:'same-origin',
-  headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
- }).then(async r=>{
-  if(!r.ok)return null;
-  const out=await r.json().catch(()=>null);
-  if(out?.saved){
-   const nowISO=new Date().toISOString();
-   const savedRecord={po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload,updated_by:out.updated_by||preview?.current_actor||'user',updated_at:nowISO};
-   sharedWorkDrafts[poNum]=savedRecord;
-   if(poDoc===bomDoc)techpackInquiryDraft=savedRecord;
-   const tStr=new Date().toLocaleTimeString();
-   const st=document.getElementById?.('wip-save-status');
-   if(st){
-    st.textContent=`✓ Saved by ${savedRecord.updated_by} (${tStr})`;
-    st.style.color='#15803d';st.style.fontWeight='700';
+ if(workDraftTimer){clearTimeout(workDraftTimer);workDraftTimer=null;}
+ lastPendingDraftArgs={poDoc,bomDoc,poNum,payload};
+ const run=(keepalive=false)=>{
+  lastPendingDraftArgs=null;
+  return fetch('/api/v1/buyer-review/work-draft',{
+   method:'PUT',credentials:'same-origin',keepalive,
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
+  }).then(async r=>{
+   if(!r.ok)return null;
+   const out=await r.json().catch(()=>null);
+   if(out?.saved){
+    const nowISO=new Date().toISOString();
+    const savedRecord={po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload,updated_by:out.updated_by||preview?.current_actor||'user',updated_at:nowISO};
+    sharedWorkDrafts[poNum]=savedRecord;
+    if(poDoc===bomDoc)techpackInquiryDraft=savedRecord;
+    const tStr=new Date().toLocaleTimeString();
+    const st=document.getElementById?.('wip-save-status');
+    if(st){
+     st.textContent=`✓ Saved by ${savedRecord.updated_by} (${tStr})`;
+     st.style.color='#15803d';st.style.fontWeight='700';
+    }
+    setFloatingWipState(`✓ Saved (${savedRecord.updated_by} · ${tStr})`,'saved');
    }
-   setFloatingWipState(`✓ Saved (${savedRecord.updated_by} · ${tStr})`,'saved');
-  }
-  return out;
- }).catch(()=>null);
- if(immediate)return run();
+   return out;
+  }).catch(()=>null);
+ };
+ if(immediate)return run(false);
  setFloatingWipState('● Saving edits…','dirty');
- workDraftTimer=setTimeout(()=>{void run();},600);
+ workDraftTimer=setTimeout(()=>{workDraftTimer=null;void run(false);},600);
  return Promise.resolve(null);
+}
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+ window.addEventListener('pagehide',()=>{
+  if(!lastPendingDraftArgs)return;
+  const {poDoc,bomDoc,poNum,payload}=lastPendingDraftArgs;
+  lastPendingDraftArgs=null;
+  if(workDraftTimer){clearTimeout(workDraftTimer);workDraftTimer=null;}
+  try{
+   fetch('/api/v1/buyer-review/work-draft',{
+    method:'PUT',credentials:'same-origin',keepalive:true,
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
+   });
+  }catch{}
+ });
 }
 async function loadServerWorkDraft(poDoc,bomDoc,poNum){
  if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return null;
@@ -324,7 +380,7 @@ function syncScopedBOMOptions(selectedPOId, showAll=false){
  const bomSel=$('bom-source');
  const prevBOM=bomSel.value;
  bomSel.replaceChildren();
- opt(bomSel,'','Choose file…');
+ opt(bomSel,'','Choose Tech Pack…');
  const nonPOFiles=sources.filter(x=>extractFileStyleAndRole(x.filename).role!=='ANCHOR_PO');
  const bomPool=nonPOFiles.length?nonPOFiles:sources;
  const poItem=sources.find(x=>x.id===selectedPOId);
@@ -348,7 +404,6 @@ function syncScopedBOMOptions(selectedPOId, showAll=false){
  const preferredTP=matching.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||matching[0];
  if(matching.some(x=>x.id===prevBOM))bomSel.value=prevBOM;
  else if(preferredTP)bomSel.value=preferredTP.id;
- report('load-message',`Scoped to Style ${poInfo.styleKey}: matched ${matching.length} Tech Pack / Bulletin file(s) (${matching.map(x=>x.filename).join(' · ')}).`);
 }
 
 async function loadSources(){
@@ -381,7 +436,7 @@ async function loadSources(){
 
   syncScopedBOMOptions('', true);
   if(!sources.length){
-   report('load-message','No Tech Pack or Buyer PO uploaded yet. Click "Upload records ↗" to upload a buyer Tech Pack first.');
+   report('load-message','No Tech Pack or Buyer PO uploaded yet. Click "Upload New Files ↗" to add one.');
    return;
   }
 
@@ -396,7 +451,8 @@ async function loadSources(){
   const qpBomDoc=getQP('bom_doc');
   const qpPo=getQP('po');
   const qpStep=getQP('step');
-  const wantsPOMode=qpMode.toLowerCase()==='po'||Boolean(qpPoDoc);
+  const lastSel=readLastSelection();
+  const wantsPOMode=qpMode.toLowerCase()==='po'||Boolean(qpPoDoc)||(!qpMode&&!qpBomDoc&&lastSel?.mode==='po'&&Boolean(lastSel?.po_document_id)&&sources.some(x=>x.id===lastSel.po_document_id));
   if(wantsPOMode && optEl('mode-po')){optEl('mode-po').checked=true;}
   if(qpStep && ['1','2','3','4','all'].includes(qpStep)){activeMod02Step=qpStep;}
   syncIntakeModeUI();
@@ -408,10 +464,10 @@ async function loadSources(){
    const preferredTP=(qpBomDoc && sources.find(x=>x.id===qpBomDoc))||(lastBomId && techPacks.find(x=>x.id===lastBomId))||techPacks[0]||otherFiles[0]||sources[0];
    if(preferredTP){
     $('bom-source').value=preferredTP.id;
-    report('load-message',`Reading Tech Pack ${preferredTP.filename}…`);
+    report('load-message',`Loading ${preferredTP.filename}…`);
     void analyze();
    } else {
-    report('load-message','No Tech Pack uploaded yet. Click "Upload records ↗" to upload a buyer Tech Pack.');
+    report('load-message','No Tech Pack uploaded yet. Click "Upload New Files ↗" to add one.');
    }
    return;
   }
@@ -446,8 +502,12 @@ async function loadSources(){
   if(primaryPO){
    poSel.value=primaryPO.id;
    syncScopedBOMOptions(primaryPO.id,false);
+   if(optEl('choose-dropdown') && poSel.value && $('bom-source').value){
+    void analyze();
+    return;
+   }
   }
-  report('load-message',`Stage 2 (Buyer PO Arrived): ${anchorPOs.length} detected PO(s) and ${otherFiles.length} Tech Pack(s) ready to match.`);
+  report('load-message','');
  }catch(err){report('load-message',err.message,true)}
 }
 
@@ -828,8 +888,9 @@ function applyOption(i, forceFresh=false){
   swBtn.addEventListener('click',()=>{
    const poRad=optEl('mode-po');
    if(poRad){
-    poRad.checked=true;invalidateReview();syncIntakeModeUI();
-    const cd=optEl('choose-drawer');if(cd)cd.open=true;
+    poRad.checked=true;
+    syncIntakeModeUI({resetForPick:true});
+    setChooseDropdownOpen(true);
     $('choose')?.scrollIntoView({behavior:'smooth',block:'start'});
    }
   });
@@ -2286,31 +2347,112 @@ function renderTechPackHints(){
 function sourceExcerpts(src,target,title){$(target).replaceChildren();$(title).textContent=src.filename;const segments=src.segments||[];for(const s of segments.slice(0,35)){const row=elt('div','source-row',undefined,$(target)),lnk=elt('a','',`Page/Row #${s.ordinal}`,row);lnk.href=`/documents?document=${encodeURIComponent(src.id)}&segment=${s.ordinal}`;lnk.target='_blank';lnk.rel='noopener';elt('span','',` · ${s.kind} · `,row);const pre=elt('pre','',s.content.slice(0,360)+(s.content.length>360?'…':''),row)}if(segments.length>35)elt('p','',`Showing 35 of ${segments.length} snippets. Open the document to search the rest.`,$(target))}
 function optEl(id){return typeof document.querySelector==='function'?document.querySelector('#'+id):null;}
 function isRFQMode(){return Boolean(optEl('mode-rfq')?.checked);}
-function syncIntakeModeUI(){
+function setChooseDropdownOpen(open){
+ const dd=optEl('choose-dropdown'),btn=optEl('choose-files-btn'),caret=optEl('choose-caret');
+ if(dd)dd.hidden=!open;
+ if(btn)btn.setAttribute('aria-expanded',String(Boolean(open)));
+ if(caret)caret.textContent=open?'▴':'▾';
+ if(!open && analyzedSources && !$('review')?.hidden){
+  const loadedIsRFQ=analyzedSources.po===analyzedSources.bom;
+  if(loadedIsRFQ && optEl('mode-rfq'))optEl('mode-rfq').checked=true;
+  if(!loadedIsRFQ && optEl('mode-po'))optEl('mode-po').checked=true;
+  if(!loadedIsRFQ)$('po-source').value=analyzedSources.po;
+  syncScopedBOMOptions(loadedIsRFQ?'':analyzedSources.po,loadedIsRFQ);
+  $('bom-source').value=analyzedSources.bom;
+  const poWrap=optEl('po-source-wrap');if(poWrap)poWrap.hidden=loadedIsRFQ;
+  const rfqOpt=optEl('mode-rfq-opt'),poOpt=optEl('mode-po-opt');
+  if(rfqOpt)rfqOpt.className='mod02-mode-opt'+(loadedIsRFQ?' is-selected':'');
+  if(poOpt)poOpt.className='mod02-mode-opt'+(!loadedIsRFQ?' is-selected':'');
+  const wf1=optEl('wf-pill-1'),wf3=optEl('wf-pill-3');
+  if(wf1)wf1.className='wf-pill'+(loadedIsRFQ?' is-active':'');
+  if(wf3)wf3.className='wf-pill'+(!loadedIsRFQ?' is-active':'');
+ }
+}
+function syncIntakeModeUI(opts={}){
  const rfq=isRFQMode();
- const poWrap=optEl('po-source-wrap'),help=optEl('choose-mode-help'),an=optEl('analyze');
+ const poWrap=optEl('po-source-wrap');
  if(poWrap)poWrap.hidden=rfq;
- if(help)help.textContent=rfq
-  ?'Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials & draft OB, then quote a price before any PO is issued.'
-  :'Stage 2 (Buyer PO Arrived): Match the formal Purchase Order with its Tech Pack to confirm final quantities, lock the Operation Bulletin & reserve store stock.';
- if(an)an.textContent=rfq?'Assess Tech Pack →':'Access Details →';
+ const rfqOpt=optEl('mode-rfq-opt'),poOpt=optEl('mode-po-opt');
+ if(rfqOpt)rfqOpt.className='mod02-mode-opt'+(rfq?' is-selected':'');
+ if(poOpt)poOpt.className='mod02-mode-opt'+(!rfq?' is-selected':'');
+ const wf1=optEl('wf-pill-1'),wf3=optEl('wf-pill-3');
+ if(wf1)wf1.className='wf-pill'+(rfq?' is-active':'');
+ if(wf3)wf3.className='wf-pill'+(!rfq?' is-active':'');
  if(rfq && sources.length){
   syncScopedBOMOptions('', true);
-  const tp=sources.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||sources[0];
-  if(tp && !$('bom-source').value)$('bom-source').value=tp.id;
+  if(opts.resetForPick){
+   $('bom-source').value='';
+  } else {
+   const tp=sources.find(x=>extractFileStyleAndRole(x.filename).role==='TECH_PACK')||sources[0];
+   if(tp && !$('bom-source').value)$('bom-source').value=tp.id;
+  }
  } else if(!rfq && sources.length){
-  const anchorPOs=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='ANCHOR_PO');
-  if(!$('po-source').value && anchorPOs[0])$('po-source').value=anchorPOs[0].id;
-  syncScopedBOMOptions($('po-source').value, false);
+  if(opts.resetForPick){
+   $('po-source').value='';
+   syncScopedBOMOptions('', true);
+   $('bom-source').value='';
+  } else {
+   const anchorPOs=sources.filter(x=>extractFileStyleAndRole(x.filename).role==='ANCHOR_PO');
+   if(!$('po-source').value && anchorPOs[0])$('po-source').value=anchorPOs[0].id;
+   syncScopedBOMOptions($('po-source').value, false);
+  }
  }
- applyMod02Step(activeMod02Step);
+ if(!opts.resetForPick)applyMod02Step(activeMod02Step);
 }
-if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
-if(optEl('choose-drawer'))optEl('choose-drawer').addEventListener('toggle',()=>{
- const cd=optEl('choose-drawer'),hint=optEl('choose-toggle-hint');
- if(cd&&hint)hint.textContent=cd.open?'▾ Hide':'▸ Choose / Change Files';
+if(optEl('choose-files-btn')){
+ optEl('choose-files-btn').addEventListener('click',e=>{
+  e.stopPropagation();
+  const dd=optEl('choose-dropdown');
+  setChooseDropdownOpen(Boolean(dd?.hidden));
+ });
+}
+if(optEl('choose-dropdown')){
+ optEl('choose-dropdown').addEventListener('click',e=>e.stopPropagation());
+}
+if(typeof document.addEventListener==='function'){
+ document.addEventListener('click',()=>{
+  const dd=optEl('choose-dropdown');
+  if(dd && !dd.hidden)setChooseDropdownOpen(false);
+ });
+ document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+   const dd=optEl('choose-dropdown');
+   if(dd && !dd.hidden)setChooseDropdownOpen(false);
+  }
+ });
+}
+if(optEl('wf-pill-1'))optEl('wf-pill-1').addEventListener('click',()=>{
+ const r=optEl('mode-rfq');
+ const switching=Boolean(r && !r.checked);
+ if(r)r.checked=true;
+ syncIntakeModeUI({resetForPick:switching});
+ setChooseDropdownOpen(true);
 });
-if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();if($('bom-source').value)void analyze();});
+if(optEl('wf-pill-3'))optEl('wf-pill-3').addEventListener('click',()=>{
+ const r=optEl('mode-po');
+ const switching=Boolean(r && !r.checked);
+ if(r)r.checked=true;
+ syncIntakeModeUI({resetForPick:switching});
+ setChooseDropdownOpen(true);
+});
+for(const navId of ['wf-link-costing','wf-link-ob']){
+ const el=optEl(navId);
+ if(el)el.addEventListener('click',()=>{
+  const st=($('style-code')?.value||'').trim().toUpperCase();
+  const po=($('po-number')?.value||'').trim();
+  if(navId==='wf-link-costing' && st)el.href=`/costing?style=${encodeURIComponent(st)}`;
+  if(navId==='wf-link-ob' && st)el.href=`/operation-bulletin?style=${encodeURIComponent(st)}${po?'&po='+encodeURIComponent(po):''}`;
+  void flushWorkDraftBeforeSwitch();
+ });
+}
+if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{
+ syncIntakeModeUI({resetForPick:true});
+ setChooseDropdownOpen(true);
+});
+if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{
+ syncIntakeModeUI({resetForPick:true});
+ setChooseDropdownOpen(true);
+});
 syncIntakeModeUI();
 async function analyze(){
  const rfq=isRFQMode();
@@ -2351,23 +2493,18 @@ async function analyze(){
   if(activeStyle&&preOBHints.length&&typeof window!=='undefined'&&window.localStorage){
    try{window.localStorage.setItem(`agiparel:buyer-review:preob:v1:${activeStyle}`,JSON.stringify(preOBHints));}catch{}
   }
-  saveLastSelection({po_document_id:po,bom_document_id:bom,po_number:$('po-number').value.trim()||poOptions[0]?.po_number||''});
-  report('load-message','Order details are ready. Check them below.');
-  // Auto-collapse top "Choose buyer files" drawer so the active review workspace takes focus
-  const chooseDrawer=optEl('choose-drawer');
+  saveLastSelection({mode:rfq?'rfq':'po',po_document_id:po,bom_document_id:bom,po_number:$('po-number').value.trim()||poOptions[0]?.po_number||''});
+  report('load-message','');
+  // Update active file pill & close dropdown so the review workspace stays in focus
   const chooseMeta=optEl('choose-summary-meta');
-  const chooseHint=optEl('choose-toggle-hint');
   if(chooseMeta){
    const poName=out.po_source?.filename||'';
    const bomName=out.bom_source?.filename||'';
    const fileLabel=poName&&bomName&&poName!==bomName?`${poName} + ${bomName}`:(bomName||poName);
-   chooseMeta.textContent=fileLabel?`· ${isRFQMode()?'Tech Pack Inquiry':'PO + Tech Pack'}: ${fileLabel}`:'';
+   chooseMeta.textContent=fileLabel?`${isRFQMode()?'Tech Pack Only':'Tech Pack + PO'} · ${fileLabel}`:'';
+   chooseMeta.hidden=!fileLabel;
   }
-  if(chooseDrawer){
-   chooseDrawer.open=false;
-   if(chooseHint)chooseHint.textContent='▸ Choose / Change Files';
-  }
-  $('review').scrollIntoView({behavior:'smooth',block:'start'});
+  setChooseDropdownOpen(false);
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
  finally{if(epoch===analysisEpoch)$('analyze').disabled=false}
 }
@@ -2593,11 +2730,53 @@ async function stage(){
  }finally{$('stage').disabled=false}
 }
 $('analyze').addEventListener('click',()=>void analyze());
-$('po-source').addEventListener('change',()=>{
+$('po-source').addEventListener('change',async ()=>{
+ if(optEl('choose-dropdown')){
+  const poId=$('po-source').value;
+  if(!poId)return;
+  await flushWorkDraftBeforeSwitch();
+  invalidateReview();
+  syncScopedBOMOptions(poId,false);
+  if($('bom-source').value){
+   setChooseDropdownOpen(false);
+   void analyze();
+  }else{
+   report('load-message','Now pick the matching Tech Pack below.');
+   $('bom-source').focus();
+  }
+  return;
+ }
  invalidateReview();
  syncScopedBOMOptions($('po-source').value,false);
 });
-$('bom-source').addEventListener('change',()=>{
+$('bom-source').addEventListener('change',async ()=>{
+ if(optEl('choose-dropdown')){
+  const bomId=$('bom-source').value;
+  if(!bomId)return;
+  if(isRFQMode()){
+   await flushWorkDraftBeforeSwitch();
+   invalidateReview();
+   setChooseDropdownOpen(false);
+   void analyze();
+   return;
+  }
+  if(!$('po-source').value){
+   const bomItem=sources.find(x=>x.id===bomId);
+   const sk=bomItem?extractFileStyleAndRole(bomItem.filename).styleKey:'';
+   const matchPO=sk?sources.find(x=>extractFileStyleAndRole(x.filename).role==='ANCHOR_PO'&&extractFileStyleAndRole(x.filename).styleKey===sk):null;
+   if(matchPO)$('po-source').value=matchPO.id;
+  }
+  if($('po-source').value){
+   await flushWorkDraftBeforeSwitch();
+   invalidateReview();
+   setChooseDropdownOpen(false);
+   void analyze();
+  }else{
+   report('load-message','Now pick the matching Purchase Order (PO) above.');
+   $('po-source').focus();
+  }
+  return;
+ }
  invalidateReview();
  if(isRFQMode() && $('bom-source').value){
   void analyze();

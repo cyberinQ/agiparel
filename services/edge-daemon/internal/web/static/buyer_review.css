@@ -125,14 +125,37 @@ body[data-ag-phase="buyer"] #order-checks{margin:4px 0 15px;line-height:1.5}
 .diff-yours{font-weight:750;color:#b91c1c;background:#fef2f2}
 .conflict-actions{margin-top:14px}
 
-/* Author: Sunil Jain, CyberinQ LLC — Button-highlighted collapsible Choose Buyer Files bar */
-.choose-summary-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;border-radius:10px;padding:6px 4px;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease}
-.choose-summary-bar::-webkit-details-marker{display:none}
-#choose-drawer:not([open])>.choose-summary-bar{background:#eff6ff;border:1.5px solid #60a5fa;padding:10px 14px;box-shadow:0 2px 6px rgba(37,99,235,0.10)}
-#choose-drawer:not([open])>.choose-summary-bar:hover{background:#dbeafe;border-color:#2563eb;box-shadow:0 3px 10px rgba(37,99,235,0.18)}
+/* Author: Sunil Jain, CyberinQ LLC — Minimalistic Module 02 header, workflow strip & Choose Buyer Files dropdown */
+body[data-ag-phase="buyer"] .mod02-compact-header{padding:16px 0 10px}
+body[data-ag-phase="buyer"] .mod02-compact-header h1{font-size:clamp(22px,2.4vw,28px);font-weight:800;letter-spacing:-0.6px;margin:0 0 10px;color:#0f172a}
+.mod02-workflow-strip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;font-weight:700;color:#64748b}
+.mod02-workflow-strip .wf-arrow{color:#94a3b8;font-weight:700;user-select:none}
+.mod02-workflow-strip .wf-pill{display:inline-flex;align-items:center;padding:5px 11px;min-height:30px;border-radius:999px;background:#f1f5f9;color:#1e293b;border:1px solid #cbd5e1;text-decoration:none;font-size:12px;font-weight:700;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.mod02-workflow-strip .wf-pill:hover{background:#e2e8f0;border-color:#94a3b8;color:#0f172a}
+.mod02-workflow-strip .wf-pill.is-active{background:#0f766e;color:#ffffff;border-color:#0f766e}
+.mod02-workflow-strip .wf-pill.is-active:hover{background:#115e59;border-color:#115e59;color:#ffffff}
+
+.mod02-file-bar-wrap{margin:4px 0 16px}
+.mod02-file-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.mod02-choose-anchor{position:relative;display:inline-block}
+body[data-ag-phase="buyer"] .mod02-choose-btn{min-height:42px;padding:9px 18px;border-radius:9px;font-size:14px;font-weight:750;background:#2563eb;color:#ffffff;box-shadow:0 2px 8px rgba(37,99,235,0.24);display:inline-flex;align-items:center;gap:8px}
+body[data-ag-phase="buyer"] .mod02-choose-btn:hover{background:#1d4ed8}
+body[data-ag-phase="buyer"] .mod02-choose-btn[aria-expanded="true"]{background:#1e40af;box-shadow:0 0 0 3px rgba(37,99,235,0.22)}
+body[data-ag-phase="buyer"] .mod02-upload-btn{min-height:42px;padding:9px 15px;border-radius:9px;font-size:13.5px;font-weight:700;display:inline-flex;align-items:center}
+.mod02-active-file-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:#ffffff;border:1px solid #cbd5e1;color:#334155;font-size:12.5px;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mod02-choose-dropdown{position:absolute;top:calc(100% + 8px);left:0;z-index:55;min-width:min(540px,calc(100vw - 32px));background:#ffffff;border:1.5px solid #93c5fd;border-radius:12px;padding:14px;box-shadow:0 16px 38px rgba(15,23,42,0.16)}
+.mod02-mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.mod02-mode-opt{display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 12px;border-radius:9px;border:1.5px solid #cbd5e1;background:#f8fafc;color:#334155;font-size:13px;font-weight:750;cursor:pointer;margin:0;transition:all .15s ease}
+.mod02-mode-opt:hover{border-color:#60a5fa;background:#eff6ff;color:#1e3a8a}
+.mod02-mode-opt.is-selected{border-color:#2563eb;background:#eff6ff;color:#1d4ed8;box-shadow:inset 0 0 0 1px #2563eb}
+body[data-ag-phase="buyer"] .mod02-mode-opt input[type="radio"]{width:auto;min-height:auto;margin:0;accent-color:#2563eb}
+.mod02-file-selects{display:grid;gap:10px}
+.mod02-file-selects label{display:block;font-size:12px;font-weight:750;color:#475569;margin:0}
+.mod02-file-selects label>span{display:block;margin-bottom:5px}
+body[data-ag-phase="buyer"] .mod02-file-selects select{margin-top:0;min-height:42px;font-size:14px;padding:8px 10px;border-color:#93c5fd;background:#fff}
+.mod02-load-msg{margin:8px 0 0!important;font-size:12.5px}
+.mod02-load-msg:empty{display:none}
 .choose-toggle-pill{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:750;padding:5px 11px;border-radius:7px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;white-space:nowrap}
-#choose-drawer:not([open]) .choose-toggle-pill{background:#2563eb;color:#ffffff;border-color:#1d4ed8;padding:6px 13px;box-shadow:0 1px 3px rgba(37,99,235,0.3)}
-#choose-drawer:not([open])>.choose-summary-bar:hover .choose-toggle-pill{background:#1d4ed8}
 
 /* Button-styled collapsed "More material details found in the tech pack" drawer */
 .tp-workbench-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;border-radius:10px;padding:6px 4px;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease}

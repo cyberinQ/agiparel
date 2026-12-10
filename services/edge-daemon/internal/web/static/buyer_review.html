@@ -14,40 +14,45 @@
  <link rel="stylesheet" href="/static/worker_help_v49.css">
  <script src="/static/worker_help_v49.js" defer></script>
 </head>
-<body data-ag-phase="buyer" data-ag-simple-header="true">
+<body data-ag-phase="buyer" data-ag-simple-header="true" data-ag-hide-worker-help="true">
 <div class="buyer-app">
 <header class="buyer-top"><a href="/" class="buyer-brand"><span aria-hidden="true">▮</span> agiparel</a><nav aria-label="Buyer order navigation"><a href="/">← Home</a><button type="button" id="aggie-open" class="aggie-invite" aria-controls="aggie-chat" aria-expanded="false"><span class="aggie-face" aria-hidden="true">😄</span><span>Ask Aggie</span></button></nav></header>
 <main>
- <section class="intro" aria-labelledby="buyer-title"><span class="chapter-label">MODULE 02 · TECH PACK &amp; BUYER ORDER</span><h1 id="buyer-title">Start with the Tech Pack. Quote first, then match the Buyer PO.</h1><p><strong>1.</strong> Assess a prospective buyer’s Tech Pack first to plan fabric, trims, operations &amp; quote a price. <strong>2.</strong> Once price is agreed and the formal PO arrives, switch to <em>Buyer PO Arrived</em> to reconcile &amp; lock the order.</p></section>
- <section class="panel" id="choose" aria-labelledby="choose-title">
-  <details id="choose-drawer" open>
-   <summary id="choose-summary" class="choose-summary-bar">
-    <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong id="choose-title" style="font-size:17px;color:#1e3a5f;">Choose buyer files</strong><span id="choose-summary-meta" style="font-size:12px;font-weight:600;color:#334155;"></span></span>
-    <span style="display:inline-flex;align-items:center;gap:10px;"><a href="/documents" onclick="event.stopPropagation();" style="font-size:13px;color:#2563eb;font-weight:750;">Upload records ↗</a><span id="choose-toggle-hint" class="choose-toggle-pill">▾ Hide</span></span>
-   </summary>
-   <div style="margin-top:10px;">
-    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 10px;font-size:12px;color:#475569;font-weight:700;">
-     <span style="padding:3px 9px;border-radius:999px;background:#0f766e;color:#fff;">① Tech Pack Inquiry</span>
-     <span>→</span>
-     <a href="/costing" style="padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#0f172a;text-decoration:none;border:1px solid #cbd5e1;">② Costing &amp; Price Negotiation</a>
-     <span>→</span>
-     <span style="padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;">③ Buyer PO Arrived</span>
-     <span>→</span>
-     <a href="/operation-bulletin" style="padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#0f172a;text-decoration:none;border:1px solid #cbd5e1;">④ Final OB &amp; Lock Store</a>
+ <section class="intro mod02-compact-header" aria-labelledby="buyer-title">
+  <h1 id="buyer-title">Module 02 · Tech Pack &amp; Buyer PO</h1>
+  <div class="mod02-workflow-strip" aria-label="Order workflow">
+   <button type="button" id="wf-pill-1" class="wf-pill is-active">① Tech Pack Inquiry</button>
+   <span class="wf-arrow" aria-hidden="true">→</span>
+   <a href="/costing" id="wf-link-costing" class="wf-pill">② Costing &amp; Price Negotiation</a>
+   <span class="wf-arrow" aria-hidden="true">→</span>
+   <button type="button" id="wf-pill-3" class="wf-pill">③ Buyer PO Arrived</button>
+   <span class="wf-arrow" aria-hidden="true">→</span>
+   <a href="/operation-bulletin" id="wf-link-ob" class="wf-pill">④ Final OB &amp; Lock Store</a>
+  </div>
+ </section>
+ <section class="mod02-file-bar-wrap" id="choose" aria-label="Choose buyer files">
+  <div class="mod02-file-bar">
+   <div class="mod02-choose-anchor">
+    <button type="button" id="choose-files-btn" class="primary mod02-choose-btn" aria-expanded="false" aria-controls="choose-dropdown">Choose Buyer Files <span id="choose-caret" aria-hidden="true">▾</span></button>
+    <div id="choose-dropdown" class="mod02-choose-dropdown" hidden>
+     <div id="intake-mode-bar" class="mod02-mode-tabs" role="radiogroup" aria-label="Order mode">
+      <label class="mod02-mode-opt is-selected" id="mode-rfq-opt"><input type="radio" name="intake-mode" id="mode-rfq" value="rfq" checked><span>Tech Pack Only</span></label>
+      <label class="mod02-mode-opt" id="mode-po-opt"><input type="radio" name="intake-mode" id="mode-po" value="po"><span>Tech Pack + PO</span></label>
+     </div>
+     <div class="mod02-file-selects">
+      <label id="po-source-wrap" hidden><span>Purchase Order (PO)</span><select id="po-source"><option value="">Choose Purchase Order…</option></select></label>
+      <label id="bom-source-wrap"><span>Tech Pack</span><select id="bom-source"><option value="">Choose Tech Pack…</option></select></label>
+     </div>
     </div>
-    <div id="intake-mode-bar" role="radiogroup" aria-label="Order workflow stage" style="display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
-     <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f766e;"><input type="radio" name="intake-mode" id="mode-rfq" value="rfq" checked style="width:auto;min-height:auto;"> 1. Tech Pack Inquiry (No PO Yet — Assess &amp; Quote Price)</label>
-     <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:#0f172a;"><input type="radio" name="intake-mode" id="mode-po" value="po" style="width:auto;min-height:auto;"> 2. Buyer PO Arrived (Match Final PO + Tech Pack)</label>
-    </div>
-    <p class="support" id="choose-mode-help">Stage 1 (Pre-PO): Select the buyer’s Tech Pack to review specs, materials &amp; draft OB, then quote a price before any PO is issued.</p>
-    <div class="select-grid"><label id="po-source-wrap" hidden>Purchase order (PO)<select id="po-source"><option value="">Choose file…</option></select></label><label>Tech pack / spec sheet<select id="bom-source"><option value="">Choose file…</option></select></label></div>
-    <div class="actions"><button class="primary" type="button" id="analyze">Assess Tech Pack →</button></div>
-    <p class="message" id="load-message" role="status" aria-live="polite">Looking for uploaded Tech Packs…</p>
    </div>
-  </details>
+   <a href="/documents" id="upload-new-files-btn" class="secondary linkbtn mod02-upload-btn">Upload New Files ↗</a>
+   <span id="choose-summary-meta" class="mod02-active-file-pill" hidden></span>
+   <button type="button" id="analyze" hidden>Open</button>
+  </div>
+  <p class="message mod02-load-msg" id="load-message" role="status" aria-live="polite"></p>
  </section>
  <section class="panel" id="review" aria-labelledby="review-title" hidden>
-  <div class="section-heading"><div><h2 id="review-title">Check order details</h2><p class="support">Work one step at a time and save WIP progress whenever you pause.</p></div><div class="actions" style="margin:0;"><button class="secondary" type="button" id="save-wip-btn">Save Progress (WIP)</button></div></div>
+  <div class="section-heading"><div><h2 id="review-title">Check order details</h2></div></div>
   <div id="mod02-step-bar" class="mod02-step-bar" role="tablist" aria-label="Buyer order review steps" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px;padding:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
     <button type="button" class="secondary mod02-step-btn active" data-mod02-step="1" role="tab" aria-selected="true">1 · Spec &amp; Alerts</button>
     <button type="button" class="secondary mod02-step-btn" data-mod02-step="2" role="tab" aria-selected="false">2 · Cloth &amp; Trims (BOM)</button>
@@ -64,7 +69,7 @@
     <div id="po-metadata-grid" class="select-grid"></div>
     <div id="po-packing-rules" class="message"></div>
   </details>
-  <div class="table-head" data-mod02-step-only="2"><h3>Cloth &amp; trims</h3><div class="actions"><button class="primary" type="button" id="save-bom-wip-btn" style="min-height:38px;padding:7px 14px;">Save BOM &amp; Costs</button><button class="secondary" type="button" id="sync-tp-bom-btn" hidden>↻ Sync BOM &amp; Costs from Tech Pack</button><button class="secondary" type="button" id="fill-bom-defaults">Fill conservative estimates</button><button class="secondary" type="button" id="confirm-all-codes">Confirm all suggested codes</button><button class="secondary" type="button" id="add-material">+ Add material</button></div></div>
+  <div class="table-head" data-mod02-step-only="2"><h3>Cloth &amp; trims</h3><div class="actions"><button class="secondary" type="button" id="sync-tp-bom-btn" hidden>↻ Sync BOM &amp; Costs from Tech Pack</button><button class="secondary" type="button" id="fill-bom-defaults">Fill conservative estimates</button><button class="secondary" type="button" id="confirm-all-codes">Confirm all suggested codes</button><button class="secondary" type="button" id="add-material">+ Add material</button></div></div>
   <p class="support" data-mod02-step-only="2">Select a colorway to verify cloth &amp; trims (if a file only has a name, we’ll suggest a code to confirm), or use "Copy Rates to Other Colors".</p>
   <div id="bom-color-bar" class="bom-color-bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;padding:10px 12px;background:#f0f6ff;border:1px solid #bfdbfe;border-radius:10px;" hidden></div>
   <div class="scroll"><table class="bom-worksheet-table"><thead><tr><th class="bom-col-code">Material code</th><th class="bom-col-type">Type</th><th class="bom-col-desc">Description</th><th class="bom-col-supp">Supplier</th><th class="bom-col-rate" title="Quantity consumed per garment">Qty / pc</th><th class="bom-col-uom">Unit</th><th class="bom-col-allow" title="Wastage / cutting buffer percentage">Wastage %</th><th class="bom-col-ucost" title="Cost per unit (e.g. $/m or $/pc)">Unit Cost ($)</th><th class="bom-col-gcost" title="Qty/pc × (1 + Wastage%) × Unit Cost">Cost / pc ($)</th><th class="bom-col-net" title="Active color total net quantity &amp; material cost">Color Net Req &amp; Cost</th><th class="bom-col-orig">Origin</th><th class="bom-col-del">Del</th></tr></thead><tbody id="bom-rows"></tbody></table></div>

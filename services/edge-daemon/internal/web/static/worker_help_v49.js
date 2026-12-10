@@ -51,6 +51,7 @@
   }
   const main = document.querySelector('main');
   if (!main || document.getElementById('ag-worker-help')) return;
+  if (document.body?.dataset?.agHideWorkerHelp === 'true') return;
 
   const guide = document.createElement('details');
   guide.id = 'ag-worker-help';
