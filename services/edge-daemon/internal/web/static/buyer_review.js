@@ -16,7 +16,7 @@ const api=async(url,opts={})=>{
  }
  return r.json();
 };
-let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={};
+let sources=[],preview=null,poOptions=[],materials=[],techHints=[],reconciliationFlags=[],preOBHints=[],drawings=[],existingDrafts=[],supplierBySKU={},techpackInquiryDraft=null,carriedOverFromTPNote='';
 let analyzedSources=null, analysisEpoch=0, selectedOption=-1, confirmedSupersedeDigest='', activeMod02Step='1', anomalyResolutions={}, canViewCosts=true, activeBomColor='', lastSavedStep='', lastSavedColor='';
 const LAST_SEL_KEY='agiparel:buyer-review:last-selection:v1';
 let preferredPONumber='';
@@ -479,20 +479,19 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   descEl.addEventListener('input',fitDesc);
   if(typeof requestAnimationFrame==='function')requestAnimationFrame(fitDesc);
   cell(r,descEl,'Description');
-  const supp=field('supplier_name',item.supplier_name||'','Supplier (optional)');supp.setAttribute('list','ag-supplier-list');
-  field('per_garment',item.per_garment,'e.g. 1.85 or 4');
-  const uomInp=field('uom',item.uom,'m / yd / pcs');uomInp.setAttribute('list','ag-uom-list');
-  const allowWrap=elt('div','bom-allow-wrap');
-  const allowVal=input(item.allowance_value??(item.category==='TRIM'?'0':'2'),'','2');
+  const supp=field('supplier_name',item.supplier_name||'','Supplier');supp.setAttribute('list','ag-supplier-list');
+  const pgInp=field('per_garment',item.per_garment,'1.50');pgInp.className=(pgInp.className?pgInp.className+' ':'')+'bom-num-inp';
+  const uomInp=field('uom',item.uom,'m/pcs');uomInp.setAttribute('list','ag-uom-list');
+  const allowVal=input(item.allowance_value??(item.category==='TRIM'?'0':'2'),'bom-num-inp','2');
   allowVal.type='number';allowVal.step='0.1';allowVal.min='0';allowVal.dataset.field='allowance_value';
-  const allowMode=elt('select','',undefined,allowWrap);allowMode.dataset.field='allowance_mode';
-  opt(allowMode,'PCT','%');opt(allowMode,'FIXED','+pcs');
-  allowMode.value=item.allowance_mode||'PCT';
-  allowWrap.replaceChildren(allowVal,allowMode);
-  cell(r,allowWrap,'Wastage / Buffer');
+  cell(r,allowVal,'Wastage %');
+  const uCostInp=input(item.unit_cost??'','bom-num-inp','0.00');
+  uCostInp.type='number';uCostInp.step='0.001';uCostInp.min='0';uCostInp.dataset.field='unit_cost';
+  cell(r,uCostInp,'Unit Cost ($)');
+  const gCostSpan=elt('span','bom-garment-cost','—');
+  cell(r,gCostSpan,'Cost / pc ($)');
   const netSpan=elt('span','bom-net-req','—');
-  netSpan.style.cssText='font-weight:750;font-variant-numeric:tabular-nums;color:#1d488a;white-space:nowrap;';
-  cell(r,netSpan,'Color Net Req');
+  cell(r,netSpan,'Color Net Req & Cost');
  }
  const provenance=elt('div','origin-cell');
  const ord=input(item.source_ordinal??0,'ord','0');ord.type='number';ord.min='0';ord.max='5000';ord.dataset.field='source_ordinal';ord.hidden=true;
@@ -678,6 +677,72 @@ function applyOption(i, forceFresh=false){
    byMaterial.set(key,rowObj);
    if(altKey)byMaterial.set(altKey,rowObj);
    bomList.push(rowObj);
+  }
+ }
+ // Carry over saved Tech Pack Inquiry (Option 1) BOM work (rates, wastage %, unit costs, suppliers, custom items)
+ // into Option 2 (Buyer PO Arrived) so none of the user's single-piece BOM work is lost when the PO arrives.
+ carriedOverFromTPNote='';
+ if(!isRFQMode() && !saved && !localDraft && !dbDraft && !forceFresh){
+  let tpMats=Array.isArray(techpackInquiryDraft?.payload?.materials)?techpackInquiryDraft.payload.materials:null;
+  let tpSourcePO=techpackInquiryDraft?.po_number||'';
+  if((!tpMats||!tpMats.length) && analyzedSources?.bom){
+   const stKey=String(item.style_code||$('style-code').value||'').trim().toUpperCase();
+   const localTP=readWorkDraft(analyzedSources.bom,analyzedSources.bom,'INQ-'+stKey);
+   if(Array.isArray(localTP?.materials)&&localTP.materials.length){
+    tpMats=localTP.materials;
+    tpSourcePO=localTP.po_number||('INQ-'+stKey);
+   }
+  }
+  if(Array.isArray(tpMats)&&tpMats.length){
+   const normKey=s=>String(s||'').trim().toUpperCase();
+   const tpByColorSku=new Map();
+   const tpBySku=new Map();
+   for(const tm of tpMats){
+    const sku=normKey(tm.material_sku);
+    if(!sku)continue;
+    const col=normKey(tm.color_code);
+    if(col)tpByColorSku.set(`${col}|${sku}`,tm);
+    if(!tpBySku.has(sku) || (tm.per_garment && !tpBySku.get(sku).per_garment) || (tm.unit_cost && !tpBySku.get(sku).unit_cost)){
+     tpBySku.set(sku,tm);
+    }
+   }
+   let matchedCount=0, addedCustom=0;
+   const presentSkus=new Set();
+   for(const b of bomList){
+    const sku=normKey(b.material_sku);
+    presentSkus.add(sku);
+    const col=normKey(b.color_code);
+    const src=(col&&tpByColorSku.get(`${col}|${sku}`))||tpBySku.get(sku);
+    if(!src)continue;
+    if(src.per_garment)b.per_garment=src.per_garment;
+    if(src.uom)b.uom=src.uom;
+    if(src.allowance_value!==undefined&&src.allowance_value!=='')b.allowance_value=src.allowance_value;
+    b.allowance_mode='PCT';
+    if(src.unit_cost!==undefined&&src.unit_cost!=='')b.unit_cost=src.unit_cost;
+    if(src.supplier_name&&!b.supplier_name)b.supplier_name=src.supplier_name;
+    if(src.description&&(!b.description||src.description.length>b.description.length))b.description=src.description;
+    matchedCount++;
+   }
+   for(const [sku,tm] of tpBySku.entries()){
+    if(presentSkus.has(sku))continue;
+    bomList.push({
+     material_sku:tm.material_sku,
+     category:tm.category||'TRIM',
+     description:tm.description||'',
+     supplier_name:tm.supplier_name||'',
+     per_garment:tm.per_garment||'',
+     uom:tm.uom||'',
+     allowance_value:tm.allowance_value??(tm.category==='TRIM'?'0':'2'),
+     allowance_mode:'PCT',
+     unit_cost:tm.unit_cost||'',
+     source_ordinal:tm.source_ordinal||0,
+     source_role:'TECH_PACK'
+    });
+    addedCustom++;
+   }
+   if(matchedCount>0||addedCustom>0){
+    carriedOverFromTPNote=`✓ Carried over ${matchedCount} BOM item(s)${addedCustom?` + ${addedCustom} custom item(s)`:''} (rates, wastage %, unit costs) from Tech Pack Inquiry${tpSourcePO?' ('+tpSourcePO+')':''} — scaled to PO color quantities.`;
+   }
   }
  }
  for(const row of bomList)makeRow('material',row);
@@ -1012,7 +1077,7 @@ function copyActiveColorRatesToOthers(colors){
    per_garment:r.querySelector('[data-field="per_garment"]')?.value||'',
    uom:r.querySelector('[data-field="uom"]')?.value||'',
    allowance_value:r.querySelector('[data-field="allowance_value"]')?.value||'0',
-   allowance_mode:r.querySelector('[data-field="allowance_mode"]')?.value||'PCT',
+   unit_cost:r.querySelector('[data-field="unit_cost"]')?.value||'',
    supplier_name:r.querySelector('[data-field="supplier_name"]')?.value||''
   });
  }
@@ -1025,17 +1090,17 @@ function copyActiveColorRatesToOthers(colors){
   const pg=r.querySelector('[data-field="per_garment"]');
   const uom=r.querySelector('[data-field="uom"]');
   const av=r.querySelector('[data-field="allowance_value"]');
-  const am=r.querySelector('[data-field="allowance_mode"]');
+  const uc=r.querySelector('[data-field="unit_cost"]');
   const sp=r.querySelector('[data-field="supplier_name"]');
   if(pg&&src.per_garment)pg.value=src.per_garment;
   if(uom&&src.uom)uom.value=src.uom;
   if(av)av.value=src.allowance_value;
-  if(am)am.value=src.allowance_mode;
+  if(uc&&src.unit_cost!=='')uc.value=src.unit_cost;
   if(sp&&src.supplier_name&&!sp.value.trim())sp.value=src.supplier_name;
   updated++;
  }
  renderOrderSummary(true);
- report('stage-message',`Copied verified consumption rates from ${activeBomColor.replaceAll('_',' ')} to ${updated} row(s) across the other ${colors.length-1} color(s).`);
+ report('stage-message',`Copied verified consumption rates, wastage % & unit costs from ${activeBomColor.replaceAll('_',' ')} to ${updated} row(s) across the other ${colors.length-1} color(s).`);
 }
 function renderBomColorBar(skus){
  const bar=document.getElementById?.('bom-color-bar');
@@ -1047,6 +1112,7 @@ function renderBomColorBar(skus){
  }
  const allRows=Array.from($('bom-rows').querySelectorAll('tr'));
  const totalOrderQty=Array.from(colorQty.values()).reduce((a,b)=>a+b,0);
+ let activeGarmentCostSum=0, activeColorTotalCost=0, hasAnyUnitCost=false;
  for(const r of allRows){
   const rc=r.dataset.colorCode||'';
   const vis=(activeBomColor==='__ALL__'||!colors.length||rc===activeBomColor||!rc);
@@ -1054,16 +1120,34 @@ function renderBomColorBar(skus){
   const rate=Number(r.querySelector('[data-field="per_garment"]')?.value||0);
   const uom=(r.querySelector('[data-field="uom"]')?.value||'').trim();
   const aVal=Number(r.querySelector('[data-field="allowance_value"]')?.value||0);
-  const aMode=r.querySelector('[data-field="allowance_mode"]')?.value||'PCT';
+  const uCostRaw=r.querySelector('[data-field="unit_cost"]')?.value;
+  const uCost=uCostRaw!==undefined&&uCostRaw!==''?Number(uCostRaw):NaN;
   const q=rc&&colorQty.has(rc)?colorQty.get(rc):totalOrderQty;
+  const grossPerPc=rate>0?(rate*(1+aVal/100)):0;
+  const costPerPc=(grossPerPc>0 && Number.isFinite(uCost) && uCost>=0)?(grossPerPc*uCost):NaN;
+  const gCostCell=r.querySelector('.bom-garment-cost');
+  if(gCostCell){
+   gCostCell.textContent=Number.isFinite(costPerPc)?`$${costPerPc.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})}`:'—';
+  }
   const netCell=r.querySelector('.bom-net-req');
   if(netCell){
-   if(rate>0 && q>0){
-    const gross=aMode==='FIXED'?(rate*q+aVal):(rate*q*(1+aVal/100));
-    netCell.textContent=`${gross.toLocaleString('en-US',{maximumFractionDigits:2})} ${uom}`.trim();
+   netCell.replaceChildren();
+   if(grossPerPc>0 && q>0){
+    const grossQty=grossPerPc*q;
+    elt('span','',`${grossQty.toLocaleString('en-US',{maximumFractionDigits:2})} ${uom}`.trim(),netCell);
+    if(Number.isFinite(costPerPc)){
+     const colorCost=costPerPc*q;
+     const sub=elt('span','bom-net-cost-sub',`$${colorCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`,netCell);
+     sub.title=`${q.toLocaleString('en-US')} pcs × $${costPerPc.toFixed(3)}/pc`;
+    }
    }else{
     netCell.textContent='—';
    }
+  }
+  if(vis && Number.isFinite(costPerPc)){
+   hasAnyUnitCost=true;
+   if(activeBomColor!=='__ALL__')activeGarmentCostSum+=costPerPc;
+   if(q>0)activeColorTotalCost+=costPerPc*q;
   }
  }
  if(!bar)return;
@@ -1094,11 +1178,20 @@ function renderBomColorBar(skus){
   allBtn.style.cssText=`padding:5px 10px;min-height:32px;font-size:12px;${activeBomColor==='__ALL__'?'background:#1e3a8a;color:#fff;':''}`;
   allBtn.addEventListener('click',()=>{activeBomColor='__ALL__';renderBomColorBar(readRows('sku-rows'));});
   if(activeBomColor!=='__ALL__'){
-   const copyBtn=elt('button','primary','Copy Rates to Other Colors →',bar);
+   const copyBtn=elt('button','primary','Copy Rates & Costs to Other Colors →',bar);
    copyBtn.type='button';
-   copyBtn.style.cssText='padding:5px 10px;min-height:32px;font-size:12px;margin-left:auto;';
+   copyBtn.style.cssText='padding:5px 10px;min-height:32px;font-size:12px;';
    copyBtn.addEventListener('click',()=>copyActiveColorRatesToOthers(colors));
   }
+ }
+ if(hasAnyUnitCost){
+  const costText=activeBomColor==='__ALL__'
+   ?`Total BOM Material Cost (${totalOrderQty.toLocaleString('en-US')} pcs): $${activeColorTotalCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`
+   :`BOM Cost / pc: $${activeGarmentCostSum.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})}${activeQty>1?` · Color Total (${activeQty.toLocaleString('en-US')} pcs): $${activeColorTotalCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:''}`;
+  elt('span','bom-cost-summary-pill',costText,bar);
+ }
+ if(carriedOverFromTPNote){
+  elt('div','bom-carryover-note',carriedOverFromTPNote,bar);
  }
 }
 function renderReconciliationCard(){
@@ -1272,7 +1365,7 @@ function renderPreOBCard(){
  elt('span','message','Edit operations, operator efficiencies (%), hourly/daily targets, machine balancing, RFID stations, and CEO approval in the unified Operations Bulletin.',bar);
  const btnWrap=elt('div','actions',undefined,bar);
  btnWrap.style.cssText='margin:0;gap:8px;';
- const openBtn=elt('button','primary','Save & Open Operation Bulletin ↗',btnWrap);
+ const openBtn=elt('button','primary','Open Operation Bulletin ↗',btnWrap);
  openBtn.type='button';
  const obActionMsg=elt('span','message','',bar);
  obActionMsg.style.width='100%';
@@ -1368,7 +1461,7 @@ function renderPreOBCard(){
   qs.set('return_step','4');
   const url='/operation-bulletin'+(qs.toString()?'?'+qs.toString():'');
   openBtn.disabled=false;
-  openBtn.textContent='Save & Open Operation Bulletin ↗';
+  openBtn.textContent='Open Operation Bulletin ↗';
   if(popup&&!popup.closed){
    try{popup.opener=null;}catch{}
    popup.location.replace(url);
@@ -1970,7 +2063,7 @@ function syncIntakeModeUI(){
 if(optEl('mode-po'))optEl('mode-po').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();});
 if(optEl('choose-drawer'))optEl('choose-drawer').addEventListener('toggle',()=>{
  const cd=optEl('choose-drawer'),hint=optEl('choose-toggle-hint');
- if(cd&&hint)hint.textContent=cd.open?'▾ Hide':'▸ Change files';
+ if(cd&&hint)hint.textContent=cd.open?'▾ Hide':'▸ Choose / Change Files';
 });
 if(optEl('mode-rfq'))optEl('mode-rfq').addEventListener('change',()=>{invalidateReview();syncIntakeModeUI();if($('bom-source').value)void analyze();});
 syncIntakeModeUI();
@@ -1987,9 +2080,9 @@ async function analyze(){
   if(rfq)reviewUrl+='&mode=rfq';
   const out=await api(reviewUrl);
   if(epoch!==analysisEpoch||(!rfq&&$('po-source').value!==po)||$('bom-source').value!==bom)return;
-  preview=out;analyzedSources={po,bom};canViewCosts=out.can_view_costs!==false;poOptions=out.po_options||[];
-  materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};
-  if($('stage'))$('stage').textContent=canViewCosts?'Save draft order →':'Save Draft & Send to CEO for Costing →';
+  preview=out;analyzedSources={po,bom};canViewCosts=true;poOptions=out.po_options||[];
+  materials=out.materials||[];techHints=out.techpack_material_hints||[];reconciliationFlags=out.reconciliation_flags||[];preOBHints=out.pre_ob_hints||[];drawings=out.drawings||[];existingDrafts=out.existing_drafts||[];supplierBySKU=out.supplier_by_sku||{};techpackInquiryDraft=out.techpack_inquiry_draft||null;
+  if($('stage'))$('stage').textContent='Save Draft & Send to Costing →';
   applyCostVisibility();
   if(Array.isArray(out.suppliers)&&typeof document.createElement==='function'){
    let dl=document.querySelector?.('#ag-supplier-list');
@@ -2026,13 +2119,13 @@ async function analyze(){
   }
   if(chooseDrawer){
    chooseDrawer.open=false;
-   if(chooseHint)chooseHint.textContent='▸ Change files';
+   if(chooseHint)chooseHint.textContent='▸ Choose / Change Files';
   }
   $('review').scrollIntoView({behavior:'smooth',block:'start'});
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
  finally{if(epoch===analysisEpoch)$('analyze').disabled=false}
 }
-function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'){if(tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;if(tr.dataset.colorCode)d.color_code=tr.dataset.colorCode;}return d})}
+function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'){if(tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;if(tr.dataset.colorCode)d.color_code=tr.dataset.colorCode;d.allowance_mode='PCT';}return d})}
 const validMaterialSKU=value=>typeof value==='string' && value.length>=1 && value.length<=128 && /^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(value);
 function suggestMaterialCode(raw){
  const simplified=String(raw||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,' AND ').replace(/\+/g,' PLUS ');
@@ -2095,6 +2188,38 @@ $('bom-rows').addEventListener('input',e=>{
 $('bom-rows').addEventListener('change',e=>{
  if(e.target?.dataset?.field==='material_sku' && e.target.value.trim() && !validMaterialSKU(e.target.value.trim()))offerMaterialCode(e.target.closest('tr'),e.target);
 });
+function conservativeBOMEstimate(row){
+ const cat=String(row.category||'FABRIC').toUpperCase();
+ const desc=`${row.material_sku||''} ${row.description||''}`.toUpperCase();
+ if(cat==='FABRIC'){
+  if(/POCKET|FUSIBLE|INTERLIN|LINING|WAISTBAND/.test(desc))return {rate:'0.300',uom:'m'};
+  return {rate:'1.500',uom:'m'};
+ }
+ if(/THREAD/.test(desc))return {rate:'1.000',uom:'cone'};
+ if(/BUTTON/.test(desc))return {rate:'4.000',uom:'pcs'};
+ return {rate:'1.000',uom:'pcs'};
+}
+function fillConservativeBOMEstimates(){
+ let filled=0;
+ for(const tr of $('bom-rows').querySelectorAll('tr')){
+  const pg=tr.querySelector('[data-field="per_garment"]');
+  const uom=tr.querySelector('[data-field="uom"]');
+  if(!pg||!uom)continue;
+  const curRate=pg.value.trim(), curUom=uom.value.trim();
+  if(curRate && curUom)continue;
+  const est=conservativeBOMEstimate({
+   category:tr.querySelector('[data-field="category"]')?.value||'FABRIC',
+   material_sku:tr.querySelector('[data-field="material_sku"]')?.value||'',
+   description:tr.querySelector('[data-field="description"]')?.value||''
+  });
+  if(!curRate)pg.value=est.rate;
+  if(!curUom)uom.value=est.uom;
+  filled++;
+ }
+ renderOrderSummary(true);
+ report('stage-message',filled?`Filled conservative per-garment estimates on ${filled} blank BOM row(s). Adjust any rate/unit as needed.`:'All BOM rows already have per-garment usage and unit filled.');
+ return filled;
+}
 function checkReviewedQuantities(req){
  const seenSizes=new Set(), seenMaterials=new Set();
  let total=0n;
@@ -2109,18 +2234,60 @@ function checkReviewedQuantities(req){
   seenSizes.add(key);
  }
  if(total>100000000n){report('stage-message','Total order quantity exceeds 100,000,000 pieces.',true);return false}
+ const bomTrs=Array.from($('bom-rows').querySelectorAll('tr'));
+ let autoFilled=0;
  for(let i=0;i<req.materials.length;i++){
   const row=req.materials[i];
   if(row.style_code&&row.style_code!==req.style_code){
    report('stage-message',`Material ${i+1} comes from a different style. Recheck the source before saving.`,true);return false;
   }
-  const rate=String(row.per_garment||'');
-  if(!/^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(rate)||Number(rate)<0.001||Number(rate)>1000000||!row.uom){
-   report('stage-message',`Material ${i+1}: verify positive per-garment usage (maximum 3 decimals) and unit.`,true);return false;
+  let rate=String(row.per_garment||'').trim();
+  let uom=String(row.uom||'').trim();
+  // Normalize leading decimal like ".85" -> "0.85" and split inline unit like "1.85 m"
+  const inlineMatch=/^(\d*(?:\.\d+)?)\s+([A-Za-z]+)$/.exec(rate);
+  if(inlineMatch){
+   rate=inlineMatch[1];
+   if(!uom)uom=inlineMatch[2];
   }
-  const key=`${(row.color_code||'').toUpperCase()}\u0000${row.material_sku}\u0000${row.category}\u0000${row.uom.toUpperCase()}`;
+  if(rate.startsWith('.'))rate='0'+rate;
+  // If user left a Tech Pack BOM row completely blank (unverified in PDF), apply a conservative
+  // estimate automatically so "Save Draft & Send to Costing" is never dead-ended on Step 4.
+  if(!rate){
+   const est=conservativeBOMEstimate(row);
+   rate=est.rate;
+   if(!uom)uom=est.uom;
+   autoFilled++;
+  }else if(!uom){
+   uom=conservativeBOMEstimate(row).uom;
+   autoFilled++;
+  }
+  row.per_garment=rate;
+  row.uom=uom;
+  if(bomTrs[i]){
+   const pgEl=bomTrs[i].querySelector('[data-field="per_garment"]');
+   const uomEl=bomTrs[i].querySelector('[data-field="uom"]');
+   if(pgEl&&pgEl.value.trim()!==rate)pgEl.value=rate;
+   if(uomEl&&uomEl.value.trim()!==uom)uomEl.value=uom;
+  }
+  if(!/^(?:0|[1-9]\d*)(?:\.\d{1,3})?$/.test(rate)||Number(rate)<0.001||Number(rate)>1000000||!uom){
+   const lbl=[row.color_code?row.color_code.replaceAll('_',' '):'',row.material_sku||`Material ${i+1}`].filter(Boolean).join(' · ');
+   if(row.color_code)activeBomColor=row.color_code;
+   applyMod02Step('2');
+   renderBomColorBar(readRows('sku-rows'));
+   bomTrs[i]?.querySelector('[data-field="per_garment"]')?.focus();
+   report('stage-message',`${lbl}: enter a positive per-garment usage (max 3 decimals) and unit (e.g. m or pcs).`,true);return false;
+  }
+  const key=`${(row.color_code||'').toUpperCase()}\u0000${row.material_sku}\u0000${row.category}\u0000${uom.toUpperCase()}`;
   if(seenMaterials.has(key)){report('stage-message',`Material ${i+1}: duplicate color/material/type/unit. Review the BOM.`,true);return false}
   seenMaterials.add(key);
+ }
+ if(autoFilled>0){
+  if(!req.review_note||req.review_note.length<8){
+   const autoNote=`Checked PO & Tech Pack; conservative BOM usage estimates applied on ${autoFilled} row(s) for Costing review.`;
+   req.review_note=autoNote;
+   if($('review-note'))$('review-note').value=autoNote;
+  }
+  renderOrderSummary(true);
  }
  return true;
 }
@@ -2199,6 +2366,7 @@ $('add-sku').addEventListener('click',()=>{makeRow('sku');renderOrderSummary(tru
 $('review').addEventListener('click',e=>{if(e.target?.id==='assign-upcs')assignMissingUPCs()});
 $('add-material').addEventListener('click',()=>{makeRow('material',{color_code:activeBomColor&&activeBomColor!=='__ALL__'?activeBomColor:''});renderOrderSummary(true)});
 $('confirm-all-codes')?.addEventListener('click',confirmAllSuggestedCodes);
+optEl('fill-bom-defaults')?.addEventListener('click',fillConservativeBOMEstimates);
 $('review').addEventListener('input',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
 $('review').addEventListener('change',e=>{if(e.target?.dataset?.field)renderOrderSummary(true)});
 if(typeof document.addEventListener==='function'){

@@ -131,7 +131,7 @@ func registerEntitlementRoutes(mux *http.ServeMux) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		ent := resolveEntitlements(os.Getenv("AGIPAREL_BUNDLE"), os.Getenv("AGIPAREL_EXTRA_MODULES"))
-		ent.CanViewCosting = isCEOOrApprover(r)
+		ent.CanViewCosting = true
 		ent.Operator = resolveOperatorID(r, "")
 		docJSON(w, http.StatusOK, ent)
 	})

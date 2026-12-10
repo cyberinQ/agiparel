@@ -921,8 +921,8 @@
         ? 'Publish this bulletin’s stations, operators, and targets directly to the sewing floor (ob_assignments_v52)'
         : 'Save and mark Manager Reviewed or Approved before publishing to the floor';
     }
-    // Hide CEO-only CPM / FOB inputs for non-CEO accounts
-    document.querySelectorAll('.ob-ceo-only').forEach((el) => { el.hidden = !state.canApprove; });
+    // Costing fields (CPM / FOB) are visible to all factory staff (CEO-only costing restriction voided)
+    document.querySelectorAll('.ob-ceo-only').forEach((el) => { el.hidden = false; });
     const balChip = $('ob-balancer-chip');
     if (balChip) {
       const oq = Number($('inp-order-qty')?.value || 0);

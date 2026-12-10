@@ -133,13 +133,13 @@ func TestCostingRedirectAndCEOGatingAndSourceRedaction(t *testing.T) {
 		t.Fatalf("unexpected approver redirect: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// Editor is blocked from /costing and requireCEOOrApprover-wrapped APIs.
+	// Editor is also allowed to access /costing and costing APIs (CEO-only costing restriction voided).
 	edReq := httptest.NewRequest(http.MethodGet, "http://example.test/costing?intake=OI-abc123", nil)
 	edReq.SetBasicAuth("dev1", "1212")
 	edRec := httptest.NewRecorder()
 	handleCostingRedirect(edRec, edReq)
-	if edRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for editor on /costing, got %d", edRec.Code)
+	if edRec.Code != http.StatusFound || edRec.Header().Get("Location") != "/static/costing.html?intake=OI-abc123" {
+		t.Fatalf("expected 302 redirect for editor on /costing, got code=%d loc=%q", edRec.Code, edRec.Header().Get("Location"))
 	}
 
 	apiCalled := false
@@ -149,10 +149,11 @@ func TestCostingRedirectAndCEOGatingAndSourceRedaction(t *testing.T) {
 	})
 	apiRec := httptest.NewRecorder()
 	guarded(apiRec, edReq)
-	if apiRec.Code != http.StatusForbidden || apiCalled {
-		t.Fatalf("expected editor blocked on costing API: code=%d called=%v", apiRec.Code, apiCalled)
+	if apiRec.Code != http.StatusOK || !apiCalled {
+		t.Fatalf("expected editor allowed on costing API: code=%d called=%v", apiRec.Code, apiCalled)
 	}
 
+	apiCalled = false
 	okRec := httptest.NewRecorder()
 	guarded(okRec, req)
 	if okRec.Code != http.StatusOK || !apiCalled {

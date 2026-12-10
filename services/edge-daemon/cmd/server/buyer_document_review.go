@@ -86,6 +86,7 @@ type buyerMaterial struct {
 	UOM            string `json:"uom"`
 	AllowanceValue string `json:"allowance_value,omitempty"`
 	AllowanceMode  string `json:"allowance_mode,omitempty"`
+	UnitCost       string `json:"unit_cost,omitempty"`
 	SourceOrdinal  int    `json:"source_ordinal"`
 }
 type buyerOrderDetails struct {
@@ -1820,6 +1821,7 @@ func prepareBuyerSubmission(req buyerReviewRequest, po, bom buyerSource) (source
 				UOM:            unit,
 				AllowanceValue: strings.TrimSpace(x.AllowanceValue),
 				AllowanceMode:  strings.TrimSpace(x.AllowanceMode),
+				UnitCost:       strings.TrimSpace(x.UnitCost),
 				Required:       fmt.Sprintf("%d.%03d", reqMilli/1000, reqMilli%1000),
 			})
 		}
@@ -2073,22 +2075,48 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		}
 		reconcileFlags := buildBuyerReconciliationFlags(opts, techHints, po, bom)
 		preOBHints, obSpecProfile := buildBuyerPreOBHintsWithProfile(ctx, tx, tenant, opts, techHints, po, bom)
-		canViewCosts := isCEOOrApprover(r)
-		if !canViewCosts {
-			redactBuyerReviewCosts(opts, techHints, existingDrafts)
-			redactBuyerSourceCosts(&po)
-			if req.BOMDocumentID != req.PODocumentID {
-				redactBuyerSourceCosts(&bom)
-			} else {
-				bom = po
+		// When moving from Option 1 (Tech Pack Inquiry) to Option 2 (Buyer PO Arrived),
+		// fetch the latest persisted Tech Pack Inquiry BOM/work draft so all laborious per-piece
+		// inputs (rates, wastage %, unit costs, suppliers, custom items) carry over automatically.
+		var tpInquiryDraft any
+		if !rfqMode {
+			styleProbe := strings.ToUpper(strings.TrimSpace(tpProfile.StyleCode))
+			if len(opts) > 0 && strings.TrimSpace(opts[0].StyleCode) != "" {
+				styleProbe = strings.ToUpper(strings.TrimSpace(opts[0].StyleCode))
+			}
+			var dPO, dBOM, dNum, dBy string
+			var dPayload []byte
+			var dAt time.Time
+			qErr := tx.QueryRowContext(ctx, `
+				SELECT po_document_id, bom_document_id, po_number, payload, updated_by, updated_at
+				FROM buyer_work_drafts_v56
+				WHERE tenant_id=$1
+				  AND (
+				    (po_document_id=$2 AND bom_document_id=$2)
+				    OR ($3 <> '' AND (UPPER(po_number)='INQ-' || $3 OR (UPPER(COALESCE(payload->>'style_code',''))=$3 AND UPPER(po_number) LIKE 'INQ-%')))
+				  )
+				ORDER BY updated_at DESC
+				LIMIT 1`, tenant, bom.ID, styleProbe).Scan(&dPO, &dBOM, &dNum, &dPayload, &dBy, &dAt)
+			if qErr == nil && len(dPayload) > 0 {
+				tpInquiryDraft = map[string]any{
+					"po_document_id":  dPO,
+					"bom_document_id": dBOM,
+					"po_number":       dNum,
+					"payload":         json.RawMessage(dPayload),
+					"updated_by":      dBy,
+					"updated_at":      dAt,
+				}
 			}
 		}
+		// Policy update: costing columns and worksheets are visible to all authenticated factory staff
+		// across both Tech Pack Inquiry and Buyer PO Arrived workflows (voiding prior CEO-only restriction).
+		canViewCosts := true
 		if err = tx.Commit(); err != nil {
 			http.Error(w, "Database unavailable", 503)
 			return
 		}
 		actorRole := "APPROVER"
-		if !canViewCosts {
+		if !isCEOOrApprover(r) {
 			actorRole = "EDITOR"
 		}
 		reviewMode := "po"
@@ -2098,6 +2126,7 @@ func (s *EdgeServer) handleBuyerReview(w http.ResponseWriter, r *http.Request) {
 		docJSON(w, 200, map[string]any{
 			"mode":                    reviewMode,
 			"techpack_profile":        tpProfile,
+			"techpack_inquiry_draft":  tpInquiryDraft,
 			"po_source":               po,
 			"bom_source":              bom,
 			"po_options":              opts,
@@ -2768,12 +2797,9 @@ func isCEOOrApprover(r *http.Request) bool {
 	return !strings.EqualFold(resolveOperatorID(r, ""), editor)
 }
 
+// Costing is now open to all authenticated factory staff (CEO-only costing restriction voided).
 func requireCEOOrApprover(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !isCEOOrApprover(r) {
-			http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
-			return
-		}
 		next(w, r)
 	}
 }
@@ -2781,10 +2807,6 @@ func requireCEOOrApprover(next http.HandlerFunc) http.HandlerFunc {
 func handleCostingRedirect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !isCEOOrApprover(r) {
-		http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
 		return
 	}
 	target := "/static/costing.html"

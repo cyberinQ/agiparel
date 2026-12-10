@@ -125,20 +125,37 @@ body[data-ag-phase="buyer"] #order-checks{margin:4px 0 15px;line-height:1.5}
 .diff-yours{font-weight:750;color:#b91c1c;background:#fef2f2}
 .conflict-actions{margin-top:14px}
 
-/* Author: Sunil Jain, CyberinQ LLC — Spacious readable BOM columns with multi-line wrapped Description */
-.bom-col-code{width:15%;min-width:160px}
-.bom-col-type{width:8%;min-width:92px}
-.bom-col-desc{width:28%;min-width:290px}
-.bom-col-supp{width:12%;min-width:135px}
-.bom-col-rate{width:8%;min-width:86px}
-.bom-col-uom{width:7%;min-width:82px}
-.bom-col-allow{width:11%;min-width:132px}
-.bom-col-net{width:8%;min-width:96px}
-.bom-col-orig{width:8%;min-width:98px}
-.bom-col-del{width:46px;min-width:46px;text-align:center}
+/* Author: Sunil Jain, CyberinQ LLC — Button-highlighted collapsible Choose Buyer Files bar */
+.choose-summary-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;border-radius:10px;padding:6px 4px;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease}
+.choose-summary-bar::-webkit-details-marker{display:none}
+#choose-drawer:not([open])>.choose-summary-bar{background:#eff6ff;border:1.5px solid #60a5fa;padding:10px 14px;box-shadow:0 2px 6px rgba(37,99,235,0.10)}
+#choose-drawer:not([open])>.choose-summary-bar:hover{background:#dbeafe;border-color:#2563eb;box-shadow:0 3px 10px rgba(37,99,235,0.18)}
+.choose-toggle-pill{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:750;padding:5px 11px;border-radius:7px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;white-space:nowrap}
+#choose-drawer:not([open]) .choose-toggle-pill{background:#2563eb;color:#ffffff;border-color:#1d4ed8;padding:6px 13px;box-shadow:0 1px 3px rgba(37,99,235,0.3)}
+#choose-drawer:not([open])>.choose-summary-bar:hover .choose-toggle-pill{background:#1d4ed8}
+
+/* Author: Sunil Jain, CyberinQ LLC — Compact BOM worksheet with Unit Cost, Cost/pc & single Wastage % */
+.bom-worksheet-table{min-width:1160px}
+.bom-worksheet-table th,.bom-worksheet-table td{padding:7px 6px}
+.bom-worksheet-table td input,.bom-worksheet-table td select{min-width:0!important;padding:7px 6px!important;font-size:13px!important;min-height:38px!important}
+.bom-col-code{width:12%;min-width:132px}
+.bom-col-type{width:7%;min-width:80px}
+.bom-col-desc{width:23%;min-width:235px}
+.bom-col-supp{width:10%;min-width:110px}
+.bom-col-rate{width:6%;min-width:66px}
+.bom-col-uom{width:5%;min-width:56px}
+.bom-col-allow{width:6%;min-width:62px}
+.bom-col-ucost{width:7%;min-width:76px}
+.bom-col-gcost{width:7%;min-width:76px;text-align:right}
+.bom-col-net{width:10%;min-width:112px;text-align:right}
+.bom-col-orig{width:5%;min-width:74px}
+.bom-col-del{width:38px;min-width:38px;text-align:center}
 #bom-rows td,#sku-rows td{vertical-align:top}
 #bom-rows td:last-child,#sku-rows td:last-child{text-align:center;vertical-align:middle}
-.bom-desc-textarea{width:100%;min-width:270px;min-height:46px;margin:0;padding:8px 10px;font-size:13px;line-height:1.4;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;resize:vertical;border-radius:8px;border:1px solid #bfcedb;background:#fff;color:#243746}
-.bom-allow-wrap{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
-.bom-allow-wrap input{width:58px!important;min-width:52px!important;padding:7px 6px!important}
-.bom-allow-wrap select{width:64px!important;min-width:58px!important;padding:7px 4px!important}
+.bom-desc-textarea{width:100%;min-width:225px;min-height:42px;margin:0;padding:7px 8px;font-size:12.5px;line-height:1.38;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;resize:vertical;border-radius:8px;border:1px solid #bfcedb;background:#fff;color:#243746}
+.bom-num-inp{text-align:right;font-variant-numeric:tabular-nums}
+.bom-garment-cost{display:block;text-align:right;font-weight:750;font-variant-numeric:tabular-nums;color:#0f766e;padding-top:8px;white-space:nowrap}
+.bom-net-req{display:block;text-align:right;font-weight:750;font-variant-numeric:tabular-nums;color:#1d488a;padding-top:4px;line-height:1.35;white-space:nowrap}
+.bom-net-cost-sub{display:block;font-size:11px;font-weight:700;color:#0f766e}
+.bom-cost-summary-pill{margin-left:auto;padding:5px 10px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:12px;font-weight:750;white-space:nowrap}
+.bom-carryover-note{width:100%;font-size:12px;font-weight:650;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:7px;padding:6px 10px;margin-top:4px}

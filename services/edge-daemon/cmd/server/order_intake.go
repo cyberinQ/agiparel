@@ -359,22 +359,6 @@ func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter
 			http.Error(w, "Database unavailable", 503)
 			return
 		}
-		if !isCEOOrApprover(r) {
-			for i := range rep.SKUs {
-				rep.SKUs[i].UnitCost = ""
-			}
-			if len(rep.OrderDetails) > 0 {
-				var od map[string]any
-				if json.Unmarshal(rep.OrderDetails, &od) == nil && od != nil {
-					delete(od, "unit_cost")
-					delete(od, "retail_price")
-					delete(od, "total_order_value")
-					if cleaned, mErr := json.Marshal(od); mErr == nil {
-						rep.OrderDetails = cleaned
-					}
-				}
-			}
-		}
 		writeIntakeJSON(w, 200, rep)
 		return
 	}

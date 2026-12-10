@@ -489,10 +489,6 @@ func main() {
 
 	staticHandler := http.StripPrefix("/static/", web.StaticHandler())
 	mux.HandleFunc("/static/", func(w http.ResponseWriter, r *http.Request) {
-		if strings.EqualFold(strings.TrimSpace(r.URL.Path), "/static/costing.html") && !isCEOOrApprover(r) {
-			http.Error(w, "ERR_CEO_ONLY: Commercial costing worksheets are restricted to CEO / Approver accounts.", http.StatusForbidden)
-			return
-		}
 		staticHandler.ServeHTTP(w, r)
 	})
 

@@ -35,6 +35,7 @@ type OrderMaterial struct {
 	UOM            string `json:"uom"`
 	AllowanceValue string `json:"allowance_value,omitempty"`
 	AllowanceMode  string `json:"allowance_mode,omitempty"`
+	UnitCost       string `json:"unit_cost,omitempty"`
 	Required       string `json:"required"`
 }
 
