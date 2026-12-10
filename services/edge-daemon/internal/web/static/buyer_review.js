@@ -85,7 +85,24 @@ function applyCostVisibility(){
   }
  });
 }
-let workDraftTimer=null;
+let workDraftTimer=null, wipToastTimer=null;
+function showWipToast(msg, isError=false){
+ if(typeof document==='undefined'||!document.body)return;
+ let toast=document.querySelector?.('.mod02-save-toast');
+ if(!toast){
+  toast=elt('div','mod02-save-toast',undefined,document.body);
+  toast.setAttribute('role','status');
+  toast.style.cssText='position:fixed;right:20px;bottom:22px;z-index:9999;max-width:460px;padding:12px 16px;border-radius:10px;font-size:13px;font-weight:700;box-shadow:0 10px 28px rgba(15,23,42,0.28);transition:opacity .2s ease;';
+ }
+ toast.style.background=isError?'#991b1b':'#065f46';
+ toast.style.color='#ffffff';
+ toast.style.borderLeft=isError?'5px solid #f87171':'5px solid #34d399';
+ toast.textContent=msg;
+ toast.style.opacity='1';
+ toast.hidden=false;
+ if(wipToastTimer)clearTimeout(wipToastTimer);
+ wipToastTimer=setTimeout(()=>{toast.style.opacity='0';setTimeout(()=>{toast.hidden=true;},220);},3800);
+}
 function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
  if(typeof fetch!=='function'||!poDoc||!bomDoc||!poNum)return Promise.resolve(null);
  if(workDraftTimer)clearTimeout(workDraftTimer);
@@ -93,7 +110,16 @@ function syncWorkDraftToServer(poDoc,bomDoc,poNum,payload,immediate=false){
   method:'PUT',credentials:'same-origin',
   headers:{'Content-Type':'application/json'},
   body:JSON.stringify({po_document_id:poDoc,bom_document_id:bomDoc,po_number:poNum,payload})
- }).then(r=>r.ok?r.json():null).catch(()=>null);
+ }).then(async r=>{
+  if(!r.ok)return null;
+  const out=await r.json().catch(()=>null);
+  const st=document.getElementById?.('wip-save-status');
+  if(st&&out?.saved){
+   st.textContent=`✓ Saved (${new Date().toLocaleTimeString()})`;
+   st.style.color='#15803d';st.style.fontWeight='700';
+  }
+  return out;
+ }).catch(()=>null);
  if(immediate)return run();
  workDraftTimer=setTimeout(()=>{void run();},600);
  return Promise.resolve(null);
@@ -2553,12 +2579,21 @@ document.getElementById?.('mod02-step-bar')?.addEventListener?.('click',e=>{
  const btn=e.target?.closest?.('.mod02-step-btn');
  if(btn?.dataset?.mod02Step)applyMod02Step(btn.dataset.mod02Step);
 });
-document.getElementById?.('save-wip-btn')?.addEventListener?.('click',async()=>{
- if(!analyzedSources){report('stage-message','Read order details first before saving WIP.',true);return;}
- const poNum=$('po-number').value.trim();
- if(!poNum){report('stage-message','Enter a PO number before saving WIP.',true);return;}
- const btn=$('save-wip-btn');btn.disabled=true;
+async function handleSaveWipClick(triggerBtn){
+ if(!analyzedSources){
+  const m='Assess a Tech Pack or PO first before saving.';
+  report('stage-message',m,true);showWipToast(m,true);return;
+ }
+ let poNum=$('po-number').value.trim();
+ if(!poNum){
+  const stCode=$('style-code').value.trim().toUpperCase()||'DRAFT';
+  poNum=(isRFQMode()?'INQ-':'PO-')+stCode;
+  $('po-number').value=poNum;
+ }
+ const origLabel=triggerBtn?.textContent||'Save Progress (WIP)';
+ if(triggerBtn){triggerBtn.disabled=true;triggerBtn.textContent='Saving…';}
  const packMode=$('multiple-po')?.querySelector('.po-pivot-card')?.dataset?.packMode||'';
+ const matRows=readRows('bom-rows');
  const draftObj={
   po_number:poNum,
   style_code:$('style-code').value.trim(),
@@ -2566,7 +2601,7 @@ document.getElementById?.('save-wip-btn')?.addEventListener?.('click',async()=>{
   last_step:activeMod02Step,
   last_bom_color:activeBomColor,
   skus:readRows('sku-rows'),
-  materials:readRows('bom-rows'),
+  materials:matRows,
   draft_ob:preOBHints,
   resolutions:anomalyResolutions,
   review_note:$('review-note').value,
@@ -2577,12 +2612,24 @@ document.getElementById?.('save-wip-btn')?.addEventListener?.('click',async()=>{
  lastSavedColor=activeBomColor;
  try{window.localStorage?.setItem(workDraftKey(analyzedSources.po,analyzedSources.bom,poNum),JSON.stringify(draftObj));}catch{}
  const res=await syncWorkDraftToServer(analyzedSources.po,analyzedSources.bom,poNum,draftObj,true);
- btn.disabled=false;
+ const nowStr=new Date().toLocaleTimeString();
+ const ok=Boolean(res&&res.saved);
+ const filledCosts=matRows.filter(m=>m.unit_cost!==undefined&&m.unit_cost!=='').length;
+ const msg=ok
+  ?`✓ Saved ${poNum} (${matRows.length} BOM rows, ${filledCosts} with costs) to server at ${nowStr}`
+  :`Saved locally in browser at ${nowStr} (server sync unavailable)`;
  const st=$('wip-save-status');
- const msg=res&&res.saved?`WIP saved to PostgreSQL (${new Date().toLocaleTimeString()})`:'WIP saved in browser (server sync pending)';
- if(st)st.textContent=msg;
- report('stage-message',msg);
-});
+ if(st){st.textContent=msg;st.style.color=ok?'#15803d':'#b45309';st.style.fontWeight='700';}
+ report('stage-message',msg,!ok);
+ showWipToast(msg,!ok);
+ if(triggerBtn){
+  triggerBtn.disabled=false;
+  triggerBtn.textContent=ok?'✓ Saved!':'Saved locally';
+  setTimeout(()=>{triggerBtn.textContent=origLabel;},2200);
+ }
+}
+document.getElementById?.('save-wip-btn')?.addEventListener?.('click',()=>void handleSaveWipClick($('save-wip-btn')));
+optEl('save-bom-wip-btn')?.addEventListener?.('click',()=>void handleSaveWipClick(optEl('save-bom-wip-btn')));
 document.getElementById?.('wip-resume-btn')?.addEventListener?.('click',()=>{
  if(lastSavedColor)activeBomColor=lastSavedColor;
  if(lastSavedStep)applyMod02Step(lastSavedStep);
