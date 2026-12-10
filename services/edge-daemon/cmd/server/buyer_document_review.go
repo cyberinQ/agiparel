@@ -1026,6 +1026,7 @@ func extractGenericPOMaterials(ordinal int, d *buyerOrderDetails) []buyerBOMHint
 			continue
 		}
 		code := strings.Fields(val)[0]
+		uc, ucNote := extractPrintedBOMUnitCost(val, "PO")
 		hints = append(hints, buyerBOMHint{
 			Component:     "PO ACCESSORY · " + strings.ReplaceAll(key, "_", " "),
 			MaterialLabel: val,
@@ -1033,6 +1034,8 @@ func extractGenericPOMaterials(ordinal int, d *buyerOrderDetails) []buyerBOMHint
 			Category:      "TRIM",
 			Section:       "PO Accessory Information",
 			RawQuantity:   "1.000",
+			UnitCost:      uc,
+			UnitCostNote:  ucNote,
 			QuantityState: "SOURCE_QUANTITY_UNVERIFIED",
 			SourceOrdinal: ordinal,
 			Page:          ordinal,

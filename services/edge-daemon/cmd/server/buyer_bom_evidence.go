@@ -23,6 +23,8 @@ type buyerBOMHint struct {
 	Category      string `json:"category"`
 	Section       string `json:"section"`
 	RawQuantity   string `json:"raw_quantity,omitempty"`
+	UnitCost      string `json:"unit_cost,omitempty"`
+	UnitCostNote  string `json:"unit_cost_note,omitempty"`
 	QuantityState string `json:"quantity_state"`
 	SourceOrdinal int    `json:"source_ordinal"`
 	Page          int    `json:"page"`
@@ -41,7 +43,51 @@ var (
 	bomNumberedMaterial = regexp.MustCompile(`^([0-9]{4,8})(?:[-\s]|$)`)
 	bomAlphaCode        = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_./-]{2,31})`)
 	bomPageSection      = regexp.MustCompile(`(?i)^\s*Section:\s*([^\n]+?)\s{3,}`)
+	bomPrintedCostRe    = regexp.MustCompile(`(?i)\$\s*([0-9]+(?:\.[0-9]{1,5})?)(?:\s*/\s*(DZ|DOZ|DOZEN|GROSS|GR|1000|100|PC|PCS|EA|EACH|YD|YDS|M|MTR|METER|CONE|SET))?`)
 )
+
+// extractPrintedBOMUnitCost parses an explicit per-unit cost printed inside a Tech Pack or PO BOM line
+// (e.g. "$0.076", "$0.39/DZ" -> $0.0325/pc, "$14.40/GROSS" -> $0.10/pc, "$2.45/YD").
+func extractPrintedBOMUnitCost(text, sourceLabel string) (string, string) {
+	m := bomPrintedCostRe.FindStringSubmatch(text)
+	if len(m) < 2 {
+		return "", ""
+	}
+	v, err := strconv.ParseFloat(m[1], 64)
+	if err != nil || v <= 0 || v > 100000 {
+		return "", ""
+	}
+	unit := ""
+	if len(m) >= 3 {
+		unit = strings.ToUpper(strings.TrimSpace(m[2]))
+	}
+	rawToken := "$" + m[1]
+	if unit != "" {
+		rawToken += "/" + unit
+	}
+	perUnit := v
+	conv := ""
+	switch unit {
+	case "DZ", "DOZ", "DOZEN":
+		perUnit = v / 12.0
+		conv = fmt.Sprintf(" = $%.4f/pc", perUnit)
+	case "GROSS", "GR":
+		perUnit = v / 144.0
+		conv = fmt.Sprintf(" = $%.4f/pc", perUnit)
+	case "1000":
+		perUnit = v / 1000.0
+		conv = fmt.Sprintf(" = $%.4f/pc", perUnit)
+	case "100":
+		perUnit = v / 100.0
+		conv = fmt.Sprintf(" = $%.4f/pc", perUnit)
+	}
+	formatted := strconv.FormatFloat(perUnit, 'f', 4, 64)
+	formatted = strings.TrimRight(strings.TrimRight(formatted, "0"), ".")
+	if sourceLabel == "" {
+		sourceLabel = "Document"
+	}
+	return formatted, fmt.Sprintf("From %s (%s%s) — edit anytime to override", sourceLabel, rawToken, conv)
+}
 
 func bomPageNumber(locator json.RawMessage) int {
 	var x struct {
@@ -208,6 +254,10 @@ func detectTechPackBOM(segments []buyerEvidence) ([]buyerBOMHint, buyerBOMCovera
 			if pending.Component != "" && pending.MaterialLabel != "" && pending.RawQuantity != "" {
 				pending.SuggestedCode = bomSuggestedCode(pending.MaterialLabel, pending.ReferenceNo)
 				pending.QuantityState, pending.Hint = bomReason(pending.RawQuantity)
+				if uc, note := extractPrintedBOMUnitCost(pending.MaterialLabel+" "+pending.Hint, "Tech Pack"); uc != "" {
+					pending.UnitCost = uc
+					pending.UnitCostNote = note
+				}
 				hints = append(hints, *pending)
 				coverage.WithoutVerifiedConsumption++
 			}
@@ -454,6 +504,7 @@ func detectPEIPLMBOMPage(page bomSourcePage) []buyerBOMHint {
 			fullDesc = strings.TrimSpace(fullDesc[:190])
 		}
 		state, hint := bomReason(m.qty)
+		uc, ucNote := extractPrintedBOMUnitCost(fullDesc, "Tech Pack")
 		out = append(out, buyerBOMHint{
 			Component:     m.itemCode,
 			MaterialLabel: fullDesc,
@@ -461,6 +512,8 @@ func detectPEIPLMBOMPage(page bomSourcePage) []buyerBOMHint {
 			Category:      m.cat,
 			Section:       "PEI PLM " + m.catRaw,
 			RawQuantity:   m.qty,
+			UnitCost:      uc,
+			UnitCostNote:  ucNote,
 			QuantityState: state,
 			SourceOrdinal: page.ordinalAt(offsets[m.codeIdx]),
 			Page:          page.Page,

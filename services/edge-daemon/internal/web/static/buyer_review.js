@@ -468,6 +468,9 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   r.dataset.styleCode=item.style_code||'';
   r.dataset.sourceRole=item.source_role||'';
   r.dataset.colorCode=item.color_code||'';
+  r.dataset.docUnitCost=item.doc_unit_cost||'';
+  r.dataset.docCostNote=item.doc_cost_note||'';
+  r.dataset.costSource=item.cost_source||'';
   field('material_sku',item.material_sku,'Code');
   const sel=elt('select');sel.dataset.field='category';for(const cat of ['FABRIC','TRIM'])opt(sel,cat,cat);sel.value=item.category||'FABRIC';cell(r,sel,'Type');
   const descEl=elt('textarea','bom-desc-textarea');
@@ -487,6 +490,34 @@ function makeRow(type,item={}){const target=$(type==='sku'?'sku-rows':'bom-rows'
   cell(r,allowVal,'Wastage %');
   const uCostInp=input(item.unit_cost??'','bom-num-inp','0.00');
   uCostInp.type='number';uCostInp.step='any';uCostInp.min='0';uCostInp.dataset.field='unit_cost';
+  const syncCostVisual=()=>{
+   const src=r.dataset.costSource||'';
+   const docVal=r.dataset.docUnitCost||'';
+   const docNote=r.dataset.docCostNote||'';
+   if(src==='PO_DOC'||src==='TECHPACK_DOC'){
+    uCostInp.style.background='#eff6ff';
+    uCostInp.style.borderColor='#60a5fa';
+    uCostInp.title=docNote||`Cost from ${src==='PO_DOC'?'PO':'Tech Pack'} ($${docVal}) — type to override`;
+   }else if(src==='USER_OVERRIDE' && docVal){
+    uCostInp.style.background='#fffbeb';
+    uCostInp.style.borderColor='#f59e0b';
+    uCostInp.title=`Manual cost override (Document listed $${docVal})`;
+   }else{
+    uCostInp.style.background='';
+    uCostInp.style.borderColor='';
+    uCostInp.title=docNote||'Enter unit cost ($)';
+   }
+  };
+  uCostInp.addEventListener('input',()=>{
+   const v=uCostInp.value.trim();
+   if(v!==''){
+    r.dataset.costSource=(r.dataset.docUnitCost && Number(v)===Number(r.dataset.docUnitCost))?(r.dataset.sourceRole==='PO'?'PO_DOC':'TECHPACK_DOC'):'USER_OVERRIDE';
+   }else{
+    r.dataset.costSource='';
+   }
+   syncCostVisual();
+  });
+  syncCostVisual();
   cell(r,uCostInp,'Unit Cost ($)');
   const gCostSpan=elt('span','bom-garment-cost','—');
   cell(r,gCostSpan,'Cost / pc ($)');
@@ -663,6 +694,12 @@ function applyOption(i, forceFresh=false){
     if(suppHint && !existing.supplier_name.includes(suppHint)){
      existing.supplier_name=existing.supplier_name?`${existing.supplier_name} / ${suppHint}`:suppHint;
     }
+    if(h.unit_cost && (!existing.doc_unit_cost || h._role==='PO')){
+     existing.doc_unit_cost=h.unit_cost;
+     existing.doc_cost_note=h.unit_cost_note||'';
+     existing.unit_cost=h.unit_cost;
+     existing.cost_source=h._role==='PO'?'PO_DOC':'TECHPACK_DOC';
+    }
     continue;
    }
    const rowObj={
@@ -672,6 +709,10 @@ function applyOption(i, forceFresh=false){
     supplier_name:suppHint,
     per_garment:'',
     uom:'',
+    unit_cost:h.unit_cost||'',
+    doc_unit_cost:h.unit_cost||'',
+    doc_cost_note:h.unit_cost_note||'',
+    cost_source:h.unit_cost?(h._role==='PO'?'PO_DOC':'TECHPACK_DOC'):'',
     source_ordinal:h.source_ordinal||0,
     source_role:h._role
    };
@@ -680,6 +721,8 @@ function applyOption(i, forceFresh=false){
    bomList.push(rowObj);
   }
  }
+ // Build authoritative PO / Tech Pack printed cost lookup (PO cost overrides Tech Pack cost).
+ const docCostLookup=buildDocCostLookup(item);
  // Carry over saved Tech Pack Inquiry (Option 1) BOM work (rates, wastage %, unit costs, suppliers,
  // renamed codes, custom items) into Option 2 (Buyer PO Arrived) — even when an older/blank PO WIP draft exists!
  carriedOverFromTPNote='';
@@ -688,7 +731,7 @@ function applyOption(i, forceFresh=false){
  if(syncTPBtn)syncTPBtn.hidden=isRFQMode()||!tpSourceObj;
  if(!isRFQMode() && tpSourceObj && !saved && !forceFresh){
   const poFilledRates=bomList.filter(b=>Number(b.per_garment)>0).length;
-  const poFilledCosts=bomList.filter(b=>b.unit_cost!==undefined&&b.unit_cost!==''&&Number(b.unit_cost)>0).length;
+  const poFilledCosts=bomList.filter(b=>b.unit_cost!==undefined&&b.unit_cost!==''&&Number(b.unit_cost)>0 && b.cost_source==='USER_OVERRIDE').length;
   const tpTime=tpSourceObj.updatedMs||0;
   const poTime=Number(localDraft?.saved_at||0);
   const tpIsNewer=tpTime>0 && (poTime===0 || tpTime>poTime);
@@ -699,6 +742,11 @@ function applyOption(i, forceFresh=false){
    carriedOverFromTPNote=merged.note;
   }
  }
+ // Enforce 3-tier cost precedence on every row:
+ // 1. Explicit manual user override (cost_source === 'USER_OVERRIDE') always stays anchored
+ // 2. Explicit PO or Tech Pack printed cost overrides any earlier guessed/carried-over cost
+ // 3. Otherwise keep carried-over Tech Pack Inquiry cost
+ applyDocumentCostPrecedence(bomList, docCostLookup);
  for(const row of bomList)makeRow('material',row);
  if(!bomList.length)makeRow('material');
  $('review-note').value=saved?.review_note??localDraft?.review_note??dbDraft?.review_note??'';
@@ -1004,6 +1052,40 @@ function getColorQtyMap(skus){
 function normColorKey(c){
  return String(c||'').trim().toUpperCase().replace(/[_\s]+/g,' ');
 }
+function buildDocCostLookup(poOpt){
+ const bySku=new Map();
+ for(const h of (techHints||[])){
+  if(!h.unit_cost)continue;
+  const sku=String(h.suggested_code||suggestMaterialCode(h.component)||'').trim().toUpperCase();
+  if(!sku)continue;
+  bySku.set(sku,{unit_cost:String(h.unit_cost),note:h.unit_cost_note||'',source:'TECHPACK_DOC'});
+ }
+ // PO printed item costs override Tech Pack printed costs
+ for(const h of (poOpt?.po_materials||[])){
+  if(!h.unit_cost)continue;
+  const sku=String(h.suggested_code||suggestMaterialCode(h.component)||'').trim().toUpperCase();
+  if(!sku)continue;
+  bySku.set(sku,{unit_cost:String(h.unit_cost),note:h.unit_cost_note||'',source:'PO_DOC'});
+ }
+ return bySku;
+}
+function applyDocumentCostPrecedence(rows, docCostLookup){
+ if(!docCostLookup||!docCostLookup.size)return;
+ for(const r of (rows||[])){
+  const sku=String(r.material_sku||'').trim().toUpperCase();
+  if(!sku)continue;
+  const doc=docCostLookup.get(sku);
+  if(!doc)continue;
+  r.doc_unit_cost=doc.unit_cost;
+  r.doc_cost_note=doc.note;
+  // Document printed cost overrides any earlier guessed/carried-over cost UNLESS the user explicitly
+  // made a manual override on this item to anchor to real-life negotiated vendor rates.
+  if(r.cost_source!=='USER_OVERRIDE'){
+   r.unit_cost=doc.unit_cost;
+   r.cost_source=doc.source;
+  }
+ }
+}
 function getTechPackInquiryBOMSource(styleCode){
  const stKey=String(styleCode||'').trim().toUpperCase();
  let srvMats=Array.isArray(techpackInquiryDraft?.payload?.materials)?techpackInquiryDraft.payload.materials:null;
@@ -1045,6 +1127,9 @@ function mergeTechPackInquiryIntoPOBOM(poRows, tpSrc, opts={}){
    allowance_value:tm.allowance_value??(tm.category==='TRIM'?'0':'2'),
    allowance_mode:'PCT',
    unit_cost:tm.unit_cost??'',
+   cost_source:tm.cost_source||'',
+   doc_unit_cost:tm.doc_unit_cost||'',
+   doc_cost_note:tm.doc_cost_note||'',
    source_ordinal:tm.source_ordinal||0,
    source_role:'TECH_PACK'
   };
@@ -2199,7 +2284,7 @@ async function analyze(){
  }catch(err){if(epoch===analysisEpoch)report('load-message',err.message,true)}
  finally{if(epoch===analysisEpoch)$('analyze').disabled=false}
 }
-function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'){if(tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;if(tr.dataset.colorCode)d.color_code=tr.dataset.colorCode;d.allowance_mode='PCT';}return d})}
+function readRows(id){return Array.from($(id).querySelectorAll('tr')).map(tr=>{const d={};for(const node of tr.querySelectorAll('[data-field]')){let value=node.value;if(typeof value==='string')value=value.trim();if(node.dataset.field==='quantity'||node.dataset.field==='source_ordinal')value=value===''?null:Number(value);d[node.dataset.field]=value}if(tr.dataset.kind==='sku'){if(tr.dataset.materialNumber)d.material_number=tr.dataset.materialNumber;if(tr.dataset.buyerStyleNo)d.buyer_style_no=tr.dataset.buyerStyleNo;if(tr.dataset.packRatio)d.pack_ratio=tr.dataset.packRatio;if(tr.dataset.blisterRatio)d.blister_ratio=Number(tr.dataset.blisterRatio)||0;if(tr.dataset.unitCost)d.unit_cost=tr.dataset.unitCost;}if(tr.dataset.kind==='material'){if(tr.dataset.styleCode)d.style_code=tr.dataset.styleCode;if(tr.dataset.colorCode)d.color_code=tr.dataset.colorCode;if(tr.dataset.costSource)d.cost_source=tr.dataset.costSource;if(tr.dataset.docUnitCost)d.doc_unit_cost=tr.dataset.docUnitCost;if(tr.dataset.docCostNote)d.doc_cost_note=tr.dataset.docCostNote;d.allowance_mode='PCT';}return d})}
 const validMaterialSKU=value=>typeof value==='string' && value.length>=1 && value.length<=128 && /^[A-Za-z0-9][A-Za-z0-9_./-]*$/.test(value);
 function suggestMaterialCode(raw){
  const simplified=String(raw||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,' AND ').replace(/\+/g,' PLUS ');
@@ -2442,9 +2527,11 @@ $('add-material').addEventListener('click',()=>{makeRow('material',{color_code:a
 $('confirm-all-codes')?.addEventListener('click',confirmAllSuggestedCodes);
 optEl('fill-bom-defaults')?.addEventListener('click',fillConservativeBOMEstimates);
 optEl('sync-tp-bom-btn')?.addEventListener('click',()=>{
- const tpSrc=getTechPackInquiryBOMSource($('style-code').value.trim()||poOptions[selectedOption]?.style_code||'');
+ const activeOpt=selectedOption>=0?poOptions[selectedOption]:poOptions[0];
+ const tpSrc=getTechPackInquiryBOMSource($('style-code').value.trim()||activeOpt?.style_code||'');
  if(!tpSrc){report('stage-message','No saved Tech Pack Inquiry BOM found for this style yet.',true);return;}
  const merged=mergeTechPackInquiryIntoPOBOM(readRows('bom-rows'),tpSrc,{preferTechPack:true});
+ applyDocumentCostPrecedence(merged.rows, buildDocCostLookup(activeOpt));
  $('bom-rows').replaceChildren();
  for(const row of merged.rows)makeRow('material',row);
  carriedOverFromTPNote=merged.note;

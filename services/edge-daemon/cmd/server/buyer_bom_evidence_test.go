@@ -94,4 +94,14 @@ func TestPEIPLMBOMWrappedCategoryExtractsRealCodeNotApprovalComment(t *testing.T
 	if !strings.Contains(rows[1].MaterialLabel, "TRUELY APPROVED") {
 		t.Fatalf("expected description to preserve approval note, got: %q", rows[1].MaterialLabel)
 	}
+	// Verify printed BOM unit costs are extracted (including /DZ -> /pc conversion)
+	if rows[0].UnitCost != "0.0325" {
+		t.Fatalf("expected $0.39/DZ -> 0.0325/pc on SVB17_ML, got %q (%q)", rows[0].UnitCost, rows[0].UnitCostNote)
+	}
+	if rows[1].UnitCost != "0.076" {
+		t.Fatalf("expected $0.076 on SVB19_B_C_FF_SMP_PF, got %q", rows[1].UnitCost)
+	}
+	if rows[2].UnitCost != "0.058" {
+		t.Fatalf("expected $0.058 on SVB19_OFP_SLMF_JTI, got %q", rows[2].UnitCost)
+	}
 }
