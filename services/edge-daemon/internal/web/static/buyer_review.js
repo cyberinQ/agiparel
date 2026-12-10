@@ -1370,9 +1370,15 @@ function renderBomColorBar(skus){
   }
  }
  if(hasAnyUnitCost){
-  const costText=activeBomColor==='__ALL__'
-   ?`Total BOM Material Cost (${totalOrderQty.toLocaleString('en-US')} pcs): $${activeColorTotalCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`
-   :`BOM Cost / pc: $${activeGarmentCostSum.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})}${activeQty>1?` · Color Total (${activeQty.toLocaleString('en-US')} pcs): $${activeColorTotalCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`:''}`;
+  let costText='';
+  if(isRFQMode() || totalOrderQty<=1){
+   const perPcVal=activeBomColor==='__ALL__'?(activeColorTotalCost/Math.max(1,totalOrderQty)):activeGarmentCostSum;
+   costText=`Cost Per Pc: $${perPcVal.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})}`;
+  }else if(activeBomColor==='__ALL__'){
+   costText=`Total BOM Material Cost (${totalOrderQty.toLocaleString('en-US')} pcs): $${activeColorTotalCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  }else{
+   costText=`Cost Per Pc: $${activeGarmentCostSum.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})} · Color Total (${activeQty.toLocaleString('en-US')} pcs): $${activeColorTotalCost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  }
   elt('span','bom-cost-summary-pill',costText,bar);
  }
  if(carriedOverFromTPNote){
