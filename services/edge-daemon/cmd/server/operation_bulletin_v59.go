@@ -120,32 +120,44 @@ func sanitizeFabricLabel(raw string) string {
 }
 
 type operationBulletinOp struct {
-	Section               string  `json:"section"`
-	SlNo                  int     `json:"sl_no"`
-	OperatorID            string  `json:"operator_id,omitempty"`
-	WorkstationID         string  `json:"workstation_id,omitempty"`
-	OperationID           string  `json:"operation_id"`
-	Description           string  `json:"description"`
-	Frequency             int     `json:"frequency,omitempty"`
-	OperatorEffPct        float64 `json:"operator_eff_pct"`
-	ReaderID              string  `json:"reader_id,omitempty"`
-	MachineType           string  `json:"machine_type"`
-	CanonicalMachineClass string  `json:"canonical_machine_class,omitempty"`
-	SkillGrade            string  `json:"skill_grade,omitempty"`
-	SAM                   float64 `json:"sam"`
-	NoOfOperators         float64 `json:"no_of_operators"`
-	NoOfWS                float64 `json:"no_of_ws"`
-	TargetPerHr           int     `json:"target_per_hr"`
-	TargetPerDay          int     `json:"target_per_day"`
-	TargetPerHrOverride   *int    `json:"target_per_hr_override,omitempty"`
-	TargetPerDayOverride  *int    `json:"target_per_day_override,omitempty"`
-	CycleTimePerWS        float64 `json:"cycle_time_per_ws"`
-	IsBottleneck          bool    `json:"is_bottleneck,omitempty"`
-	TrackBundleAlone      bool    `json:"track_bundle_alone,omitempty"`
-	TrackBundleWithBundle bool    `json:"track_bundle_with_bundle,omitempty"`
-	TrackSinglePc         bool    `json:"track_single_pc,omitempty"`
-	TrackValidate         bool    `json:"track_validate,omitempty"`
-	Notes                 string  `json:"notes,omitempty"`
+	Section               string   `json:"section"`
+	SlNo                  int      `json:"sl_no"`
+	OperatorID            string   `json:"operator_id,omitempty"`
+	WorkstationID         string   `json:"workstation_id,omitempty"`
+	MachineID             string   `json:"machine_id,omitempty"`
+	OperationID           string   `json:"operation_id"`
+	Description           string   `json:"description"`
+	Frequency             int      `json:"frequency,omitempty"`
+	OperatorEffPct        float64  `json:"operator_eff_pct"`
+	MachineEffPct         float64  `json:"machine_eff_pct"`
+	ReaderID              string   `json:"reader_id,omitempty"`
+	MachineType           string   `json:"machine_type"`
+	CanonicalMachineClass string   `json:"canonical_machine_class,omitempty"`
+	SkillGrade            string   `json:"skill_grade,omitempty"`
+	SAM                   float64  `json:"sam"`
+	NoOfOperators         float64  `json:"no_of_operators"`
+	OperatorAlloc         float64  `json:"operator_alloc,omitempty"`
+	NoOfWS                float64  `json:"no_of_ws"`
+	IsSharedDecoupled     bool     `json:"is_shared_decoupled,omitempty"`
+	AvailWindow           string   `json:"avail_window,omitempty"`
+	OccupiedHours         float64  `json:"occupied_hours,omitempty"`
+	OccupiedDays          float64  `json:"occupied_days,omitempty"`
+	ManualDurationHrs     *float64 `json:"manual_duration_hrs,omitempty"`
+	TargetPerHr           int      `json:"target_per_hr"`
+	TargetPerDay          int      `json:"target_per_day"`
+	TargetPerHrOverride   *int     `json:"target_per_hr_override,omitempty"`
+	TargetPerDayOverride  *int     `json:"target_per_day_override,omitempty"`
+	CycleTimePerWS        float64  `json:"cycle_time_per_ws"`
+	IsBottleneck          bool     `json:"is_bottleneck,omitempty"`
+	TrackBundleAlone      bool     `json:"track_bundle_alone,omitempty"`
+	TrackBundleWithBundle bool     `json:"track_bundle_with_bundle,omitempty"`
+	TrackSinglePc         bool     `json:"track_single_pc,omitempty"`
+	TrackValidate         bool     `json:"track_validate,omitempty"`
+	QCScopeOps            string   `json:"qc_scope_ops,omitempty"`
+	QCHowToCheck          string   `json:"qc_how_to_check,omitempty"`
+	QCEscalateTo          string   `json:"qc_escalate_to,omitempty"`
+	QCDHULimit            float64  `json:"qc_dhu_limit,omitempty"`
+	Notes                 string   `json:"notes,omitempty"`
 }
 
 type obMachinerySummaryRow struct {
@@ -638,6 +650,16 @@ func computeOperationBulletin(
 			op.OperatorEffPct = 200.0
 		}
 		op.OperatorEffPct = roundTo1(op.OperatorEffPct)
+		if op.MachineEffPct <= 0 || math.IsNaN(op.MachineEffPct) || math.IsInf(op.MachineEffPct, 0) {
+			op.MachineEffPct = 100.0
+		}
+		if op.MachineEffPct < 10.0 {
+			op.MachineEffPct = 10.0
+		}
+		if op.MachineEffPct > 200.0 {
+			op.MachineEffPct = 200.0
+		}
+		op.MachineEffPct = roundTo1(op.MachineEffPct)
 		op.MachineType = normalizeIEMachineType(op.MachineType)
 		op.CanonicalMachineClass = canonicalMachineClassForIECode(op.MachineType)
 		g := strings.ToUpper(strings.TrimSpace(op.SkillGrade))
@@ -653,27 +675,46 @@ func computeOperationBulletin(
 			op.NoOfWS = 1.0
 		}
 		op.NoOfWS = roundTo2(op.NoOfWS)
+		if op.OperatorAlloc <= 0 || math.IsNaN(op.OperatorAlloc) || math.IsInf(op.OperatorAlloc, 0) {
+			op.OperatorAlloc = op.NoOfWS
+		}
+		op.OperatorAlloc = roundTo2(op.OperatorAlloc)
 		op.OperatorID = strings.TrimSpace(op.OperatorID)
 		op.WorkstationID = strings.TrimSpace(op.WorkstationID)
+		op.MachineID = strings.TrimSpace(op.MachineID)
 		op.ReaderID = strings.TrimSpace(op.ReaderID)
+		op.AvailWindow = strings.TrimSpace(op.AvailWindow)
+		op.QCScopeOps = strings.TrimSpace(op.QCScopeOps)
+		op.QCHowToCheck = strings.TrimSpace(op.QCHowToCheck)
+		op.QCEscalateTo = strings.TrimSpace(op.QCEscalateTo)
 		op.Notes = strings.TrimSpace(op.Notes)
 		op.IsBottleneck = false
 
-		totalSAM += op.SAM
+		if !op.IsSharedDecoupled {
+			totalSAM += op.SAM
+		}
 		totalWS += op.NoOfWS
 		switch op.MachineType {
 		case "HELPER":
-			manualSAM += op.SAM
-			helperWS += op.NoOfWS
+			if !op.IsSharedDecoupled {
+				manualSAM += op.SAM
+				helperWS += op.NoOfWS
+			}
 		case "I-TABLE":
-			manualSAM += op.SAM
-			pressWS += op.NoOfWS
+			if !op.IsSharedDecoupled {
+				manualSAM += op.SAM
+				pressWS += op.NoOfWS
+			}
 		case "CHECKER":
-			manualSAM += op.SAM
-			checkerWS += op.NoOfWS
+			if !op.IsSharedDecoupled {
+				manualSAM += op.SAM
+				checkerWS += op.NoOfWS
+			}
 		default:
-			machineSAM += op.SAM
-			machineWS += op.NoOfWS
+			if !op.IsSharedDecoupled {
+				machineSAM += op.SAM
+				machineWS += op.NoOfWS
+			}
 		}
 		cleaned = append(cleaned, op)
 	}
@@ -756,20 +797,32 @@ func computeOperationBulletin(
 		if opEffFactor <= 0 {
 			opEffFactor = 1.0
 		}
+		mcEffFactor := 1.0
+		if !isManualMachineType(op.MachineType) {
+			mcEffFactor = op.MachineEffPct / 100.0
+			if mcEffFactor <= 0 {
+				mcEffFactor = 1.0
+			}
+		}
+		effFactor := opEffFactor * mcEffFactor
+		allocCap := op.OperatorAlloc
+		if allocCap <= 0 {
+			allocCap = op.NoOfWS
+		}
 		if op.SAM > 0 {
-			calcHr := int(math.Round((60.0 / op.SAM) * opEffFactor))
-			calcDay := int(math.Round((effShiftMin / op.SAM) * op.NoOfWS * opEffFactor))
+			calcHr := int(math.Round((60.0 / op.SAM) * effFactor))
+			calcDay := int(math.Round((effShiftMin / op.SAM) * allocCap * effFactor))
 			op.TargetPerHr = calcHr
 			op.TargetPerDay = calcDay
-			if op.NoOfWS > 0 {
-				stationCycle := (op.SAM / op.NoOfWS) / opEffFactor
-				if op.WorkstationID != "" {
+			if allocCap > 0 {
+				stationCycle := (op.SAM / allocCap) / effFactor
+				if !op.IsSharedDecoupled && op.WorkstationID != "" {
 					if grp := wsGroups[op.WorkstationID]; grp != nil && grp.count > 1 && grp.ws > 0 {
-						stationCycle = (grp.sam / grp.ws) / opEffFactor
+						stationCycle = (grp.sam / grp.ws) / effFactor
 					}
 				}
 				op.CycleTimePerWS = roundTo2(stationCycle)
-				if op.MachineType != "CHECKER" && stationCycle > maxCycle {
+				if !op.IsSharedDecoupled && op.MachineType != "CHECKER" && stationCycle > maxCycle {
 					maxCycle = stationCycle
 					bottleneckIdx = i
 				}
@@ -909,6 +962,29 @@ func computeOperationBulletin(
 	}
 	if targetEfficiencyPct >= 95.0 && len(cleaned) > 0 {
 		govWarnings = append(govWarnings, fmt.Sprintf("Line efficiency is set to %.0f%% (theoretical max). Suggested fix: Lower Line Efficiency to 65–75%% for realistic daily sewing targets.", targetEfficiencyPct))
+	}
+	opAllocTotals := map[string]float64{}
+	mcAllocTotals := map[string]float64{}
+	for _, op := range cleaned {
+		if op.IsSharedDecoupled {
+			continue
+		}
+		if op.OperatorID != "" {
+			opAllocTotals[strings.ToUpper(op.OperatorID)] += op.OperatorAlloc
+		}
+		if op.MachineID != "" {
+			mcAllocTotals[strings.ToUpper(op.MachineID)] += op.NoOfWS
+		}
+	}
+	for opID, tot := range opAllocTotals {
+		if tot > 1.01 {
+			govWarnings = append(govWarnings, fmt.Sprintf("Operator %s is allocated %.2f capacity across operations in this OB (>1.00). Suggested fix: Reduce fractional Op. Alloc. or assign a second Operator ID.", opID, tot))
+		}
+	}
+	for mcID, tot := range mcAllocTotals {
+		if tot > 1.01 {
+			govWarnings = append(govWarnings, fmt.Sprintf("Machine %s is allocated %.2f capacity across operations in this OB (>1.00). Suggested fix: Split onto another Machine ID or mark as Shared / Decoupled if multi-head/multi-line.", mcID, tot))
+		}
 	}
 	if len(cleaned) >= 6 && checkerWS <= 0 {
 		govWarnings = append(govWarnings, "No Quality Checker row in this bulletin. Suggested fix: Add an Endline Quality Check (CHECKER) row before sending to the floor.")
@@ -1378,6 +1454,12 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 					}
 				}
 			}
+		}
+	}
+
+	for i := range balanced {
+		if !balanced[i].IsSharedDecoupled {
+			balanced[i].OperatorAlloc = balanced[i].NoOfWS
 		}
 	}
 

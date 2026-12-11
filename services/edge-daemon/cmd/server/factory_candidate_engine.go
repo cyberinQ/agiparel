@@ -195,11 +195,23 @@ func rowProposal(docID string, seg factoryEvidenceSegment, filename string, head
 		p.Attributes, _ = json.Marshal(attrs)
 
 	} else if id := getColumn(values, headers, "worker_id", "employee_id", "operator_id"); id != "" {
-		skill := getColumn(values, headers, "primary_class", "skill", "skill_name", "operation_skill", "operation", "capability")
+		skill := getColumn(values, headers, "operation_name", "primary_class", "skill", "skill_name", "operation_skill", "operation", "capability")
 		if !safeToken.MatchString(id) || skill == "" || len(skill) > 180 {
 			return p, false
 		}
 		attrs := map[string]string{"worker_id": id, "skill": skill}
+		if wName := getColumn(values, headers, "worker_name", "operator_name", "employee_name", "full_name", "name"); wName != "" {
+			attrs["worker_name"] = wName
+		}
+		if role := getColumn(values, headers, "role", "designation", "job_role"); role != "" {
+			attrs["role"] = role
+		}
+		if opName := getColumn(values, headers, "operation_name", "operation", "capability"); opName != "" {
+			attrs["operation_name"] = opName
+		}
+		if opID := getColumn(values, headers, "operation_id", "operation_code", "op_id"); opID != "" {
+			attrs["operation_id"] = opID
+		}
 		if sec := getColumn(values, headers, "secondary_class", "secondary_skill"); sec != "" {
 			attrs["secondary_skill"] = sec
 		}
@@ -209,13 +221,16 @@ func rowProposal(docID string, seg factoryEvidenceSegment, filename string, head
 		if eff := getColumn(values, headers, "efficiency_pct", "efficiency"); eff != "" {
 			attrs["efficiency_pct"] = eff
 		}
+		if dhu := getColumn(values, headers, "dhu"); dhu != "" {
+			attrs["dhu"] = dhu
+		}
 		if status := getColumn(values, headers, "status"); status != "" {
 			attrs["status_note"] = status
 		}
 		p.EntityType = "SKILL"
 		p.EntityKey = id + ":" + skill
 		p.Value = id + " · " + skill
-		p.Explanation = "Operator skill capability from uploaded matrix."
+		p.Explanation = "Operator operation capability from uploaded matrix."
 		p.Attributes, _ = json.Marshal(attrs)
 
 	} else if opCode := getColumn(values, headers, "operation_code"); opCode != "" {

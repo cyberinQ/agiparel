@@ -218,11 +218,13 @@
   }
 
   // Client-side IE engine — exact formula parity with operation_bulletin_v59.go
-  function computeBulletin(ops, shiftMin, effPct, plannedTarget, ownedByCanonical) {
+  function computeBulletin(ops, shiftMin, effPct, plannedTarget, ownedByCanonical, orderQtyOpt) {
     const sMin = Number(shiftMin) > 0 ? Number(shiftMin) : 480;
     const ePct = Number(effPct) > 0 ? Number(effPct) : 100;
     const effShift = sMin * (ePct / 100);
     const pTarget = Number(plannedTarget) > 0 ? Math.round(Number(plannedTarget)) : 0;
+    const orderQty = Math.max(0, Number(orderQtyOpt) || 0);
+    const shiftHrs = Math.max(1, sMin / 60);
 
     // Stably sort into canonical 5-stage garment production flow order
     const firstSeenSec = {};
@@ -249,17 +251,23 @@
       const freq = Math.max(1, Math.round(Number(raw.frequency) || 1));
       const rawEff = Number(raw.operator_eff_pct);
       const opEffPct = Number.isFinite(rawEff) && rawEff > 0 ? round1(Math.min(200, Math.max(10, rawEff))) : 100.0;
+      const rawMcEff = Number(raw.machine_eff_pct);
+      const mcEffPct = Number.isFinite(rawMcEff) && rawMcEff > 0 ? round1(Math.min(200, Math.max(10, rawMcEff))) : 100.0;
+      const rawOpAlloc = Number(raw.operator_alloc);
+      const opAlloc = Number.isFinite(rawOpAlloc) && rawOpAlloc > 0 ? round2(rawOpAlloc) : ws;
+      const isShared = !!raw.is_shared_decoupled;
       const grade = ['A', 'B', 'C'].includes(String(raw.skill_grade || '').toUpperCase())
         ? String(raw.skill_grade).toUpperCase()
         : 'B';
-      totalSAM += sam;
+      if (!isShared) totalSAM += sam;
       totalWS += ws;
-      if (mt === 'HELPER') { manualSAM += sam; helperWS += ws; }
-      else if (mt === 'I-TABLE') { manualSAM += sam; pressWS += ws; }
-      else if (mt === 'CHECKER') { manualSAM += sam; checkerWS += ws; }
-      else { machineSAM += sam; machineWS += ws; }
+      if (mt === 'HELPER') { if (!isShared) { manualSAM += sam; helperWS += ws; } }
+      else if (mt === 'I-TABLE') { if (!isShared) { manualSAM += sam; pressWS += ws; } }
+      else if (mt === 'CHECKER') { if (!isShared) { manualSAM += sam; checkerWS += ws; } }
+      else { if (!isShared) { machineSAM += sam; machineWS += ws; } }
       const thrOv = raw.target_per_hr_override !== undefined && raw.target_per_hr_override !== null && raw.target_per_hr_override !== '' ? Math.max(0, Math.round(Number(raw.target_per_hr_override))) : null;
       const tdayOv = raw.target_per_day_override !== undefined && raw.target_per_day_override !== null && raw.target_per_day_override !== '' ? Math.max(0, Math.round(Number(raw.target_per_day_override))) : null;
+      const manDur = raw.manual_duration_hrs !== undefined && raw.manual_duration_hrs !== null && raw.manual_duration_hrs !== '' && Number(raw.manual_duration_hrs) > 0 ? round1(Number(raw.manual_duration_hrs)) : null;
       return {
         ...raw,
         section: sec,
@@ -268,15 +276,25 @@
         description: String(raw.description || '').trim(),
         frequency: freq,
         operator_eff_pct: opEffPct,
+        machine_eff_pct: mcEffPct,
         machine_type: mt,
         canonical_machine_class: canonicalClassForIE(mt),
         skill_grade: grade,
         sam,
+        operator_alloc: opAlloc,
         no_of_ws: ws,
+        is_shared_decoupled: isShared,
+        avail_window: String(raw.avail_window || '').trim(),
+        manual_duration_hrs: manDur,
+        qc_scope_ops: String(raw.qc_scope_ops || '').trim(),
+        qc_how_to_check: String(raw.qc_how_to_check || '').trim(),
+        qc_escalate_to: String(raw.qc_escalate_to || 'Line Supervisor').trim(),
+        qc_dhu_limit: Number(raw.qc_dhu_limit) > 0 ? Number(raw.qc_dhu_limit) : 3.0,
         target_per_hr_override: thrOv,
         target_per_day_override: tdayOv,
         operator_id: String(raw.operator_id || '').trim(),
         workstation_id: String(raw.workstation_id || '').trim(),
+        machine_id: String(raw.machine_id || '').trim(),
         reader_id: String(raw.reader_id || '').trim(),
         notes: String(raw.notes || '').trim(),
         track_bundle_alone: !!raw.track_bundle_alone,
@@ -333,17 +351,20 @@
         op.no_of_operators = 0;
       }
       const opEffFactor = (op.operator_eff_pct || 100) / 100;
+      const mcEffFactor = isManual(op.machine_type) ? 1.0 : ((op.machine_eff_pct || 100) / 100);
+      const effFactor = opEffFactor * mcEffFactor;
+      const allocCap = op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws;
       if (op.sam > 0) {
-        op.calc_target_per_hr = Math.round((60 / op.sam) * opEffFactor);
-        op.calc_target_per_day = Math.round((effShift / op.sam) * op.no_of_ws * opEffFactor);
+        op.calc_target_per_hr = Math.round((60 / op.sam) * effFactor);
+        op.calc_target_per_day = Math.round((effShift / op.sam) * allocCap * effFactor);
         op.target_per_hr = op.target_per_hr_override !== null && op.target_per_hr_override !== undefined ? op.target_per_hr_override : op.calc_target_per_hr;
         op.target_per_day = op.target_per_day_override !== null && op.target_per_day_override !== undefined ? op.target_per_day_override : op.calc_target_per_day;
-        let stationCycle = op.no_of_ws > 0 ? ((op.sam / op.no_of_ws) / opEffFactor) : 0;
-        if (op.workstation_id && wsGroups[op.workstation_id] && wsGroups[op.workstation_id].count > 1 && wsGroups[op.workstation_id].ws > 0) {
-          stationCycle = (wsGroups[op.workstation_id].sam / wsGroups[op.workstation_id].ws) / opEffFactor;
+        let stationCycle = allocCap > 0 ? ((op.sam / allocCap) / effFactor) : 0;
+        if (!op.is_shared_decoupled && op.workstation_id && wsGroups[op.workstation_id] && wsGroups[op.workstation_id].count > 1 && wsGroups[op.workstation_id].ws > 0) {
+          stationCycle = (wsGroups[op.workstation_id].sam / wsGroups[op.workstation_id].ws) / effFactor;
         }
         op.cycle_time_per_ws = round2(stationCycle);
-        if (op.machine_type !== 'CHECKER' && op.no_of_ws > 0 && stationCycle > maxCycle) {
+        if (!op.is_shared_decoupled && op.machine_type !== 'CHECKER' && allocCap > 0 && stationCycle > maxCycle) {
           maxCycle = stationCycle;
           bnIdx = idx;
         }
@@ -353,6 +374,23 @@
         op.target_per_hr = op.target_per_hr_override !== null && op.target_per_hr_override !== undefined ? op.target_per_hr_override : 0;
         op.target_per_day = op.target_per_day_override !== null && op.target_per_day_override !== undefined ? op.target_per_day_override : peakTarget;
         op.cycle_time_per_ws = 0;
+      }
+
+      // SAM-driven resource occupation duration (or manual pragmatic duration for shared/decoupled ops)
+      if (op.manual_duration_hrs && op.manual_duration_hrs > 0) {
+        op.occupied_hours = round1(op.manual_duration_hrs);
+        op.occupied_days = round1(op.occupied_hours / shiftHrs);
+      } else if (orderQty > 0 && op.sam > 0 && allocCap > 0 && effFactor > 0) {
+        const hrs = (orderQty * op.sam) / (60 * allocCap * effFactor);
+        op.occupied_hours = round1(hrs);
+        op.occupied_days = round1(hrs / shiftHrs);
+      } else if (orderQty > 0 && op.target_per_hr > 0) {
+        const hrs = orderQty / op.target_per_hr;
+        op.occupied_hours = round1(hrs);
+        op.occupied_days = round1(hrs / shiftHrs);
+      } else {
+        op.occupied_hours = 0;
+        op.occupied_days = 0;
       }
 
       machWS[op.machine_type] = (machWS[op.machine_type] || 0) + op.no_of_ws;
@@ -435,6 +473,29 @@
     }
     if (cleaned.length >= 6 && checkerWS <= 0) {
       govWarnings.push('No Quality Checker row in this bulletin. Suggested fix: Add an Endline Quality Check (CHECKER) row before sending to the floor.');
+    }
+    const opAllocMap = {};
+    const mcAllocMap = {};
+    for (const op of cleaned) {
+      if (op.is_shared_decoupled) continue;
+      if (op.operator_id) {
+        const k = op.operator_id.toUpperCase();
+        opAllocMap[k] = (opAllocMap[k] || 0) + (op.operator_alloc || op.no_of_ws || 0);
+      }
+      if (op.machine_id) {
+        const k = op.machine_id.toUpperCase();
+        mcAllocMap[k] = (mcAllocMap[k] || 0) + (op.no_of_ws || 0);
+      }
+    }
+    for (const [k, tot] of Object.entries(opAllocMap)) {
+      if (tot > 1.01) {
+        govWarnings.push(`Operator ${k} is allocated ${tot.toFixed(2)} capacity across ops in this OB (>1.00). Suggested fix: Lower fractional Op. Alloc. or assign another Operator ID.`);
+      }
+    }
+    for (const [k, tot] of Object.entries(mcAllocMap)) {
+      if (tot > 1.01) {
+        govWarnings.push(`Machine ${k} is allocated ${tot.toFixed(2)} capacity across ops in this OB (>1.00). Suggested fix: Assign another Machine ID or mark as Shared / Decoupled if multi-head/multi-line.`);
+      }
     }
 
     return {
@@ -564,7 +625,7 @@
     for (let i = 0; i < balanced.length; i++) {
       if (assigned[i]) continue;
       const op = balanced[i];
-      if (op.machine_type === 'CHECKER' || op.sam <= 0) continue;
+      if (op.is_shared_decoupled || op.machine_type === 'CHECKER' || op.sam <= 0) continue;
 
       if (clubbing && op.sam < takt * 0.85) {
         const cluster = [i];
@@ -627,12 +688,14 @@
     }
 
     for (const op of balanced) {
+      if (op.is_shared_decoupled) continue;
       if (op.machine_type === 'CHECKER') {
         wsSeq += 1;
         op.workstation_id = `QC-${String(wsSeq).padStart(2, '0')}`;
         op.no_of_ws = round2(Math.max(1.0, Math.round((sectionDirectWS[op.section] || 0) / 12)));
         op.track_validate = true;
       }
+      op.operator_alloc = op.no_of_ws;
     }
 
     const withRFID = assignRFID ? autoAssignOBRFID(balanced) : balanced;
@@ -786,6 +849,8 @@
     ownedMachines: {},
     operatorEffMap: {},
     operatorsList: [],
+    factoryOperators: [],
+    factoryMachines: [],
     rfidSummary: null,
     bulletinsList: [],
     versions: [],
@@ -985,8 +1050,9 @@
   function renderSheet() {
     const d = state.doc;
     const locked = isLocked();
+    const orderQtyVal = Number($('inp-order-qty')?.value || 0);
     const { operations, summary } = computeBulletin(
-      d.operations, d.shift_minutes, d.target_efficiency_pct, d.planned_target_per_day, state.ownedMachines
+      d.operations, d.shift_minutes, d.target_efficiency_pct, d.planned_target_per_day, state.ownedMachines, orderQtyVal
     );
     d.operations = operations;
 
@@ -1068,6 +1134,39 @@
     const advEl = $('ob-advisories-bar');
     if (advEl) {
       const warnings = [...(summary.governance_warnings || [])];
+      // Module 01 Operator & Machine availability / operation capability advisories
+      for (const op of operations) {
+        if (op.operator_id) {
+          const fmOp = lookupOperatorMaster(op.operator_id);
+          if (fmOp) {
+            if (Array.isArray(fmOp.unavailable_windows) && fmOp.unavailable_windows.length) {
+              const r = fmOp.unavailable_windows.map((u) => [u.from_date, u.to_date, u.reason].filter(Boolean).join(' ')).join('; ');
+              warnings.push(`Operator ${fmOp.name} (${op.operator_id}) on ${op.operation_id} has unavailability noted (${r}). Suggested fix: Assign a backup operator or adjust fractional Op. Alloc.`);
+            }
+            if (Array.isArray(fmOp.capabilities) && fmOp.capabilities.length && op.description) {
+              const descLow = op.description.toLowerCase();
+              const idLow = (op.operation_id || '').toLowerCase();
+              const matched = fmOp.capabilities.some((c) =>
+                (c.operation_id && c.operation_id.toLowerCase() === idLow) ||
+                (c.operation_name && (descLow.includes(c.operation_name.toLowerCase()) || c.operation_name.toLowerCase().includes(descLow)))
+              );
+              if (!matched) {
+                const known = fmOp.capabilities.map((c) => c.operation_name).slice(0, 3).join(', ');
+                warnings.push(`Operator ${fmOp.name} (${op.operator_id}) is trained on [${known}], not "${op.description}". Suggested fix: Pick an operator with this operation capability in Module 01 or lower Op. Eff. % for ramp-up.`);
+              }
+            }
+          }
+        }
+        if (op.machine_id) {
+          const fmMc = lookupMachineMaster(op.machine_id);
+          if (fmMc && fmMc.status === 'BREAKDOWN') {
+            warnings.push(`Machine ${fmMc.id} (${fmMc.machine_type}) on ${op.operation_id} is currently in BREAKDOWN status. Suggested fix: Switch to an active Machine ID or dispatch Mechanic.`);
+          } else if (fmMc && Array.isArray(fmMc.unavailable_windows) && fmMc.unavailable_windows.length) {
+            const r = fmMc.unavailable_windows.map((u) => [u.from_date, u.to_date, u.reason].filter(Boolean).join(' ')).join('; ');
+            warnings.push(`Machine ${fmMc.id} on ${op.operation_id} has a maintenance/unavailability window (${r}). Suggested fix: Assign a backup machine or adjust schedule.`);
+          }
+        }
+      }
       if (d.prepared_by && d.reviewed_by && d.prepared_by.toLowerCase() === d.reviewed_by.toLowerCase()) {
         warnings.push(`Same person prepared and reviewed (${d.prepared_by}). Suggested fix: Have a second manager or owner sign off before sending to the floor.`);
       }
@@ -1093,7 +1192,7 @@
               b1.textContent = `+1 W/S on ${summary.bottleneck_operation_id}`;
               b1.addEventListener('click', () => {
                 const targetOp = state.doc.operations.find((o) => o.operation_id === summary.bottleneck_operation_id);
-                if (targetOp) { targetOp.no_of_ws = round2((Number(targetOp.no_of_ws) || 1) + 1); renderSheet(); setStatus(`Added +1 workstation on bottleneck ${summary.bottleneck_operation_id}.`, 'ok'); }
+                if (targetOp) { targetOp.no_of_ws = round2((Number(targetOp.no_of_ws) || 1) + 1); targetOp.operator_alloc = targetOp.no_of_ws; renderSheet(); setStatus(`Added +1 workstation on bottleneck ${summary.bottleneck_operation_id}.`, 'ok'); }
               });
               const b2 = document.createElement('button');
               b2.type = 'button'; b2.className = 'ob-mini-btn';
@@ -1166,7 +1265,7 @@
 
     if (!secBuckets.size) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="18" style="text-align:center;padding:18px;color:#64748b;">No operations yet. Click <strong>+ Add Operation</strong> or <strong>Import Buyer Order Draft</strong> to build the Operation Bulletin.</td>`;
+      tr.innerHTML = `<td colspan="21" style="text-align:center;padding:18px;color:#64748b;">No operations yet. Click <strong>+ Add Op</strong> or <strong>Import Buyer Order Draft</strong> to build the Operation Bulletin.</td>`;
       tbody.appendChild(tr);
     } else {
       for (const [secName, items] of secBuckets.entries()) {
@@ -1174,14 +1273,15 @@
         const secTr = document.createElement('tr');
         secTr.className = 'ob-sec-row';
         const secTd = document.createElement('td');
-        secTd.colSpan = 18;
+        secTd.colSpan = 21;
         secTd.innerHTML = `<div class="ob-sec-flex"><span>${escHtml(secName)}</span><span class="ob-sec-sub">${sr ? `${sr.op_count} ops · SAM ${sr.total_sam.toFixed(2)} · W/S ${sr.total_ws.toFixed(2)}` : ''}</span></div>`;
         secTr.appendChild(secTd);
         tbody.appendChild(secTr);
 
         for (const { op, gIdx } of items) {
           const tr = document.createElement('tr');
-          if (op.machine_type === 'I-TABLE') tr.className = 'ob-row-itable';
+          if (op.is_shared_decoupled) tr.className = 'ob-row-shared';
+          else if (op.machine_type === 'I-TABLE') tr.className = 'ob-row-itable';
           else if (op.machine_type === 'CHECKER') tr.className = 'ob-row-checker';
           else if (op.machine_type === 'HELPER') tr.className = 'ob-row-helper';
 
@@ -1242,7 +1342,7 @@
             opInp.addEventListener('change', () => {
               const val = opInp.value.trim();
               state.doc.operations[gIdx].operator_id = val;
-              const histEff = lookupOperatorEff(val, op.operation_id);
+              const histEff = lookupOperatorEff(val, op.operation_id, op.description);
               state.doc.operations[gIdx].operator_eff_pct = histEff;
               renderSheet();
             });
@@ -1251,6 +1351,34 @@
           }
           tr.appendChild(opIdCell);
           mkTextTd(op.workstation_id, 'workstation_id', 'col-rfid', 'W/S', true);
+
+          // Machine ID (auto-loads Machine Eff. %, Machine Type & Shared flag from Module 01)
+          const mcIdCell = document.createElement('td');
+          mcIdCell.className = 'col-rfid';
+          if (locked) {
+            mcIdCell.textContent = op.machine_id || '';
+          } else {
+            const mcInp = document.createElement('input');
+            mcInp.value = op.machine_id || '';
+            mcInp.placeholder = 'MC-ID';
+            mcInp.setAttribute('list', 'ob-machine-datalist');
+            mcInp.addEventListener('change', () => {
+              const val = mcInp.value.trim();
+              state.doc.operations[gIdx].machine_id = val;
+              const fmMc = lookupMachineMaster(val);
+              if (fmMc) {
+                state.doc.operations[gIdx].machine_eff_pct = Number(fmMc.efficiency_pct || 100);
+                if (fmMc.machine_type) state.doc.operations[gIdx].machine_type = fmMc.machine_type;
+                if (fmMc.is_shared_resource) state.doc.operations[gIdx].is_shared_decoupled = true;
+              } else if (!val) {
+                state.doc.operations[gIdx].machine_eff_pct = 100;
+              }
+              renderSheet();
+            });
+            mcIdCell.appendChild(mcInp);
+            addPrintSpan(mcIdCell, op.machine_id || '');
+          }
+          tr.appendChild(mcIdCell);
           mkTextTd(op.operation_id, 'operation_id', 'col-opid ob-bold', 'OP', false);
 
           // Description + bottleneck badge + CTQ note
@@ -1268,6 +1396,19 @@
             });
             descTd.appendChild(inp);
             addPrintSpan(descTd, op.description);
+          }
+          if (op.is_shared_decoupled) {
+            const sh = document.createElement('span');
+            sh.className = 'ob-shared-chip';
+            sh.textContent = 'SHARED · DECOUPLED';
+            sh.title = 'Shared multi-line resource — decoupled from single-line Takt/bottleneck math';
+            descTd.appendChild(sh);
+          }
+          if (op.avail_window) {
+            const av = document.createElement('span');
+            av.className = 'ob-avail-chip no-print';
+            av.textContent = `⏱ ${op.avail_window}`;
+            descTd.appendChild(av);
           }
           if (op.is_bottleneck) {
             const bn = document.createElement('span');
@@ -1308,6 +1449,32 @@
             addPrintSpan(effTd, `${Math.round(effVal)}%`);
           }
           tr.appendChild(effTd);
+
+          // Machine Efficiency % (starts at 100%, modulates with downtime/repairs, always editable)
+          const mcEffTd = document.createElement('td');
+          mcEffTd.className = 'ob-num col-eff';
+          const mcEffVal = isManual(op.machine_type) ? 100 : Number(op.machine_eff_pct || 100);
+          if (isManual(op.machine_type)) {
+            mcEffTd.textContent = '—';
+            mcEffTd.style.color = '#94a3b8';
+          } else if (locked) {
+            mcEffTd.textContent = `${mcEffVal.toFixed(0)}%`;
+          } else {
+            const inp = document.createElement('input');
+            inp.type = 'number'; inp.min = '10'; inp.max = '200'; inp.step = '1';
+            inp.value = String(Math.round(mcEffVal));
+            inp.style.width = '54px';
+            if (mcEffVal < 85) inp.style.borderColor = '#d97706';
+            inp.title = op.machine_id ? `Machine ${op.machine_id} cumulative uptime efficiency (editable)` : 'Default 100% — edit anytime';
+            inp.addEventListener('change', () => {
+              const v = Math.min(200, Math.max(10, Number(inp.value) || 100));
+              state.doc.operations[gIdx].machine_eff_pct = v;
+              renderSheet();
+            });
+            mcEffTd.appendChild(inp);
+            addPrintSpan(mcEffTd, `${Math.round(mcEffVal)}%`);
+          }
+          tr.appendChild(mcEffTd);
 
           // Reader ID + live RFID WIP badge when tags are scanned at this operation
           const rdrTd = document.createElement('td');
@@ -1387,13 +1554,34 @@
           }
           tr.appendChild(samTd);
 
-          // Calculated No. of Ops
+          // Fractional Operator Allocation (editable e.g. 0.5, 1.0, 1.5, 2.0) + calculated reference underneath
           const calcOpsTd = document.createElement('td');
           calcOpsTd.className = 'ob-num';
-          calcOpsTd.textContent = op.sam > 0 ? op.no_of_operators.toFixed(1) : '—';
+          const opAllocVal = Number(op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws) || 1;
+          if (locked) {
+            calcOpsTd.textContent = opAllocVal.toFixed(2);
+          } else {
+            const inp = document.createElement('input');
+            inp.type = 'number'; inp.min = '0.05'; inp.step = '0.1';
+            inp.value = opAllocVal.toFixed(2);
+            inp.style.width = '58px';
+            inp.title = 'Fractional Operator ID capacity allocated to this operation (e.g. 0.50, 1.00, 1.50, 2.00)';
+            inp.addEventListener('change', () => {
+              state.doc.operations[gIdx].operator_alloc = Math.max(0.05, Number(inp.value) || 1);
+              renderSheet();
+            });
+            calcOpsTd.appendChild(inp);
+            if (op.sam > 0 && !op.is_shared_decoupled) {
+              const sub = document.createElement('span');
+              sub.className = 'ob-calc-sub no-print';
+              sub.textContent = `calc ${op.no_of_operators.toFixed(1)}`;
+              calcOpsTd.appendChild(sub);
+            }
+            addPrintSpan(calcOpsTd, opAllocVal.toFixed(2));
+          }
           tr.appendChild(calcOpsTd);
 
-          // Allocated No. of W/S
+          // Allocated No. of W/S (fractional machines/workstations)
           const wsTd = document.createElement('td');
           wsTd.className = 'ob-num';
           if (locked) {
@@ -1402,13 +1590,33 @@
             const inp = document.createElement('input');
             inp.type = 'number'; inp.min = '0.05'; inp.step = '0.25'; inp.value = op.no_of_ws.toFixed(2);
             inp.addEventListener('change', () => {
-              state.doc.operations[gIdx].no_of_ws = Math.max(0.05, Number(inp.value) || 1);
+              const nextWs = Math.max(0.05, Number(inp.value) || 1);
+              const prevWs = state.doc.operations[gIdx].no_of_ws;
+              state.doc.operations[gIdx].no_of_ws = nextWs;
+              if (!state.doc.operations[gIdx].operator_alloc || Math.abs(state.doc.operations[gIdx].operator_alloc - prevWs) < 0.001) {
+                state.doc.operations[gIdx].operator_alloc = nextWs;
+              }
               renderSheet();
             });
             wsTd.appendChild(inp);
             addPrintSpan(wsTd, op.no_of_ws.toFixed(2));
           }
           tr.appendChild(wsTd);
+
+          // SAM-Driven Resource Occupation Duration (Hours / Days)
+          const occTd = document.createElement('td');
+          occTd.className = 'ob-num ob-occ-cell';
+          if (op.occupied_hours > 0) {
+            occTd.textContent = `${op.occupied_hours.toFixed(1)}h`;
+            const sub = document.createElement('span');
+            sub.className = 'ob-calc-sub';
+            sub.textContent = `${op.occupied_days.toFixed(1)}d${op.manual_duration_hrs ? ' (man)' : ''}`;
+            occTd.appendChild(sub);
+          } else {
+            occTd.textContent = '—';
+            occTd.title = 'Enter Order Qty in Line Balance & Delivery Planner (or set Manual Duration in ⚙) to see exact resource occupation hours/days';
+          }
+          tr.appendChild(occTd);
 
           // Manager-Editable Target / Hr & Target / Day (override any calculated target!)
           const shiftHrs = Math.max(1, (Number(d.shift_minutes) || 480) / 60);
@@ -1553,6 +1761,22 @@
           });
           actWrap.appendChild(secSel);
 
+          const cfgBtn = document.createElement('button');
+          cfgBtn.type = 'button'; cfgBtn.className = 'ob-mini-btn'; cfgBtn.textContent = '⚙';
+          cfgBtn.title = 'Shared/Decoupled, Availability Window, Manual Duration & QC Scope';
+          cfgBtn.disabled = locked;
+          cfgBtn.addEventListener('click', () => openRowConfigModal(gIdx));
+          actWrap.appendChild(cfgBtn);
+
+          if (op.machine_type === 'CHECKER' || op.track_validate) {
+            const qcBtn = document.createElement('button');
+            qcBtn.type = 'button'; qcBtn.className = 'ob-mini-btn'; qcBtn.textContent = '✓QC';
+            qcBtn.title = 'Manual QC Validate, Attribute Defect to Operator & Escalate';
+            qcBtn.style.background = '#ecfdf5'; qcBtn.style.color = '#065f46'; qcBtn.style.borderColor = '#6ee7b7';
+            qcBtn.addEventListener('click', () => openQCWorkbenchModal(op));
+            actWrap.appendChild(qcBtn);
+          }
+
           const upBtn = document.createElement('button');
           upBtn.type = 'button'; upBtn.className = 'ob-mini-btn'; upBtn.textContent = '↑';
           upBtn.title = 'Move up'; upBtn.disabled = locked || gIdx === 0;
@@ -1590,22 +1814,27 @@
       }
     }
 
-    // Operations Footer Totals (18 columns: Freq replaced by Op. Eff. %, Skill removed)
+    // Operations Footer Totals (21 columns: includes Machine ID, Mc. Eff. %, Op. Alloc. & Occ. Hrs/d)
     const tfoot = $('ob-ops-tfoot');
     tfoot.replaceChildren();
     const ftr = document.createElement('tr');
+    const totalOpAlloc = operations.reduce((a, o) => a + (Number(o.operator_alloc || o.no_of_ws) || 0), 0);
+    const maxOccHrs = operations.reduce((mx, o) => Math.max(mx, Number(o.occupied_hours) || 0), 0);
     ftr.innerHTML = `
       <td class="col-sl"></td>
+      <td class="col-rfid"></td>
       <td class="col-rfid"></td>
       <td class="col-rfid"></td>
       <td class="col-opid">TOTAL</td>
       <td class="col-desc">${operations.length} Operations</td>
       <td class="col-eff"></td>
+      <td class="col-eff"></td>
       <td class="col-rfid"></td>
       <td class="col-mc"></td>
       <td class="ob-num">${summary.total_sam.toFixed(2)}</td>
-      <td class="ob-num">${summary.total_calc_operators.toFixed(2)}</td>
+      <td class="ob-num">${totalOpAlloc.toFixed(2)}</td>
       <td class="ob-num">${summary.total_ws_total.toFixed(2)}</td>
+      <td class="ob-num">${maxOccHrs > 0 ? maxOccHrs.toFixed(1) + 'h max' : '—'}</td>
       <td class="ob-num">—</td>
       <td class="ob-num">${(summary.achievable_target || summary.peak_target).toLocaleString()}</td>
       <td class="col-rfid" colspan="4"></td>
@@ -2216,24 +2445,66 @@
     });
   }
 
-  function lookupOperatorEff(operatorID, operationID) {
+  function lookupOperatorMaster(operatorID) {
+    const key = String(operatorID || '').trim().toUpperCase();
+    if (!key) return null;
+    return (state.factoryOperators || []).find(
+      (o) => String(o.employee_code || '').toUpperCase() === key || String(o.id || '').toUpperCase() === key
+    ) || null;
+  }
+
+  function lookupMachineMaster(machineID) {
+    const key = String(machineID || '').trim().toUpperCase();
+    if (!key) return null;
+    return (state.factoryMachines || []).find((m) => String(m.id || '').toUpperCase() === key) || null;
+  }
+
+  function lookupOperatorEff(operatorID, operationID, description) {
     const key = String(operatorID || '').trim().toUpperCase();
     if (!key) return 100;
-    const byOp = state.operatorEffMap && state.operatorEffMap[key];
-    if (!byOp) return 100;
     const opK = String(operationID || '').trim().toUpperCase();
-    if (opK && Number(byOp[opK]) > 0) return Number(byOp[opK]);
-    if (Number(byOp.ALL) > 0) return Number(byOp.ALL);
+    const descLow = String(description || '').trim().toLowerCase();
+    // 1. Prefer Module 01 Operation Capability matrix (Dharmendra Singh 17.jpg model)
+    const fmOp = lookupOperatorMaster(key);
+    if (fmOp && Array.isArray(fmOp.capabilities) && fmOp.capabilities.length) {
+      const cap = fmOp.capabilities.find((c) =>
+        (opK && String(c.operation_id || '').trim().toUpperCase() === opK) ||
+        (descLow && c.operation_name && (descLow.includes(c.operation_name.toLowerCase()) || c.operation_name.toLowerCase().includes(descLow)))
+      );
+      if (cap && Number(cap.efficiency_pct) > 0) return Number(cap.efficiency_pct);
+    }
+    // 2. Fall back to historical shift-log operator efficiency summary
+    const byOp = state.operatorEffMap && state.operatorEffMap[key];
+    if (byOp) {
+      if (opK && Number(byOp[opK]) > 0) return Number(byOp[opK]);
+      if (Number(byOp.ALL) > 0) return Number(byOp.ALL);
+    }
+    // 3. Fall back to operator default efficiency in Module 01 (new operators start at 100%)
+    if (fmOp && Number(fmOp.default_efficiency_pct) > 0) return Number(fmOp.default_efficiency_pct);
     return 100;
   }
 
   async function loadOperatorEfficiencies() {
     try {
-      const res = await fetch('/api/v1/operators/efficiency', { credentials: 'same-origin', cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      state.operatorEffMap = data.lookup_map || {};
-      state.operatorsList = data.operators || [];
+      const [effRes, opRes, mcRes] = await Promise.all([
+        fetch('/api/v1/operators/efficiency', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null),
+        fetch('/api/v1/factory/operators', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null),
+        fetch('/api/v1/factory/machines', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null)
+      ]);
+      if (effRes && effRes.ok) {
+        const data = await effRes.json();
+        state.operatorEffMap = data.lookup_map || {};
+        state.operatorsList = data.operators || [];
+      }
+      if (opRes && opRes.ok) {
+        const opData = await opRes.json();
+        state.factoryOperators = opData.operators || [];
+      }
+      if (mcRes && mcRes.ok) {
+        const mcData = await mcRes.json();
+        state.factoryMachines = mcData.machines || [];
+      }
+
       let dl = document.getElementById('ob-operator-datalist');
       if (!dl) {
         dl = document.createElement('datalist');
@@ -2241,17 +2512,199 @@
         document.body.appendChild(dl);
       }
       dl.replaceChildren();
-      for (const op of state.operatorsList) {
+      const seenOp = new Set();
+      for (const op of state.factoryOperators) {
+        const code = op.employee_code || op.id;
+        seenOp.add(code.toUpperCase());
+        const caps = (op.capabilities || []).map((c) => `${c.operation_name} ${Math.round(c.efficiency_pct || 100)}%`).slice(0, 3).join(', ');
         const opt = document.createElement('option');
-        opt.value = op.employee_code || op.worker_id;
+        opt.value = code;
+        opt.label = `${op.name} [${op.role || 'OPERATOR'}]${caps ? ' · ' + caps : ` · ${Math.round(op.default_efficiency_pct || 100)}% eff`}`;
+        dl.appendChild(opt);
+      }
+      for (const op of state.operatorsList) {
+        const code = op.employee_code || op.worker_id;
+        if (seenOp.has(String(code).toUpperCase())) continue;
+        const opt = document.createElement('option');
+        opt.value = code;
         opt.label = `${op.operator_name} (${Number(op.current_eff_pct || 100).toFixed(0)}% eff · ${op.sample_count || 0} shifts)`;
         dl.appendChild(opt);
+      }
+
+      let mdl = document.getElementById('ob-machine-datalist');
+      if (!mdl) {
+        mdl = document.createElement('datalist');
+        mdl.id = 'ob-machine-datalist';
+        document.body.appendChild(mdl);
+      }
+      mdl.replaceChildren();
+      for (const m of state.factoryMachines) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.label = `${m.machine_type || m.canonical_class} · ${Number(m.efficiency_pct || 100).toFixed(0)}% eff${m.is_shared_resource ? ` · SHARED (${m.shared_heads || 1}h/${m.shared_lines_served || 1} lines)` : ''} · ${m.status}`;
+        mdl.appendChild(opt);
       }
     } catch {}
   }
 
+  let rowConfigIdx = -1;
+  function openRowConfigModal(idx) {
+    const dlg = $('ob-row-config-dialog');
+    const op = state.doc.operations[idx];
+    if (!dlg || !op) return;
+    rowConfigIdx = idx;
+    $('ob-rc-title').textContent = `Settings · ${op.operation_id} — ${op.description || 'Operation'}`;
+    $('ob-rc-shared').checked = !!op.is_shared_decoupled;
+    $('ob-rc-avail').value = op.avail_window || '';
+    $('ob-rc-dur').value = op.manual_duration_hrs ? String(op.manual_duration_hrs) : '';
+    $('ob-rc-qc-scope').value = op.qc_scope_ops || '';
+    $('ob-rc-qc-esc').value = op.qc_escalate_to || 'Line Supervisor';
+    $('ob-rc-qc-dhu').value = String(op.qc_dhu_limit || 3.0);
+    $('ob-rc-qc-how').value = op.qc_how_to_check || '';
+    $('ob-rc-notes').value = op.notes || '';
+    const qcBox = $('ob-rc-qc-section');
+    if (qcBox) qcBox.hidden = !(op.machine_type === 'CHECKER' || op.track_validate);
+    dlg.showModal();
+  }
+
+  async function loadQCEscalationsList() {
+    const host = $('ob-qc-list');
+    if (!host) return;
+    const style = String(state.doc.style_code || '').trim();
+    const po = String(state.doc.po_number || '').trim();
+    const qs = new URLSearchParams();
+    if (style) qs.set('style_code', style);
+    if (po) qs.set('po_number', po);
+    try {
+      const r = await fetch('/api/v1/qc/escalations?' + qs.toString(), { credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) { host.textContent = 'No reports loaded.'; return; }
+      const data = await r.json();
+      const items = data.escalations || [];
+      if (!items.length) {
+        host.innerHTML = '<div style="font-size:12px;color:#64748b;">No QC validation or escalation reports logged yet for this style.</div>';
+        return;
+      }
+      host.replaceChildren();
+      for (const it of items) {
+        const row = document.createElement('div');
+        row.className = 'ob-qc-item';
+        const stColor = it.status === 'RESOLVED' ? '#15803d' : it.status === 'ESCALATED' ? '#b91c1c' : '#b45309';
+        row.innerHTML = `
+          <div>
+            <strong style="color:${stColor};">[${escHtml(it.status)}]</strong>
+            ${it.defect_count > 0 ? `<strong>${it.defect_count}/${it.checked_count} defective (${escHtml(it.defect_type || 'Defect')})</strong>` : `<strong>PASS (${it.checked_count} checked)</strong>`}
+            ${it.attributed_op_name ? ` · Op: ${escHtml(it.attributed_op_name)}${it.attributed_operator_id ? ' (Op ' + escHtml(it.attributed_operator_id) + ')' : ''}` : ''}
+            <div style="font-size:11px;color:#475569;">Checker: ${escHtml(it.checker_name || it.checker_worker_id || 'QC')} · Escalated to: ${escHtml(it.escalate_to || 'Line Supervisor')}${it.notes ? ' · ' + escHtml(it.notes) : ''}</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            ${it.status !== 'RESOLVED' ? '<button type="button" class="ob-mini-btn qc-attend">Attended</button><button type="button" class="ob-mini-btn qc-resolve" style="background:#ecfdf5;color:#065f46;">Resolve</button>' : ''}
+          </div>`;
+        const updStatus = async (action) => {
+          await fetch('/api/v1/qc/escalations', {
+            method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: it.id, action })
+          });
+          await loadQCEscalationsList();
+        };
+        row.querySelector('.qc-attend')?.addEventListener('click', () => void updStatus('attend'));
+        row.querySelector('.qc-resolve')?.addEventListener('click', () => void updStatus('resolve'));
+        host.appendChild(row);
+      }
+    } catch { host.textContent = 'Could not load QC reports.'; }
+  }
+
+  function openQCWorkbenchModal(checkpointOp) {
+    const dlg = $('ob-qc-dialog');
+    if (!dlg) return;
+    const cp = checkpointOp || state.doc.operations.find((o) => o.machine_type === 'CHECKER' || o.track_validate) || null;
+    $('ob-qc-title').textContent = cp ? `QC Validate & Escalate · ${cp.operation_id} (${cp.description})` : 'In-Line QC Manual Validation & Escalation';
+    const checkerObj = (state.factoryOperators || []).find((o) => o.role === 'CHECKER');
+    $('ob-qc-checker').value = cp?.operator_id || (checkerObj ? `${checkerObj.name} (${checkerObj.employee_code})` : '');
+    $('ob-qc-cp').value = cp?.operation_id || 'QC-END';
+    $('ob-qc-escalate-to').value = cp?.qc_escalate_to || checkerObj?.escalate_to || 'Line Supervisor';
+    const howText = cp?.qc_how_to_check || checkerObj?.how_to_check_notes || 'Inspect stitches, seam alignment, and measurements; log Pass or attribute any defect to the upstream Operation + Operator ID and escalate.';
+    const scopeText = cp?.qc_scope_ops ? ` · Scope: ${cp.qc_scope_ops}` : '';
+    $('ob-qc-checklist').textContent = `How To Check: ${howText}${scopeText} (Alert > ${cp?.qc_dhu_limit || 3.0}% DHU)`;
+
+    const sel = $('ob-qc-target-op');
+    sel.replaceChildren();
+    for (const op of state.doc.operations) {
+      if (op.machine_type === 'CHECKER') continue;
+      const o = document.createElement('option');
+      o.value = JSON.stringify({ op_id: op.operation_id, op_name: op.description, operator_id: op.operator_id || '', machine_id: op.machine_id || '' });
+      o.textContent = `[${op.section}] ${op.operation_id} · ${op.description}${op.operator_id ? ' · Op ' + op.operator_id : ''}${op.machine_id ? ' · ' + op.machine_id : ''}`;
+      sel.appendChild(o);
+    }
+    $('ob-qc-defect').value = '';
+    $('ob-qc-notes').value = '';
+    void loadQCEscalationsList();
+    dlg.showModal();
+  }
+
+  function bindV66Dialogs() {
+    $('ob-rc-close')?.addEventListener('click', () => $('ob-row-config-dialog')?.close());
+    $('ob-rc-cancel')?.addEventListener('click', () => $('ob-row-config-dialog')?.close());
+    $('ob-row-config-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (rowConfigIdx >= 0 && state.doc.operations[rowConfigIdx]) {
+        const op = state.doc.operations[rowConfigIdx];
+        op.is_shared_decoupled = $('ob-rc-shared').checked;
+        op.avail_window = $('ob-rc-avail').value.trim();
+        const durVal = Number($('ob-rc-dur').value);
+        if (durVal > 0) op.manual_duration_hrs = durVal;
+        else delete op.manual_duration_hrs;
+        op.qc_scope_ops = $('ob-rc-qc-scope').value.trim();
+        op.qc_escalate_to = $('ob-rc-qc-esc').value.trim() || 'Line Supervisor';
+        op.qc_dhu_limit = Number($('ob-rc-qc-dhu').value) || 3.0;
+        op.qc_how_to_check = $('ob-rc-qc-how').value.trim();
+        op.notes = $('ob-rc-notes').value.trim();
+        renderSheet();
+        setStatus(`Updated settings for ${op.operation_id}${op.is_shared_decoupled ? ' (Shared / Decoupled)' : ''}.`, 'ok');
+      }
+      $('ob-row-config-dialog')?.close();
+    });
+
+    $('btn-qc-workbench')?.addEventListener('click', () => openQCWorkbenchModal(null));
+    $('ob-qc-close')?.addEventListener('click', () => $('ob-qc-dialog')?.close());
+    const submitQC = async (isPass) => {
+      let target = {};
+      try { target = JSON.parse($('ob-qc-target-op')?.value || '{}'); } catch {}
+      const payload = {
+        bulletin_id: state.doc.id || '',
+        style_code: state.doc.style_code || '',
+        po_number: state.doc.po_number || '',
+        line_id: $('inp-floor-unit')?.value || 'UNIT-01',
+        checker_name: $('ob-qc-checker').value.trim(),
+        checkpoint_op_id: $('ob-qc-cp').value.trim(),
+        attributed_op_id: target.op_id || '',
+        attributed_op_name: target.op_name || '',
+        attributed_operator_id: target.operator_id || '',
+        attributed_machine_id: target.machine_id || '',
+        status: isPass ? 'RESOLVED' : 'ESCALATED',
+        defect_type: isPass ? '' : ($('ob-qc-defect').value.trim() || 'In-Line Defect'),
+        defect_count: isPass ? 0 : Math.max(1, Number($('ob-qc-def-cnt').value) || 1),
+        checked_count: Math.max(1, Number($('ob-qc-checked').value) || 1),
+        escalate_to: $('ob-qc-escalate-to').value.trim() || 'Line Supervisor',
+        notes: $('ob-qc-notes').value.trim()
+      };
+      try {
+        const r = await fetch('/api/v1/qc/escalations', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!r.ok) { setStatus(`QC report failed: ${await r.text()}`, 'err'); return; }
+        setStatus(isPass ? '✓ QC Pass logged.' : `⚠ Defect attributed to ${target.op_name || 'operation'} & escalated to ${payload.escalate_to}.`, 'ok');
+        await loadQCEscalationsList();
+        await loadOperatorEfficiencies();
+      } catch (err) { setStatus(err.message, true); }
+    };
+    $('ob-qc-pass-btn')?.addEventListener('click', () => void submitQC(true));
+    $('ob-qc-form')?.addEventListener('submit', (e) => { e.preventDefault(); void submitQC(false); });
+  }
+
   async function init() {
     bindEvents();
+    bindV66Dialogs();
     await Promise.all([refreshBulletinsList(), loadOperatorEfficiencies()]);
 
     const params = new URLSearchParams(window.location.search);

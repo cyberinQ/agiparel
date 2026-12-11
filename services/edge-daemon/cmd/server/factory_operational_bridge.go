@@ -169,23 +169,53 @@ func publishApprovedSetupToMasters(ctx context.Context, tx *sql.Tx, tenantID, ac
 			workerName := bridgeFirstNonEmpty(item.attrs["worker_name"], "Operator "+empCode)
 			primarySkill := bridgeFirstNonEmpty(item.attrs["skill"], "GENERAL_SEWING")
 			secondarySkill := item.attrs["secondary_skill"]
+			role := strings.ToUpper(bridgeFirstNonEmpty(item.attrs["role"], "OPERATOR"))
 			grade := bridgeFirstNonEmpty(item.attrs["level_note"], "A")
 			if len(grade) > 16 {
 				grade = grade[:16]
 			}
+			effVal, _ := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(item.attrs["efficiency_pct"]), "%"), 64)
+			effVal = clampEffPctV66(effVal)
+			dhuVal, _ := strconv.ParseFloat(strings.TrimSpace(item.attrs["dhu"]), 64)
+			if dhuVal < 0 {
+				dhuVal = 0
+			} else if dhuVal > 100 {
+				dhuVal = 100
+			}
 
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO public.workers (
-					id, tenant_id, name, employee_code, primary_skill, secondary_skill, skill_grade, hourly_rate_inr
+					id, tenant_id, name, employee_code, primary_skill, secondary_skill, skill_grade, hourly_rate_inr, role, default_efficiency_pct
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)
 				ON CONFLICT (id) DO UPDATE SET
-					name = EXCLUDED.name,
+					name = CASE WHEN EXCLUDED.name NOT LIKE 'Operator %' THEN EXCLUDED.name ELSE public.workers.name END,
 					primary_skill = EXCLUDED.primary_skill,
 					secondary_skill = EXCLUDED.secondary_skill,
-					skill_grade = EXCLUDED.skill_grade
-			`, workerID, tenantID, workerName, empCode, primarySkill, secondarySkill, grade); err != nil {
+					skill_grade = EXCLUDED.skill_grade,
+					role = CASE WHEN EXCLUDED.role <> '' THEN EXCLUDED.role ELSE public.workers.role END,
+					default_efficiency_pct = EXCLUDED.default_efficiency_pct
+			`, workerID, tenantID, workerName, empCode, primarySkill, secondarySkill, grade, role, effVal); err != nil {
 				return res, fmt.Errorf("upsert workers %s: %w", workerID, err)
+			}
+			opCapName := bridgeFirstNonEmpty(item.attrs["operation_name"], item.attrs["skill"])
+			if opCapName != "" {
+				if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_cap_v66`); spErr == nil {
+					if _, capErr := tx.ExecContext(ctx, `
+						INSERT INTO public.worker_operation_capabilities_v66 (
+							tenant_id, worker_id, operation_name, operation_id, machine_type, efficiency_pct, dhu, score, updated_at
+						) VALUES ($1,$2,$3,$4,$5,$6,$7,LEAST(100, GREATEST(0, $6 - $7*3)),clock_timestamp())
+						ON CONFLICT (tenant_id, worker_id, operation_name) DO UPDATE SET
+							operation_id = CASE WHEN EXCLUDED.operation_id<>'' THEN EXCLUDED.operation_id ELSE public.worker_operation_capabilities_v66.operation_id END,
+							efficiency_pct = EXCLUDED.efficiency_pct,
+							dhu = EXCLUDED.dhu,
+							score = LEAST(100, GREATEST(0, EXCLUDED.efficiency_pct - EXCLUDED.dhu*3)),
+							updated_at = clock_timestamp()`,
+						tenantID, workerID, opCapName, item.attrs["operation_id"], normalizeIEMachineType(primarySkill), effVal, dhuVal); capErr != nil {
+						_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_cap_v66`)
+					}
+					_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_cap_v66`)
+				}
 			}
 			res.WorkersPublished++
 

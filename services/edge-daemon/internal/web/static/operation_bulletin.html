@@ -63,6 +63,7 @@
           <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Op</button>
           <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators &amp; machines across operations and fix line bottlenecks">⚡ Auto-Balance</button>
           <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and scan steps">Auto-RFID</button>
+          <button type="button" id="btn-qc-workbench" class="ob-btn secondary" title="Manual in-line QC check, defect-to-operator attribution &amp; supervisor escalation">✓ QC Check &amp; Escalate</button>
           <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
         </div>
         <div id="ob-status-banner" class="ob-status ob-status-inline" role="status" aria-live="polite"></div>
@@ -226,14 +227,17 @@
                 <th class="col-sl">Sl #</th>
                 <th class="col-rfid">Operator ID</th>
                 <th class="col-rfid">W/S ID</th>
+                <th class="col-rfid" title="Individual physical Machine ID from Module 01 (auto-loads Machine Eff. % &amp; Shared status)">Machine ID</th>
                 <th class="col-opid">Op ID</th>
                 <th class="col-desc">Operation Description</th>
-                <th class="col-eff" title="Operator's accumulated historical efficiency for this operation (new operators start at 100%)">Op. Eff. %</th>
+                <th class="col-eff" title="Operator's accumulated historical efficiency for this operation (starts at 100%, editable)">Op. Eff. %</th>
+                <th class="col-eff" title="Machine's accumulated uptime efficiency (starts at 100%, editable)">Mc. Eff. %</th>
                 <th class="col-rfid">Reader ID</th>
                 <th class="col-mc">Machine Type</th>
                 <th class="col-num">SAM</th>
-                <th class="col-num">Calc. Ops</th>
-                <th class="col-num">No. of W/S</th>
+                <th class="col-num" title="Fractional operator capacity allocated (editable, e.g. 0.5, 1.0, 1.5, 2.0) — calc shown below">Op. Alloc. ✎</th>
+                <th class="col-num" title="Fractional machine / workstation count allocated (editable)">No. of W/S</th>
+                <th class="col-num" title="SAM-driven occupation duration (hours / days) for Order Qty, or manual duration when Shared">Occ. (Hrs/d)</th>
                 <th class="col-num" title="Editable by manager — type to override calculated hourly target">Target / Hr ✎</th>
                 <th class="col-num" title="Editable by manager — type to override calculated daily target">Target / Day ✎</th>
                 <th class="col-rfid col-trk" title="Bundle Alone">Bundle Alone</th>
@@ -324,6 +328,102 @@
   </main>
 
   <div id="ob-toast" class="ob-toast no-print" role="status" aria-live="polite" hidden></div>
+
+  <!-- Row Resource Settings Modal (Shared/Decoupled, Availability Window, Manual Duration, QC Scope) -->
+  <dialog id="ob-row-config-dialog" class="ob-modal no-print">
+    <form id="ob-row-config-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3 id="ob-rc-title">Operation Resource &amp; Schedule Settings</h3>
+        <button type="button" id="ob-rc-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <label class="ob-shared-toggle">
+          <input id="ob-rc-shared" type="checkbox" />
+          <span><strong>Shared / Decoupled Multi-Line Resource</strong> (e.g. 10-head embroidery serving 4 lines — decouples from line pitch time &amp; bottleneck math so you can enter manual targets &amp; duration)</span>
+        </label>
+        <div class="ob-modal-grid">
+          <label>Availability / Unavailability Window
+            <input id="ob-rc-avail" type="text" placeholder="e.g. Mon–Fri 08:00–14:00 or Unavail Tue PM" />
+          </label>
+          <label>Manual Occupied Duration (hrs, optional)
+            <input id="ob-rc-dur" type="number" step="0.5" min="0" placeholder="Auto from SAM × Qty" />
+          </label>
+        </div>
+        <div id="ob-rc-qc-section" class="ob-rc-qc-box">
+          <strong>In-Line QC / Checker Validation Settings (Manual Check &amp; Escalation)</strong>
+          <div class="ob-modal-grid" style="margin-top:8px;">
+            <label>Upstream Ops Validated (Scope)
+              <input id="ob-rc-qc-scope" type="text" placeholder="e.g. Back Section ops 1–16" />
+            </label>
+            <label>Escalate To
+              <input id="ob-rc-qc-esc" type="text" placeholder="Line Supervisor" />
+            </label>
+            <label>DHU Alert Threshold (%)
+              <input id="ob-rc-qc-dhu" type="number" step="0.1" min="0" placeholder="3.0" />
+            </label>
+            <label>How To Check (Checklist)
+              <input id="ob-rc-qc-how" type="text" placeholder="e.g. Seam puckering, stitch density, welt alignment" />
+            </label>
+          </div>
+        </div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-top:8px;">Operation / CTQ Notes
+          <input id="ob-rc-notes" type="text" placeholder="Optional instruction or CTQ note" />
+        </label>
+      </div>
+      <div class="ob-modal-foot">
+        <button type="button" id="ob-rc-cancel" class="ob-btn secondary">Cancel</button>
+        <button type="submit" class="ob-btn primary">Apply Settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- In-Line Checker Manual Validation, Defect Attribution & Escalation Modal (Sharmila Shah workflow) -->
+  <dialog id="ob-qc-dialog" class="ob-modal no-print">
+    <form id="ob-qc-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3 id="ob-qc-title">In-Line QC Manual Validation &amp; Escalation</h3>
+        <button type="button" id="ob-qc-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <div id="ob-qc-checklist" class="ob-qc-checklist"></div>
+        <div class="ob-modal-grid">
+          <label>Checker Name / ID
+            <input id="ob-qc-checker" type="text" placeholder="e.g. Sharmila Shah (NGOK-85852)" />
+          </label>
+          <label>Checkpoint Op ID
+            <input id="ob-qc-cp" type="text" placeholder="e.g. CH1 / QC-END" />
+          </label>
+          <label>Attribute Defect to Operation &amp; Operator
+            <select id="ob-qc-target-op"></select>
+          </label>
+          <label>Defect Type (leave blank for Pass)
+            <input id="ob-qc-defect" type="text" placeholder="e.g. Skipped stitch, Puckering, Broken seam" />
+          </label>
+          <label>Pieces Checked
+            <input id="ob-qc-checked" type="number" min="1" value="10" />
+          </label>
+          <label>Defective Pieces
+            <input id="ob-qc-def-cnt" type="number" min="0" value="1" />
+          </label>
+          <label>Escalate To
+            <input id="ob-qc-escalate-to" type="text" value="Line Supervisor" />
+          </label>
+          <label>Inspection Notes / Action Requested
+            <input id="ob-qc-notes" type="text" placeholder="e.g. Operator needs tension check / extra guidance" />
+          </label>
+        </div>
+        <div class="ob-modal-foot" style="justify-content:flex-start;margin-top:10px;">
+          <button type="button" id="ob-qc-pass-btn" class="ob-btn approve">✓ Log Pass</button>
+          <button type="submit" id="ob-qc-escalate-btn" class="ob-btn primary" style="background:#dc2626;border-color:#dc2626;">⚠ Assign Defective &amp; Escalate</button>
+        </div>
+        <div style="margin-top:14px;">
+          <strong style="font-size:12px;color:#334155;">Recent QC Validation &amp; Escalation Reports</strong>
+          <div id="ob-qc-list" class="ob-qc-list">Loading reports…</div>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <script src="/static/operation_bulletin.js"></script>
 </body>
 </html>

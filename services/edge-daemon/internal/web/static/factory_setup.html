@@ -13,6 +13,7 @@
  <script src="/static/factory_candidates.js?v=4" defer></script>
  <script src="/static/factory_draft_review.js?v=4" defer></script>
  <script src="/static/factory_reference.js?v=4" defer></script>
+ <script src="/static/factory_masters_v66.js" defer></script>
  <script src="/static/worker_help_v49.js" defer></script>
  <style>
   .wizard-steps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0 24px; }
@@ -52,8 +53,8 @@
       <small>Name, shifts, headcount &amp; hourly rates</small>
      </button>
      <button type="button" class="wizard-step" data-step="step-2" role="tab" aria-selected="false">
-      <strong>2. Rosters &amp; Rate Sheets</strong>
-      <small>Upload &amp; approve machine, skill or OB files</small>
+      <strong>2. Operators, Checkers &amp; Machines</strong>
+      <small>Capabilities, efficiency, shared machines &amp; spare parts</small>
      </button>
      <button type="button" class="wizard-step" data-step="step-3" role="tab" aria-selected="false">
       <strong>3. Go Live (Modules 02–09)</strong>
@@ -107,6 +108,217 @@
      </a>
     </div>
     <div id="documents" class="sr-only" aria-live="polite"></div>
+
+    <!-- LIVE MASTER REGISTERS: OPERATORS & CHECKERS, MACHINES & REPAIR NEEDS, SPARE PARTS -->
+    <section id="factory-masters-v66" class="fm-v66-wrap" aria-label="Operators, Checkers, Machines &amp; Spare Parts" style="margin-top:20px;">
+     <div class="fm-v66-tabs" role="tablist" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;">
+      <button type="button" class="btn primary fm-tab-btn active" data-fm-tab="operators">Operators &amp; Checkers <span id="fm-op-count" class="fm-pill">0</span></button>
+      <button type="button" class="btn secondary fm-tab-btn" data-fm-tab="machines">Machines &amp; Repair Needs <span id="fm-mc-count" class="fm-pill">0</span></button>
+      <button type="button" class="btn secondary fm-tab-btn" data-fm-tab="spares">Spare Parts Catalog <span id="fm-sp-count" class="fm-pill">0</span></button>
+      <span id="fm-v66-status" style="margin-left:auto;font-size:12.5px;font-weight:700;color:#475569;"></span>
+     </div>
+
+     <!-- TAB 1: OPERATORS & CHECKERS -->
+     <div id="fm-pane-operators" class="fm-pane">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px;">
+       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select id="fm-op-role-filter" style="min-height:38px;padding:6px 10px;font-size:13px;">
+         <option value="ALL">All Roles</option>
+         <option value="OPERATOR">Machine Operator</option>
+         <option value="CHECKER">In-Line / End-Line Checker</option>
+         <option value="HELPER">Helper</option>
+         <option value="PRESS_MAN">Press Man</option>
+         <option value="SUPERVISOR">Line Supervisor</option>
+         <option value="MECHANIC">Mechanic / Chief Mechanic</option>
+        </select>
+        <input id="fm-op-search" type="search" placeholder="Search name, ID, or operation capability…" style="min-height:38px;padding:6px 10px;font-size:13px;min-width:250px;" />
+       </div>
+       <button type="button" id="fm-add-op-btn" class="btn primary" style="min-height:38px;padding:7px 14px;">+ Add Operator / Checker</button>
+      </div>
+      <div style="overflow-x:auto;background:#fff;border:1px solid #dbe3e9;border-radius:10px;">
+       <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:860px;">
+        <thead><tr style="background:#f8fafc;color:#475569;text-align:left;border-bottom:1px solid #dbe3e9;">
+         <th style="padding:10px;">Employee ID</th>
+         <th style="padding:10px;">Name &amp; Role</th>
+         <th style="padding:10px;">Operation Capabilities (Op Name · ID · Eff % · DHU)</th>
+         <th style="padding:10px;">Leave / OT &amp; Availability</th>
+         <th style="padding:10px;">QC Scope / Escalation</th>
+         <th style="padding:10px;text-align:right;">Actions</th>
+        </tr></thead>
+        <tbody id="fm-op-tbody"><tr><td colspan="6" style="padding:16px;color:#64748b;">Loading operators &amp; checkers…</td></tr></tbody>
+       </table>
+      </div>
+     </div>
+
+     <!-- TAB 2: MACHINES & REPAIR NEEDS -->
+     <div id="fm-pane-machines" class="fm-pane" hidden>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px;">
+       <input id="fm-mc-search" type="search" placeholder="Search Machine ID, type, or line…" style="min-height:38px;padding:6px 10px;font-size:13px;min-width:250px;" />
+       <button type="button" id="fm-add-mc-btn" class="btn primary" style="min-height:38px;padding:7px 14px;">+ Add Machine</button>
+      </div>
+      <div style="overflow-x:auto;background:#fff;border:1px solid #dbe3e9;border-radius:10px;">
+       <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:900px;">
+        <thead><tr style="background:#f8fafc;color:#475569;text-align:left;border-bottom:1px solid #dbe3e9;">
+         <th style="padding:10px;">Machine ID</th>
+         <th style="padding:10px;">Type &amp; Line</th>
+         <th style="padding:10px;">Mc. Eff. % &amp; Downtime</th>
+         <th style="padding:10px;">Shared / Multi-Line</th>
+         <th style="padding:10px;">Repair Support (Spare Parts / Crew)</th>
+         <th style="padding:10px;">Status / Unavail.</th>
+         <th style="padding:10px;text-align:right;">Actions</th>
+        </tr></thead>
+        <tbody id="fm-mc-tbody"><tr><td colspan="7" style="padding:16px;color:#64748b;">Loading machines…</td></tr></tbody>
+       </table>
+      </div>
+     </div>
+
+     <!-- TAB 3: SPARE PARTS CATALOG -->
+     <div id="fm-pane-spares" class="fm-pane" hidden>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px;">
+       <span style="font-size:13px;color:#475569;">Compatible spare parts linked to machines (e.g., Spring, Balance Wheel, Shaft, Presser Foot).</span>
+       <button type="button" id="fm-add-sp-btn" class="btn primary" style="min-height:38px;padding:7px 14px;">+ Add Spare Part</button>
+      </div>
+      <div style="overflow-x:auto;background:#fff;border:1px solid #dbe3e9;border-radius:10px;">
+       <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:740px;">
+        <thead><tr style="background:#f8fafc;color:#475569;text-align:left;border-bottom:1px solid #dbe3e9;">
+         <th style="padding:10px;">Part Code</th>
+         <th style="padding:10px;">Spare Part Name</th>
+         <th style="padding:10px;">Compatible Machine Types</th>
+         <th style="padding:10px;">On-Hand Qty</th>
+         <th style="padding:10px;">Reorder Pt.</th>
+         <th style="padding:10px;">Unit Cost ($)</th>
+         <th style="padding:10px;text-align:right;">Actions</th>
+        </tr></thead>
+        <tbody id="fm-sp-tbody"><tr><td colspan="7" style="padding:16px;color:#64748b;">Loading spare parts…</td></tr></tbody>
+       </table>
+      </div>
+     </div>
+    </section>
+
+    <!-- OPERATOR / CHECKER EDITOR DIALOG -->
+    <dialog id="fm-op-dialog" style="max-width:780px;width:95vw;border:1px solid #cbd5e1;border-radius:14px;padding:20px;">
+     <form id="fm-op-form" method="dialog">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+       <h3 id="fm-op-dlg-title" style="margin:0;">Operator / Checker Profile &amp; Operation Capabilities</h3>
+       <button type="button" id="fm-op-dlg-close" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px;">
+       <label style="font-size:12px;font-weight:700;">Employee ID<input id="fmo-id" required placeholder="e.g. NGOK-32189" /></label>
+       <label style="font-size:12px;font-weight:700;">Full Name<input id="fmo-name" required placeholder="e.g. Dharmendra Singh" /></label>
+       <label style="font-size:12px;font-weight:700;">Role<select id="fmo-role"><option value="OPERATOR">Machine Operator</option><option value="CHECKER">In-Line / End-Line Checker</option><option value="HELPER">Helper</option><option value="PRESS_MAN">Press Man</option><option value="SUPERVISOR">Line Supervisor</option><option value="MECHANIC">Mechanic</option><option value="CHIEF_MECHANIC">Chief Mechanic</option></select></label>
+       <label style="font-size:12px;font-weight:700;">Unit<input id="fmo-unit" placeholder="e.g. UNIT-01" /></label>
+       <label style="font-size:12px;font-weight:700;">Date of Joining<input id="fmo-doj" type="date" /></label>
+       <label style="font-size:12px;font-weight:700;">Default Eff. %<input id="fmo-eff" type="number" step="0.5" min="10" max="200" value="100" /></label>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-bottom:12px;padding:10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">
+       <label style="font-size:11px;font-weight:700;">CL Bal.<input id="fmo-cl" type="number" step="0.5" min="0" value="0" /></label>
+       <label style="font-size:11px;font-weight:700;">PL Bal.<input id="fmo-pl" type="number" step="0.5" min="0" value="0" /></label>
+       <label style="font-size:11px;font-weight:700;">SL Bal.<input id="fmo-sl" type="number" step="0.5" min="0" value="0" /></label>
+       <label style="font-size:11px;font-weight:700;">Absent Days<input id="fmo-abs" type="number" min="0" value="0" /></label>
+       <label style="font-size:11px;font-weight:700;">OT (Hrs)<input id="fmo-ot" type="number" step="0.5" min="0" value="0" /></label>
+       <label style="font-size:11px;font-weight:700;grid-column:span 2;">Unavailable Window (optional)<input id="fmo-unavail" placeholder="e.g. 2026-12-15 to 2026-12-16 Leave" /></label>
+      </div>
+      <div id="fmo-checker-box" style="margin-bottom:12px;padding:10px;background:#fefce8;border:1px solid #fde047;border-radius:8px;" hidden>
+       <strong style="font-size:12px;color:#854d0e;">Checker Validation &amp; Escalation Settings (Manual Check / Defect Attribution)</strong>
+       <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin-top:8px;">
+        <label style="font-size:11px;font-weight:700;">Assigned Check Zones (comma-separated)<input id="fmo-zones" placeholder="e.g. L1, L2, Back Panel 100%, Finishing" /></label>
+        <label style="font-size:11px;font-weight:700;">DHU Alert Threshold %<input id="fmo-dhu-limit" type="number" step="0.1" min="0" value="3.0" /></label>
+        <label style="font-size:11px;font-weight:700;">Escalate To<input id="fmo-escalate-to" value="Line Supervisor" /></label>
+       </div>
+       <label style="display:block;font-size:11px;font-weight:700;margin-top:8px;">How To Check / Inspection Notes<input id="fmo-how-check" placeholder="e.g. Verify seam puckering, stitch density 12 SPI, welt alignment; assign defects to operator &amp; escalate > 3% DHU" /></label>
+      </div>
+      <div style="margin-bottom:12px;">
+       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <strong style="font-size:13px;">Operation Capabilities (Operation Name · Op ID · Eff % · DHU · Score)</strong>
+        <button type="button" id="fmo-add-cap-btn" class="btn secondary" style="min-height:32px;padding:4px 10px;font-size:12px;">+ Add Operation</button>
+       </div>
+       <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr style="background:#f1f5f9;">
+         <th style="padding:6px;text-align:left;">Operation Name</th>
+         <th style="padding:6px;text-align:left;width:85px;">Op ID</th>
+         <th style="padding:6px;text-align:left;width:95px;">Machine</th>
+         <th style="padding:6px;text-align:right;width:72px;">Mins</th>
+         <th style="padding:6px;text-align:right;width:68px;">Eff %</th>
+         <th style="padding:6px;text-align:right;width:62px;">DHU</th>
+         <th style="padding:6px;text-align:right;width:62px;">Score</th>
+         <th style="padding:6px;width:32px;"></th>
+        </tr></thead>
+        <tbody id="fmo-cap-tbody"></tbody>
+       </table>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+       <button type="button" id="fm-op-dlg-cancel" class="btn secondary">Cancel</button>
+       <button type="submit" class="btn primary">Save Operator / Checker</button>
+      </div>
+     </form>
+    </dialog>
+
+    <!-- MACHINE EDITOR DIALOG -->
+    <dialog id="fm-mc-dialog" style="max-width:680px;width:95vw;border:1px solid #cbd5e1;border-radius:14px;padding:20px;">
+     <form id="fm-mc-form" method="dialog">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+       <h3 id="fm-mc-dlg-title" style="margin:0;">Machine Profile, Efficiency &amp; Repair Support</h3>
+       <button type="button" id="fm-mc-dlg-close" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px;">
+       <label style="font-size:12px;font-weight:700;">Machine ID<input id="fmm-id" required placeholder="e.g. MC-37 or EMB-10H-01" /></label>
+       <label style="font-size:12px;font-weight:700;">Machine Name<input id="fmm-name" placeholder="e.g. Juki DDL-8700 #37" /></label>
+       <label style="font-size:12px;font-weight:700;">Machine Type<input id="fmm-type" list="fmm-type-list" value="SNLS" placeholder="SNLS, 3T O/L, BARTACK, EMBROIDERY" /></label>
+       <label style="font-size:12px;font-weight:700;">Line / Workshop<input id="fmm-line" value="LINE_01" placeholder="LINE_14 or WS or SHARED" /></label>
+       <label style="font-size:12px;font-weight:700;">Station ID<input id="fmm-station" placeholder="e.g. A1033" /></label>
+       <label style="font-size:12px;font-weight:700;">Status<select id="fmm-status"><option value="ACTIVE">ACTIVE</option><option value="IDLE">IDLE</option><option value="BREAKDOWN">BREAKDOWN</option><option value="MAINTENANCE">MAINTENANCE</option></select></label>
+       <label style="font-size:12px;font-weight:700;">Machine Eff. % (starts 100)<input id="fmm-eff" type="number" step="0.5" min="10" max="200" value="100" /></label>
+       <label style="font-size:12px;font-weight:700;">Rated UPH<input id="fmm-uph" type="number" min="1" value="100" /></label>
+      </div>
+      <div style="padding:10px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;margin-bottom:12px;">
+       <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:750;color:#5b21b6;cursor:pointer;">
+        <input id="fmm-shared" type="checkbox" style="width:auto;min-height:auto;" /> Shared / Multi-Line Resource (e.g. 10-head embroidery serving 4 lines)
+       </label>
+       <div style="display:grid;grid-template-columns:1fr 1fr 2fr;gap:8px;margin-top:8px;">
+        <label style="font-size:11px;font-weight:700;">Heads / Capacity Units<input id="fmm-heads" type="number" min="1" value="1" /></label>
+        <label style="font-size:11px;font-weight:700;">Lines Served<input id="fmm-lines" type="number" min="1" value="1" /></label>
+        <label style="font-size:11px;font-weight:700;">Unavailable / PM Window<input id="fmm-unavail" placeholder="e.g. Sat 14:00-18:00 Preventive Maint." /></label>
+       </div>
+      </div>
+      <div style="padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;margin-bottom:12px;">
+       <strong style="font-size:12px;color:#9a3412;">Mechanic Repair &amp; Spare-Part Support (for Breakdown / Minor Repair Calls)</strong>
+       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px;align-items:center;">
+        <label style="font-size:11px;font-weight:700;">Mechanics Needed<input id="fmm-mechs" type="number" min="1" max="5" value="1" /></label>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;margin-top:14px;"><input id="fmm-helper" type="checkbox" style="width:auto;min-height:auto;" /> Needs Extra Person (Helper)</label>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;margin-top:14px;"><input id="fmm-spares" type="checkbox" checked style="width:auto;min-height:auto;" /> Uses Spare Parts</label>
+       </div>
+       <label style="display:block;font-size:11px;font-weight:700;margin-top:8px;">Repair / Spare Part Notes<input id="fmm-repair-notes" placeholder="e.g. Keep Spring, Balance Wheel, Shaft &amp; Presser Foot in line kit" /></label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+       <button type="button" id="fm-mc-dlg-cancel" class="btn secondary">Cancel</button>
+       <button type="submit" class="btn primary">Save Machine</button>
+      </div>
+     </form>
+     <datalist id="fmm-type-list"><option value="SNLS"><option value="SNCS"><option value="SNEC"><option value="DNCS"><option value="DNLS"><option value="3T O/L"><option value="4T O/L"><option value="5T O/L"><option value="BARTACK"><option value="BUTTON HOLE"><option value="BUTTON STITCH"><option value="APW"><option value="BLIND STITCH"><option value="KEY HOLE"><option value="FUSING"><option value="EMBROIDERY-10H"></datalist>
+    </dialog>
+
+    <!-- SPARE PART EDITOR DIALOG -->
+    <dialog id="fm-sp-dialog" style="max-width:540px;width:95vw;border:1px solid #cbd5e1;border-radius:14px;padding:20px;">
+     <form id="fm-sp-form" method="dialog">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+       <h3 style="margin:0;">Machine Spare Part</h3>
+       <button type="button" id="fm-sp-dlg-close" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+       <label style="font-size:12px;font-weight:700;">Part Code<input id="fms-code" required placeholder="e.g. SP-SPRING" /></label>
+       <label style="font-size:12px;font-weight:700;">Spare Part Name<input id="fms-name" required placeholder="e.g. Spring, Balance Wheel, Shaft, Presser Foot" /></label>
+       <label style="font-size:12px;font-weight:700;grid-column:span 2;">Compatible Machine Types (comma-separated)<input id="fms-types" value="SNLS, DNLS, 3T O/L" placeholder="SNLS, BARTACK, ALL" /></label>
+       <label style="font-size:12px;font-weight:700;">On-Hand Qty<input id="fms-qty" type="number" min="0" value="10" /></label>
+       <label style="font-size:12px;font-weight:700;">Reorder Point<input id="fms-reorder" type="number" min="0" value="5" /></label>
+       <label style="font-size:12px;font-weight:700;">Unit Cost ($)<input id="fms-cost" type="number" step="0.01" min="0" value="0" /></label>
+       <label style="font-size:12px;font-weight:700;">Notes<input id="fms-notes" placeholder="Bin / supplier note" /></label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+       <button type="button" id="fm-sp-dlg-cancel" class="btn secondary">Cancel</button>
+       <button type="submit" class="btn primary">Save Spare Part</button>
+      </div>
+     </form>
+    </dialog>
    </div>
 
    <!-- STEP 3: GO LIVE READINESS -->
