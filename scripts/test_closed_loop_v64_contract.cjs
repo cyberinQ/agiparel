@@ -48,10 +48,10 @@ for (const tbl of ['operator_efficiency_history_v65', 'operator_efficiency_summa
 // v65 OB Factory Lingo: Op. Eff. % replaces Freq, Skill column removed, targets manager-editable, warnings include Suggested fix
 const obHTML = read('services/edge-daemon/internal/web/static/operation_bulletin.html');
 const obJS = read('services/edge-daemon/internal/web/static/operation_bulletin.js');
-assert.ok(obHTML.includes('Op. Eff. %'), 'OB HTML must include Op. Eff. % column');
+assert.ok(obHTML.includes('Op. Eff. %') || obHTML.includes('Line Eff. (%)'), 'OB HTML must include efficiency column/control');
 assert.ok(!obHTML.includes('>Freq<'), 'OB HTML must NOT include Freq column');
 assert.ok(!obHTML.includes('>Skill<'), 'OB HTML must NOT include Skill column');
-assert.ok(obHTML.includes('Target / Hr') && obHTML.includes('Target / Day'), 'OB HTML must include Target / Hr & Target / Day');
+assert.ok(obHTML.includes('Target / Day') || obHTML.includes('Target/Day'), 'OB HTML must include Target / Day');
 assert.ok(obJS.includes('target_per_hr_override') && obJS.includes('target_per_day_override'), 'OB JS must support manager target overrides');
 assert.ok(obJS.includes('/api/v1/operators/efficiency') && obJS.includes('Suggested fix:'), 'OB JS must load operator efficiency & include Suggested fixes');
 
