@@ -222,18 +222,20 @@ func (s *EdgeServer) handleCostingLinkPODiffV64(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req struct {
-		SheetID       string  `json:"sheet_id"`
-		RFQCode       string  `json:"rfq_code"`
-		StyleCode     string  `json:"style_code"`
-		IntakeID      string  `json:"intake_id"`
-		PONumber      string  `json:"po_number"`
-		QuotedFOB     float64 `json:"quoted_fob"`
-		QuotedQty     int     `json:"quoted_qty"`
-		QuotedMargin  float64 `json:"quoted_margin_pct"`
-		QuotedShip    string  `json:"quoted_ship_date"`
-		POUnitFOB     float64 `json:"po_unit_fob"`
-		POShipDate    string  `json:"po_ship_date"`
-		PromoteToOB   bool    `json:"promote_to_ob"`
+		SheetID        string  `json:"sheet_id"`
+		RFQCode        string  `json:"rfq_code"`
+		StyleCode      string  `json:"style_code"`
+		IntakeID       string  `json:"intake_id"`
+		PONumber       string  `json:"po_number"`
+		QuotedFOB      float64 `json:"quoted_fob"`
+		QuotedQty      int     `json:"quoted_qty"`
+		QuotedMargin   float64 `json:"quoted_margin_pct"`
+		QuotedShip     string  `json:"quoted_ship_date"`
+		POUnitFOB      float64 `json:"po_unit_fob"`
+		POShipDate     string  `json:"po_ship_date"`
+		PromoteToOB    bool    `json:"promote_to_ob"`
+		CEOOverride    bool    `json:"ceo_override"`
+		OverrideReason string  `json:"override_reason"`
 	}
 	if !candidateJSONBody(w, r, 32768, &req) {
 		return
@@ -348,6 +350,18 @@ func (s *EdgeServer) handleCostingLinkPODiffV64(w http.ResponseWriter, r *http.R
 		costBase := quotedFOB * (1.0 - quotedMargin/100.0)
 		newMargin := ((poFOB - costBase) / poFOB) * 100.0
 		marginDeltaPct = math.Round((newMargin-quotedMargin)*100) / 100
+		if poFOB < costBase-0.0001 {
+			if !req.CEOOverride || !isCEOOrApprover(r) || len(strings.TrimSpace(req.OverrideReason)) < 10 {
+				docJSON(w, http.StatusConflict, map[string]any{
+					"error":        "ERR_PO_BELOW_COST_REQUIRES_CEO_OVERRIDE",
+					"po_fob":       poFOB,
+					"cost_base":    math.Round(costBase*10000) / 10000,
+					"new_margin":   math.Round(newMargin*100) / 100,
+					"requirements": "CEO/Approver must pass ceo_override=true with override_reason (min 10 chars)",
+				})
+				return
+			}
+		}
 	}
 	shipDeltaDays := 0
 	if len(quotedShip) >= 10 && len(strings.TrimSpace(req.POShipDate)) >= 10 {
@@ -373,24 +387,24 @@ func (s *EdgeServer) handleCostingLinkPODiffV64(w http.ResponseWriter, r *http.R
 	}
 
 	diffObj := map[string]any{
-		"intake_id":           intakeID,
-		"po_number":           poNum,
-		"po_style_code":       poStyle,
-		"quoted_qty":          quotedQty,
-		"po_qty":              poQty,
-		"qty_delta":           qtyDelta,
-		"qty_delta_pct":       qtyDeltaPct,
-		"quoted_fob":          quotedFOB,
-		"po_fob":              poFOB,
-		"fob_delta":           fobDelta,
-		"revenue_delta_usd":   revenueDelta,
-		"margin_delta_pct":    marginDeltaPct,
-		"quoted_ship_date":    quotedShip,
-		"po_ship_date":        strings.TrimSpace(req.POShipDate),
-		"ship_delta_days":     shipDeltaDays,
-		"po_sku_lines":        skuCount,
-		"po_colorways":        colorSet,
-		"commercial_alerts":   alerts,
+		"intake_id":         intakeID,
+		"po_number":         poNum,
+		"po_style_code":     poStyle,
+		"quoted_qty":        quotedQty,
+		"po_qty":            poQty,
+		"qty_delta":         qtyDelta,
+		"qty_delta_pct":     qtyDeltaPct,
+		"quoted_fob":        quotedFOB,
+		"po_fob":            poFOB,
+		"fob_delta":         fobDelta,
+		"revenue_delta_usd": revenueDelta,
+		"margin_delta_pct":  marginDeltaPct,
+		"quoted_ship_date":  quotedShip,
+		"po_ship_date":      strings.TrimSpace(req.POShipDate),
+		"ship_delta_days":   shipDeltaDays,
+		"po_sku_lines":      skuCount,
+		"po_colorways":      colorSet,
+		"commercial_alerts": alerts,
 	}
 	diffBytes, _ := json.Marshal(diffObj)
 

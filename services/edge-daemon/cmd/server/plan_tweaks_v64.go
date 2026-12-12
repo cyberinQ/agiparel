@@ -423,6 +423,66 @@ func generatePlanTweaksForTenantV64(ctx context.Context, tx *sql.Tx, tenant stri
 		}
 	}
 
+	// -------------------------------------------------------------------------
+	// 6. 2-CONSECUTIVE-DAY >=10% LINE LAG ALERT (filters single-day noise)
+	// -------------------------------------------------------------------------
+	if _, spErr := tx.ExecContext(ctx, `SAVEPOINT sp_tweak_lag_v68`); spErr == nil {
+		lagRows, lErr := tx.QueryContext(ctx, `
+			WITH ranked AS (
+				SELECT line_id, po_id, plan_date, fh_adjusted, actual_qty,
+				       ROW_NUMBER() OVER (PARTITION BY line_id ORDER BY plan_date DESC) AS rn
+				FROM public.dpp_three_layer_v56
+				WHERE tenant_id=$1 AND stage='SEWING' AND fh_adjusted > 0 AND actual_qty > 0
+			)
+			SELECT line_id, MAX(po_id),
+			       ROUND(AVG((fh_adjusted - actual_qty)::numeric / fh_adjusted * 100), 1)::double precision AS avg_lag_pct,
+			       ROUND(AVG(fh_adjusted))::int AS avg_target
+			FROM ranked
+			WHERE rn <= 2
+			GROUP BY line_id
+			HAVING COUNT(*) = 2 AND BOOL_AND(actual_qty < fh_adjusted * 0.90)
+			LIMIT 5`, tenant)
+		if lErr != nil {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_tweak_lag_v68`)
+		} else {
+			type lagLine struct {
+				lineID, poID string
+				avgLagPct    float64
+				avgTarget    int
+			}
+			lags := []lagLine{}
+			for lagRows.Next() {
+				var l lagLine
+				if lagRows.Scan(&l.lineID, &l.poID, &l.avgLagPct, &l.avgTarget) == nil {
+					lags = append(lags, l)
+				}
+			}
+			lagRows.Close()
+			for _, l := range lags {
+				if upsertProposedTweakV64(ctx, tx, tenant, planTweakRecV64{
+					DedupeKey:            fmt.Sprintf("TWO_DAY_LAG:%s:%s", l.lineID, today),
+					TriggerType:          "BOTTLENECK_DRIFT",
+					TriggerRef:           fmt.Sprintf("%s behind >=10%% for 2 consecutive days (avg -%.1f%%)", l.lineID, l.avgLagPct),
+					PONumber:             nonEmptyOr(l.poID, topPO),
+					StyleCode:            topStyle,
+					LineID:               l.lineID,
+					Title:                fmt.Sprintf("2-Day Lag Alert on %s (-%.1f%% vs target): rebalance & schedule recovery OT", l.lineID, l.avgLagPct),
+					Summary:              fmt.Sprintf("%s missed target by >=10%% on 2 consecutive shifts. Re-balance bottleneck and add 45m recovery OT to protect Ex-Factory date.", l.lineID),
+					OptionRank:           1,
+					ActionType:           "ADJUST_TARGET_AND_OT",
+					ProfitDeltaUSD:       160.00,
+					EfficiencyDeltaPct:   7.5,
+					DeliveryDaysDelta:    1.0,
+					WorkerHappinessDelta: -4,
+					Rationale:            "2-consecutive-day rule filters single-day variance and triggers early corrective action before shipment slippage.",
+				}, map[string]any{"shift_date": today, "line_id": l.lineID, "po_number": nonEmptyOr(l.poID, topPO), "ie_target_day": l.avgTarget, "fh_adjusted": int(math.Round(float64(l.avgTarget) * 0.92)), "ot_minutes": 45}) {
+					created++
+				}
+			}
+		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_tweak_lag_v68`)
+	}
+
 	return created, nil
 }
 
