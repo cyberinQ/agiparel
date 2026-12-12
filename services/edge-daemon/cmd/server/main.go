@@ -319,6 +319,10 @@ func main() {
 	mux.HandleFunc("/api/v1/rfid/line-tally", server.handleRFIDLineTallyV68)
 	mux.HandleFunc("/api/v1/packing/matrix/calculate", server.handlePackingMatrixCalculateV68)
 	mux.HandleFunc("/api/v1/planning/tna", server.handlePlanningTNAV68)
+	mux.HandleFunc("/api/v1/cutting/relaxation-check", server.handleRelaxationCheckV68)
+	mux.HandleFunc("/api/v1/cutting/bundle-dispute", server.handleBundleDisputeV68)
+	mux.HandleFunc("/api/v1/costing/quote-contention", server.handleQuoteContentionV68)
+	mux.HandleFunc("/api/v1/planning/capacity-hold-check", server.handleCapacityHoldCheckV68)
 	mux.HandleFunc("/api/v1/buyer-review/techpack-diff", server.handleTechPackDiffV68)
 	mux.HandleFunc("/operation-bulletin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
