@@ -316,6 +316,7 @@ func main() {
 	mux.HandleFunc("/api/v1/ob-master-library", server.handleOBMasterLibraryV61)
 	mux.HandleFunc("/api/v1/rfid/ledger", server.handleRFIDLedgerV60)
 	mux.HandleFunc("/api/v1/rfid/readers", server.handleRFIDReadersV67)
+	mux.HandleFunc("/api/v1/rfid/line-tally", server.handleRFIDLineTallyV68)
 	mux.HandleFunc("/api/v1/packing/matrix/calculate", server.handlePackingMatrixCalculateV68)
 	mux.HandleFunc("/api/v1/planning/tna", server.handlePlanningTNAV68)
 	mux.HandleFunc("/api/v1/buyer-review/techpack-diff", server.handleTechPackDiffV68)

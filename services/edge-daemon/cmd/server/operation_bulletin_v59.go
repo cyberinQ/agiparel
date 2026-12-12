@@ -2001,6 +2001,11 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		}
 	}
 
+	if dupErr := validateUniqueOBOperationIDs(req.Operations); dupErr != nil {
+		http.Error(w, dupErr.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+
 	nextStatus := "DRAFT"
 	switch action {
 	case "manager_review":

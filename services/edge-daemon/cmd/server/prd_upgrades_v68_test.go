@@ -80,3 +80,37 @@ func TestTechPackDiffV1ToV2(t *testing.T) {
 		t.Fatalf("expected 5 critical changes requiring recosting, got %d (recost=%v)", diff.CriticalChangeCount, diff.RequiresRecosting)
 	}
 }
+
+func TestUniqueOBOperationIDGuard(t *testing.T) {
+	// Same Op ID + same description (multi-operator split) must be allowed
+	if err := validateUniqueOBOperationIDs([]operationBulletinOp{
+		{OperationID: "OP-01", Description: "Front Pocket Hemming"},
+		{OperationID: "OP-01", Description: "Front Pocket Hemming"},
+	}); err != nil {
+		t.Fatalf("expected multi-operator split to pass, got %v", err)
+	}
+	// Same Op ID + different description must be blocked
+	if err := validateUniqueOBOperationIDs([]operationBulletinOp{
+		{OperationID: "OP-WE", Description: "Stretch Waistband Attach"},
+		{OperationID: "OP-WE", Description: "Back Welt Pocket Set & Stitch"},
+	}); err == nil {
+		t.Fatalf("expected duplicate Op ID collision error, got nil")
+	}
+}
+
+func TestLineRFIDTallyDiscrepancy(t *testing.T) {
+	rows := computeLineRFIDTallyV68(
+		map[string]int{"LINE-01": 50, "LINE-02": 30},
+		map[string]int{"LINE-01": 40, "LINE-02": 20},
+		map[string]int{"LINE-01": 10, "LINE-02": 7},
+	)
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 zones, got %d", len(rows))
+	}
+	if rows[0].Alert || rows[0].Discrepancy != 0 {
+		t.Fatalf("expected LINE-01 balanced, got disc=%d alert=%v", rows[0].Discrepancy, rows[0].Alert)
+	}
+	if !rows[1].Alert || rows[1].Discrepancy != 3 {
+		t.Fatalf("expected LINE-02 discrepancy=3 alert=true, got disc=%d alert=%v", rows[1].Discrepancy, rows[1].Alert)
+	}
+}

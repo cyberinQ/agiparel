@@ -2163,6 +2163,17 @@
       setStatus('Add at least one operation before saving.', 'err');
       return;
     }
+    const seenOpIDs = new Map();
+    for (const op of state.doc.operations) {
+      const id = String(op.operation_id || '').trim().toUpperCase();
+      const desc = String(op.description || '').trim().toLowerCase();
+      if (!id) continue;
+      if (seenOpIDs.has(id) && seenOpIDs.get(id) !== desc) {
+        setStatus(`Duplicate Op ID ${id} used for two different operations ("${seenOpIDs.get(id)}" vs "${desc}"). Assign a unique Op ID before saving.`, 'err');
+        return;
+      }
+      seenOpIDs.set(id, desc);
+    }
     const payload = {
       id: newVersion ? '' : (state.doc.id || ''),
       action: action || 'save_draft',
