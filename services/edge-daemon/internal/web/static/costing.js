@@ -48,7 +48,7 @@
     if (txt) {
       txt.textContent = (state.stale && !isSaved)
         ? 'Unsaved changes — click Save WIP'
-        : (state.quoteId ? `Saved Quote (${style || state.quoteId.slice(0, 8)})` : 'All changes saved');
+        : (state.sheetId ? `Saved Quote (${style || state.sheetId.slice(0, 8)})` : 'All changes saved');
     }
   }
 
@@ -1151,7 +1151,7 @@
       const res = await fetch('/api/v1/order-intake', { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
-      const items = data.intakes || [];
+      const items = data.items || data.intakes || [];
       sel.replaceChildren();
       const def = document.createElement('option');
       def.value = ''; def.textContent = items.length ? 'Choose formal PO from Module 02…' : 'No saved POs yet in Module 02';

@@ -1702,11 +1702,12 @@ function renderPreOBCard(){
   let saveErr='';
   if(style&&preOBHints.length&&typeof fetch==='function'){
    const bomMatLines=(readRows('bom-rows')||[]).map(m=>{
-    const sku=String(m.material_code||'').trim().toUpperCase();
-    const cons=Number(m.consumption_per_piece)||0;
-    const planned=cons>0&&totalOrderQty>0?Math.round(cons*totalOrderQty*100)/100:(Number(m.quantity)||0);
+    const sku=String(m.material_sku||'').trim().toUpperCase();
+    const cons=Number(m.per_garment)||0;
+    const waste=Number(m.allowance_value);
+    const planned=cons>0&&totalOrderQty>0?Math.round(cons*totalOrderQty*100)/100:0;
     if(!sku||planned<=0)return null;
-    return {sku_code:sku,label:String(m.description||sku).trim(),uom:String(m.uom||'pcs').trim(),planned_qty:planned,wastage_pct:3};
+    return {sku_code:sku,label:String(m.description||sku).trim(),uom:String(m.uom||'pcs').trim(),planned_qty:planned,wastage_pct:Number.isFinite(waste)&&waste>=0?waste:3};
    }).filter(Boolean);
    try{
     const res=await fetch('/api/v1/operation-bulletin',{

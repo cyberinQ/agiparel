@@ -16,7 +16,7 @@ func TenantFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(TenantContextKey).(string); ok && strings.TrimSpace(v) != "" {
 		return strings.TrimSpace(v)
 	}
-	return "TENANT_DEFAULT"
+	return ""
 }
 
 func TenantMiddleware(db *sql.DB) func(http.Handler) http.Handler {

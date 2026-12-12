@@ -78,7 +78,7 @@
           btn.addEventListener('click', () => {
             activeRow = row;
             $('reason-target').textContent = `${row.factory_name} · PO ${row.po_id} · Stage ${row.stage} (Variance: ${row.variance_qty})`;
-            $('reason-code').value = row.shortfall_reason_code || 'MATERIAL_DELAY';
+            $('reason-code').value = row.shortfall_reason_code || 'MATERIAL_LATE';
             $('reason-note').value = row.shortfall_note || '';
             $('reason-editor').hidden = false;
           });

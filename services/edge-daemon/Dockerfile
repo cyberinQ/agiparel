@@ -19,5 +19,6 @@ RUN mkdir -p /data/wal /app/data/staging/docs /app/data/staging/output \
     && chown -R 10001:10001 /data/wal /app/data/staging
 COPY --from=builder /bin/plant-edge-os /app/plant-edge-os
 COPY --from=builder /bin/ingest-docs /app/ingest-docs
+USER 10001:10001
 EXPOSE 18530
 ENTRYPOINT ["/app/plant-edge-os"]

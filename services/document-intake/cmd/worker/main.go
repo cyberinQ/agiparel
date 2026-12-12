@@ -23,6 +23,9 @@ type job struct {
 
 func claim(ctx context.Context, db *sql.DB) (job, bool, error) {
 	var j job
+	_, _ = db.ExecContext(ctx, `UPDATE document_jobs_v65
+    SET status='ERROR', outcome='Exceeded maximum extraction attempts', finished_at=now(), updated_at=now()
+    WHERE status='PROCESSING' AND attempts>=3 AND updated_at<now()-interval '5 minutes'`)
 	// Lock a job for no longer than the atomic claim; slow parsing occurs outside SQL transactions.
 	err := db.QueryRowContext(ctx, `WITH picked AS (
     SELECT tenant_id,document_id FROM document_jobs_v65
