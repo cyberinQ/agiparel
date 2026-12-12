@@ -40,9 +40,6 @@ func validCanonicalID(v string) bool {
 
 // resolveOperatorID provides one consistent operator_id resolution order across all handlers.
 func resolveOperatorID(r *http.Request, fallback string) string {
-	if v := strings.TrimSpace(fallback); v != "" {
-		return v
-	}
 	if r != nil {
 		if v := strings.TrimSpace(r.Header.Get("X-Agiparel-Operator")); v != "" {
 			return v
@@ -50,6 +47,9 @@ func resolveOperatorID(r *http.Request, fallback string) string {
 		if u, _, ok := r.BasicAuth(); ok && strings.TrimSpace(u) != "" {
 			return strings.TrimSpace(u)
 		}
+	}
+	if v := strings.TrimSpace(fallback); v != "" {
+		return v
 	}
 	return configuredIdentityDefaults().OperatorID
 }
