@@ -394,6 +394,36 @@
 
   ['filter-factory', 'filter-stage', 'filter-shortfalls'].forEach(id => $(id).addEventListener('change', renderTable));
 
+  $('tna-calc-btn')?.addEventListener('click', async () => {
+    const sumEl = $('tna-summary');
+    const bodyEl = $('tna-body');
+    const exf = $('tna-exf')?.value || '';
+    if (!exf) { if (sumEl) sumEl.textContent = 'Select an Ex-Factory Date first.'; return; }
+    try {
+      const res = await fetch('/api/v1/planning/tna', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          po_number: ($('tna-po')?.value || '').trim(),
+          style_code: ($('tna-style')?.value || '').trim(),
+          ex_factory_date: exf,
+          ordered_qty: Number($('tna-qty')?.value) || 0,
+          daily_line_target: Number($('tna-daily')?.value) || 500,
+          line_count: Number($('tna-lines')?.value) || 1
+        })
+      });
+      if (!res.ok) { if (sumEl) sumEl.textContent = 'TNA error: ' + await res.text(); return; }
+      const d = await res.json();
+      if (sumEl) sumEl.textContent = `Ex-Factory ${d.ex_factory_date} · Est. Sewing: ${d.estimated_sewing_days} days (5-day ramp) · Overall: ${d.overall_status}`;
+      if (bodyEl) {
+        bodyEl.innerHTML = (d.milestones || []).map(m => {
+          const cls = m.status === 'LATE' ? 'neg' : (m.status === 'AT_RISK' ? '' : 'pos');
+          return `<tr><td><strong>${esc(m.name)}</strong></td><td>${esc(m.owner_role)}</td><td>${esc(m.target_date)}</td><td>${m.days_to_go}d</td><td class="${cls}">${esc(m.status)}</td></tr>`;
+        }).join('');
+      }
+    } catch (e) { if (sumEl) sumEl.textContent = 'Network error: ' + e.message; }
+  });
+
   refresh();
   refreshExecutiveTower();
   refreshPlanTweaksAndFloor(false);

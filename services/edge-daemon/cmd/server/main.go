@@ -318,6 +318,7 @@ func main() {
 	mux.HandleFunc("/api/v1/rfid/readers", server.handleRFIDReadersV67)
 	mux.HandleFunc("/api/v1/packing/matrix/calculate", server.handlePackingMatrixCalculateV68)
 	mux.HandleFunc("/api/v1/planning/tna", server.handlePlanningTNAV68)
+	mux.HandleFunc("/api/v1/buyer-review/techpack-diff", server.handleTechPackDiffV68)
 	mux.HandleFunc("/operation-bulletin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

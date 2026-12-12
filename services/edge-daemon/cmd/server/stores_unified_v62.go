@@ -392,9 +392,9 @@ func syncOBLocksForBulletinV62(
 		WHERE tenant_id=$1 AND bulletin_id=$2 AND resource_type IN ('MACHINE','SKILL') AND status='ACTIVE'`,
 		tenant, rec.ID)
 
-	upsertLock := func(resType, resKey, resLabel, uom string, plannedQty, wastagePct float64) error {
+	upsertLock := func(resType, resKey, resLabel, uom string, plannedQty, wastagePct, sampleQty float64) error {
 		st := existing[resType+"|"+resKey]
-		gross := roundTo3(plannedQty*(1.0+wastagePct/100.0) + st.rejectQty)
+		gross := roundTo3(plannedQty*(1.0+wastagePct/100.0) + math.Max(0, sampleQty) + st.rejectQty)
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO ob_resource_locks_v62 (
 				tenant_id, bulletin_id, style_code, po_number, buyer,
@@ -430,7 +430,7 @@ func syncOBLocksForBulletinV62(
 	for _, m := range rec.Summary.MachinerySummary {
 		if m.NoOfMachines > 0 {
 			reqInt := math.Ceil(m.NoOfMachines - 1e-9)
-			if err := upsertLock("MACHINE", m.MachineType, m.MachineType+" Sewing Machine", "machines", reqInt, 0); err != nil {
+			if err := upsertLock("MACHINE", m.MachineType, m.MachineType+" Sewing Machine", "machines", reqInt, 0, 0); err != nil {
 				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_sync_ob_locks_v62`)
 				_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_sync_ob_locks_v62`)
 				return err
@@ -467,7 +467,7 @@ func syncOBLocksForBulletinV62(
 	}
 	for k, ws := range skillWS {
 		if ws > 0 {
-			if err := upsertLock("SKILL", k, skillLabels[k], "workers", math.Ceil(ws-1e-9), 0); err != nil {
+			if err := upsertLock("SKILL", k, skillLabels[k], "workers", math.Ceil(ws-1e-9), 0, 0); err != nil {
 				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_sync_ob_locks_v62`)
 				_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_sync_ob_locks_v62`)
 				return err
@@ -496,7 +496,7 @@ func syncOBLocksForBulletinV62(
 		if lbl == "" {
 			lbl = sku
 		}
-		if err := upsertLock("MATERIAL", sku, lbl, uom, ml.PlannedQty, ml.WastagePct); err != nil {
+		if err := upsertLock("MATERIAL", sku, lbl, uom, ml.PlannedQty, ml.WastagePct, ml.SampleQty); err != nil {
 			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_sync_ob_locks_v62`)
 			_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_sync_ob_locks_v62`)
 			return err
@@ -518,6 +518,7 @@ type obMaterialLockInputV62 struct {
 	UOM        string  `json:"uom,omitempty"`
 	PlannedQty float64 `json:"planned_qty"`
 	WastagePct float64 `json:"wastage_pct"`
+	SampleQty  float64 `json:"sample_qty,omitempty"`
 }
 
 func loadWorkerSkillCounts(ctx context.Context, tx *sql.Tx, tenant string) map[string]int {

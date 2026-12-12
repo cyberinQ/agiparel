@@ -47,4 +47,25 @@ button{background:#1f5262;color:#fff;padding:11px 15px;border:1px solid #1f5262;
   </div>
   <div id="prov-output" class="tiny" aria-live="polite">Click <strong>Generate Chain of Logs Proof</strong> to seal shipping-tag provenance metadata.</div>
 </section>
-</div></main><script src="/static/packing_execution.js" defer></script><script src="/static/packing_provenance_v63.js" defer></script></body></html>
+</div></main><script src="/static/packing_execution.js" defer></script><script src="/static/packing_provenance_v63.js" defer></script><section style="max-width:1200px;margin:18px auto;padding:16px;background:#fff;border:1px solid #d7dee8;border-radius:10px;">
+  <h3 style="margin:0 0 8px;">📦 Export Packing Matrix &amp; CBM Calculator</h3>
+  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:10px;">
+    <label style="font-size:12px;font-weight:700;">PO #<br><input id="pm-po" placeholder="PO-1001" style="width:110px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">Style<br><input id="pm-style" placeholder="ST-900" style="width:100px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">Color<br><input id="pm-color" value="NAVY" style="width:90px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">Assortment<br><select id="pm-assort" style="padding:6px;"><option value="SOLID">SOLID</option><option value="RATIO">RATIO</option><option value="MIXED">MIXED</option></select></label>
+    <label style="font-size:12px;font-weight:700;">Size Qty (e.g. S:100,M:200,L:200)<br><input id="pm-sizes" value="S:100,M:200,L:200" style="width:185px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">Ratio/Box (RATIO only)<br><input id="pm-ratio" value="S:2,M:4,L:4" style="width:130px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">Pcs/Box<br><input id="pm-pcs-box" type="number" value="24" style="width:70px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">L×W×H (cm)<br><input id="pm-len" type="number" value="60" style="width:52px;padding:6px;" /> <input id="pm-wid" type="number" value="40" style="width:52px;padding:6px;" /> <input id="pm-hgt" type="number" value="30" style="width:52px;padding:6px;" /></label>
+    <label style="font-size:12px;font-weight:700;">Net/Pc · Tare (kg)<br><input id="pm-net-kg" type="number" step="0.01" value="0.25" style="width:62px;padding:6px;" /> <input id="pm-tare-kg" type="number" step="0.05" value="0.80" style="width:62px;padding:6px;" /></label>
+    <button type="button" id="pm-calc-btn" style="padding:8px 14px;background:#0f766e;color:#fff;border:0;border-radius:7px;font-weight:700;cursor:pointer;">Calculate Packing List</button>
+  </div>
+  <p id="pm-summary" style="font-size:13px;font-weight:700;color:#0f172a;margin:6px 0;"></p>
+  <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+    <thead><tr><th style="border:1px solid #e2e8f0;padding:6px;">Cartons</th><th style="border:1px solid #e2e8f0;padding:6px;">Color · Type</th><th style="border:1px solid #e2e8f0;padding:6px;">Size/Box</th><th style="border:1px solid #e2e8f0;padding:6px;">Pcs/Box</th><th style="border:1px solid #e2e8f0;padding:6px;">Total Pcs</th><th style="border:1px solid #e2e8f0;padding:6px;">Net / Gross</th><th style="border:1px solid #e2e8f0;padding:6px;">CBM</th></tr></thead>
+    <tbody id="pm-result-body"></tbody>
+  </table>
+</section>
+<script src="/static/packing_matrix_v68.js"></script>
+</body></html>

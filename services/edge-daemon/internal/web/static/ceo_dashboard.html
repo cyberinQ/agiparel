@@ -197,6 +197,28 @@
         <tbody id="board-body"></tbody>
       </table>
     </div>
+    <div class="card" id="tna-calendar-panel">
+      <details class="ceo-drawer" style="margin-top:0;border:0;background:transparent;padding:0;">
+        <summary>
+          <span>📅 Backward-Scheduled TNA Critical Path (Ex-Factory → Fabric/Trims/PP Deadlines)</span>
+          <span style="font-size:11px;color:#0f766e;font-weight:700;">Click to calculate PO milestones</span>
+        </summary>
+        <div class="filter-bar" style="margin-top:12px;">
+          <label>PO # <input id="tna-po" placeholder="PO-1001" style="width:120px;" /></label>
+          <label>Style <input id="tna-style" placeholder="ST-900" style="width:110px;" /></label>
+          <label>Ex-Factory Date <input id="tna-exf" type="date" /></label>
+          <label>Order Qty <input id="tna-qty" type="number" min="1" value="5000" style="width:95px;" /></label>
+          <label>Daily Target/Line <input id="tna-daily" type="number" min="1" value="500" style="width:95px;" /></label>
+          <label>Lines <input id="tna-lines" type="number" min="1" value="1" style="width:70px;" /></label>
+          <button type="button" id="tna-calc-btn" style="padding:8px 14px;background:#0f766e;color:#fff;border:0;border-radius:7px;font-weight:700;cursor:pointer;">Calculate TNA</button>
+        </div>
+        <p id="tna-summary" style="font-size:13px;font-weight:700;margin:6px 0;"></p>
+        <table>
+          <thead><tr><th>Milestone</th><th>Owner</th><th>Target Date</th><th>Days To Go</th><th>Status</th></tr></thead>
+          <tbody id="tna-body"><tr><td colspan="5" style="color:#64748b;">Enter Ex-Factory date &amp; Order Qty to generate backward critical path.</td></tr></tbody>
+        </table>
+      </details>
+    </div>
     <div class="card" id="dpp-three-layer-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>

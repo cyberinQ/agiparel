@@ -1707,7 +1707,7 @@ function renderPreOBCard(){
     const waste=Number(m.allowance_value);
     const planned=cons>0&&totalOrderQty>0?Math.round(cons*totalOrderQty*100)/100:0;
     if(!sku||planned<=0)return null;
-    return {sku_code:sku,label:String(m.description||sku).trim(),uom:String(m.uom||'pcs').trim(),planned_qty:planned,wastage_pct:Number.isFinite(waste)&&waste>=0?waste:3};
+    return {sku_code:sku,label:String(m.description||sku).trim(),uom:String(m.uom||'pcs').trim(),planned_qty:planned,wastage_pct:Number.isFinite(waste)&&waste>=0?waste:3,sample_qty:Math.max(0,Number(m.sample_qty)||0)};
    }).filter(Boolean);
    try{
     const res=await fetch('/api/v1/operation-bulletin',{

@@ -57,3 +57,26 @@ func TestBackwardTNAScheduler(t *testing.T) {
 		t.Fatalf("expected 8 TNA milestones, got %d", len(plan.Milestones))
 	}
 }
+
+func TestTechPackDiffV1ToV2(t *testing.T) {
+	diff := computeTechPackDiffV68(techPackDiffRequestV68{
+		V1: techPackSnapshotV68{
+			Version: "V1", StyleCode: "ST-900", Fabric: "Cotton Jersey", GSM: 180,
+			Sizes:        []string{"S", "M", "L"},
+			Measurements: map[string]float64{"chest": 52.0, "length": 70.0},
+			BOM:          []techPackBOMLineV68{{SKU: "FAB-01", Consumption: 1.25, WastagePct: 3, UOM: "m"}},
+		},
+		V2: techPackSnapshotV68{
+			Version: "V2", StyleCode: "ST-900", Fabric: "Cotton Jersey", GSM: 200,
+			Sizes:        []string{"S", "M", "L", "XL"},
+			Measurements: map[string]float64{"chest": 53.5, "length": 70.0},
+			BOM: []techPackBOMLineV68{
+				{SKU: "FAB-01", Consumption: 1.35, WastagePct: 5, UOM: "m"},
+				{SKU: "ZIP-YKK", Consumption: 1, UOM: "pcs"},
+			},
+		},
+	})
+	if !diff.RequiresRecosting || diff.CriticalChangeCount != 5 {
+		t.Fatalf("expected 5 critical changes requiring recosting, got %d (recost=%v)", diff.CriticalChangeCount, diff.RequiresRecosting)
+	}
+}
