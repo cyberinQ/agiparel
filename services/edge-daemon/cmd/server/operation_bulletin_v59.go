@@ -2057,6 +2057,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			    valid_to=COALESCE($15, valid_to),
 			    allowed_duration_minutes=CASE WHEN $16 > 0 THEN $16 ELSE allowed_duration_minutes END,
 			    order_qty=CASE WHEN $17 > 0 THEN $17 ELSE order_qty END,
+			    prepared_by=CASE WHEN $18 <> '' THEN $18 ELSE prepared_by END,
 			    updated_at=clock_timestamp()
 			WHERE tenant_id=$1 AND id=$2::uuid`,
 			tenant, targetID, nextStatus,
@@ -2064,7 +2065,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			strings.TrimSpace(req.Description), strings.TrimSpace(req.Fabric),
 			req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay,
 			string(opsJSON), string(sumJSON),
-			validFrom, validTo, allowedDurMin, orderQty); err != nil {
+			validFrom, validTo, allowedDurMin, orderQty, actor); err != nil {
 			http.Error(w, "Failed to update operation bulletin", http.StatusServiceUnavailable)
 			return
 		}

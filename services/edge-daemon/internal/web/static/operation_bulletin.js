@@ -1112,7 +1112,10 @@
       } else if (state.dirty) {
         txt.textContent = 'Unsaved changes — click Save WIP';
       } else if (state.doc.id) {
-        const who = state.doc.reviewed_by || state.doc.prepared_by || state.currentActor || 'user';
+        const st = String(state.doc.status || 'DRAFT').toUpperCase();
+        const who = (st === 'MANAGER_REVIEWED' && state.doc.reviewed_by)
+          ? state.doc.reviewed_by
+          : (state.doc.prepared_by || state.doc.reviewed_by || state.currentActor || 'user');
         const when = state.doc.updated_at ? fmtDate(state.doc.updated_at) : '';
         txt.textContent = `Saved by ${who}${when ? ' · ' + when : ''}`;
       } else {
@@ -3583,6 +3586,36 @@
       setStatus('Create a new Operation Breakdown Bulletin or open one from Module 02 / Costing.');
     }
     populatePickers();
+
+    async function pollSharedWipSync() {
+      if (!state.doc.id || document.hidden) return;
+      try {
+        const res = await fetch('/api/v1/operation-bulletin?id=' + encodeURIComponent(state.doc.id), {
+          credentials: 'same-origin', cache: 'no-store'
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const remote = data && data.bulletin;
+        if (!remote || !remote.updated_at) return;
+        if (String(remote.updated_at) === String(state.doc.updated_at || '')) return;
+        const rWho = remote.approved_by || (remote.status === 'MANAGER_REVIEWED' ? remote.reviewed_by : '') || remote.prepared_by || 'another user';
+        if (state.dirty) {
+          const txt = $('ob-wip-sync-text');
+          if (txt) txt.textContent = `Newer save by ${rWho} — click ↻ Sync Latest`;
+          return;
+        }
+        state.doc = remote;
+        if (Array.isArray(data.versions)) state.versions = data.versions;
+        syncHeaderInputsFromState();
+        renderSheet();
+        populatePickers();
+        showToast(`Synced latest changes from ${rWho} (${fmtDate(remote.updated_at)}).`, 'ok');
+      } catch {}
+    }
+
+    setInterval(pollSharedWipSync, 15000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollSharedWipSync(); });
+    window.addEventListener('focus', () => { void pollSharedWipSync(); });
   }
 
   init();
