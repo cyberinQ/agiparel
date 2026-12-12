@@ -25,42 +25,66 @@
     .neg { color: #b91c1c; font-weight: 700; }
     .pos { color: #15803d; font-weight: 700; }
     button.mini { padding: 4px 9px; font-size: 11px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-weight: 700; }
+    .ceo-hero-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%); color: #f8fafc; padding: 12px 16px; border-radius: 10px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16); }
+    .ceo-hero-bar h2 { margin: 0; font-size: 17px; color: #fff; }
+    .ceo-hero-bar p { margin: 2px 0 0; font-size: 12px; color: #cbd5e1; }
+    .ceo-nav-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .ceo-nav-pill { text-decoration: none; font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: 6px; background: #334155; color: #f1f5f9; border: 1px solid #475569; }
+    .ceo-nav-pill:hover { background: #475569; }
+    .ceo-drawer { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; margin-top: 10px; }
+    .ceo-drawer > summary { cursor: pointer; font-weight: 700; font-size: 12.5px; color: #1e293b; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+    .ceo-drawer > summary::-webkit-details-marker { display: none; }
   </style>
 </head>
 <body>
   <div class="ceo-wrap">
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-        <div>
-          <h2 style="margin:0;">Factory Owner Dashboard · Floor, Bulletins, Store &amp; Profit Control</h2>
-          <p style="margin:4px 0 0;color:#475569;">Live factory overview across Operation Bulletins, Fabric &amp; Trims Store, Cost Variances, RFID Tags, Morning Attendance &amp; Daily Output.</p>
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" id="ceo-refresh-all" class="mini" style="padding:7px 11px;background:#0f172a;color:#fff;border-color:#0f172a;">↻ Refresh Dashboard</button>
-          <a href="/api/v1/integrations/erp/orders" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">ERP JSON ↗</a>
-          <a href="/api/v1/integrations/finance/ledger" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Finance GL JSON ↗</a>
-          <a href="/api/v1/integrations/finance/ledger?format=csv" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Finance CSV ↓</a>
-          <a href="/api/v1/integrations/compliance/trade" target="_blank" class="mini" style="text-decoration:none;padding:7px 10px;color:#0f172a;">Compliance HTS/COO ↗</a>
-        </div>
+    <div class="ceo-hero-bar">
+      <div>
+        <h2>CEO Tower · Executive Decision &amp; Margin Control</h2>
+        <p>Approve Operation Bulletins, resolve Floor &amp; Store exceptions, and monitor live attainment.</p>
       </div>
-      <div id="ceo-pulse-strip" class="fresh-grid" style="margin-top:10px;">
+      <div class="ceo-nav-pills">
+        <a href="/buyer-review?mode=po" class="ceo-nav-pill">Mod 02 · Orders</a>
+        <a href="/operation-bulletin" class="ceo-nav-pill">OB Bulletin</a>
+        <a href="/costing" class="ceo-nav-pill">Costing &amp; Quotes</a>
+        <a href="/stores" class="ceo-nav-pill">Mod 03 · Stores</a>
+        <a href="/sewing" class="ceo-nav-pill">Sewing Floor</a>
+        <button type="button" id="ceo-refresh-all" class="mini" style="padding:6px 11px;background:#0284c7;color:#fff;border-color:#0284c7;">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="ceo-pulse-strip" class="fresh-grid">
         <div class="fresh-pill"><strong>Schedule Attainment</strong><small id="kpi-attainment">—</small></div>
         <div class="fresh-pill"><strong>Net Variance (Actual − Plan)</strong><small id="kpi-net-var">—</small></div>
-        <div class="fresh-pill"><strong>Negative Shortfall Rows</strong><small id="kpi-short-rows">—</small></div>
-        <div class="fresh-pill"><strong>Active Bundle</strong><small id="kpi-bundle-tier">—</small></div>
-      </div>
-      <div id="ceo-exec-finance-strip" class="fresh-grid" style="margin-top:10px;">
-        <div class="fresh-pill" style="border-color:#99f6e4;background:#f0fdfa;"><strong>Factory Inventory Book</strong><small id="kpi-fin-book" style="display:block;font-size:15px;font-weight:800;color:#0f766e;margin-top:3px;">—</small></div>
-        <div class="fresh-pill" style="border-color:#ddd6fe;background:#f5f3ff;"><strong>Buyer-Supplied (Off-Bal Customs)</strong><small id="kpi-fin-buyer" style="display:block;font-size:15px;font-weight:800;color:#5b21b6;margin-top:3px;">—</small></div>
-        <div class="fresh-pill" style="border-color:#bfdbfe;background:#eff6ff;"><strong>Open Supplier PO Commitments</strong><small id="kpi-fin-pos" style="display:block;font-size:15px;font-weight:800;color:#1d4ed8;margin-top:3px;">—</small></div>
-        <div class="fresh-pill" style="border-color:#fde68a;background:#fffbeb;"><strong>Exceptions &amp; Variance P&amp;L</strong><small id="kpi-fin-var" style="display:block;font-size:12px;font-weight:700;color:#92400e;margin-top:3px;">—</small></div>
         <div class="fresh-pill" style="border-color:#cbd5e1;background:#f8fafc;"><strong>OB Locks &amp; Store Readiness</strong><small id="kpi-store-ready" style="display:block;font-size:12px;font-weight:700;color:#0f172a;margin-top:3px;">—</small></div>
-        <div class="fresh-pill" style="border-color:#bae6fd;background:#f0f9ff;"><strong>Live Physical RFID Pool</strong><small id="kpi-rfid-pool" style="display:block;font-size:12px;font-weight:700;color:#0369a1;margin-top:3px;">—</small></div>
         <div class="fresh-pill" style="border-color:#fed7aa;background:#fff7ed;"><strong>Morning Shift &amp; Machines</strong><small id="kpi-floor-health" style="display:block;font-size:12px;font-weight:700;color:#c2410c;margin-top:3px;">—</small></div>
       </div>
       <p id="ceo-action-msg" style="margin:8px 0 0;font-size:12px;font-weight:700;color:#15803d;" role="status" aria-live="polite"></p>
-      <div id="freshness-host" class="fresh-grid" style="margin-top:12px;"></div>
-      <div id="stage-rollup-host" class="stage-grid"></div>
+
+      <details class="ceo-drawer">
+        <summary>
+          <span>📊 Finance Book, 6-Stage Rollup &amp; ERP / GL Exports</span>
+          <span style="font-size:11px;color:#475569;font-weight:600;">Click to expand details</span>
+        </summary>
+        <div id="ceo-exec-finance-strip" class="fresh-grid" style="margin-top:10px;">
+          <div class="fresh-pill" style="border-color:#99f6e4;background:#f0fdfa;"><strong>Factory Inventory Book</strong><small id="kpi-fin-book" style="display:block;font-size:15px;font-weight:800;color:#0f766e;margin-top:3px;">—</small></div>
+          <div class="fresh-pill" style="border-color:#ddd6fe;background:#f5f3ff;"><strong>Buyer-Supplied (Off-Bal Customs)</strong><small id="kpi-fin-buyer" style="display:block;font-size:15px;font-weight:800;color:#5b21b6;margin-top:3px;">—</small></div>
+          <div class="fresh-pill" style="border-color:#bfdbfe;background:#eff6ff;"><strong>Open Supplier PO Commitments</strong><small id="kpi-fin-pos" style="display:block;font-size:15px;font-weight:800;color:#1d4ed8;margin-top:3px;">—</small></div>
+          <div class="fresh-pill" style="border-color:#fde68a;background:#fffbeb;"><strong>Exceptions &amp; Variance P&amp;L</strong><small id="kpi-fin-var" style="display:block;font-size:12px;font-weight:700;color:#92400e;margin-top:3px;">—</small></div>
+          <div class="fresh-pill" style="border-color:#bae6fd;background:#f0f9ff;"><strong>Live Physical RFID Pool</strong><small id="kpi-rfid-pool" style="display:block;font-size:12px;font-weight:700;color:#0369a1;margin-top:3px;">—</small></div>
+          <div class="fresh-pill"><strong>Negative Shortfall Rows</strong><small id="kpi-short-rows">—</small></div>
+          <div class="fresh-pill"><strong>Active Bundle</strong><small id="kpi-bundle-tier">—</small></div>
+        </div>
+        <div id="freshness-host" class="fresh-grid" style="margin-top:12px;"></div>
+        <div id="stage-rollup-host" class="stage-grid"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+          <a href="/api/v1/integrations/erp/orders" target="_blank" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">ERP JSON ↗</a>
+          <a href="/api/v1/integrations/finance/ledger" target="_blank" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Finance GL JSON ↗</a>
+          <a href="/api/v1/integrations/finance/ledger?format=csv" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Finance CSV ↓</a>
+          <a href="/api/v1/integrations/compliance/trade" target="_blank" class="mini" style="text-decoration:none;padding:6px 10px;color:#0f172a;">Compliance HTS/COO ↗</a>
+        </div>
+      </details>
     </div>
 
     <div class="card" id="ceo-tweaks-panel" style="border-color:#99f6e4;">

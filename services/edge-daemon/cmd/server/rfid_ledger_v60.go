@@ -46,7 +46,9 @@ var validRFIDTagTypes = map[string]bool{
 
 var validRFIDTrackingModes = map[string]bool{
 	"BUNDLE_ALONE":       true,
+	"SINGLE_BUNDLE":      true,
 	"BUNDLE_WITH_BUNDLE": true,
+	"BUNDLE_TO_SINGLE":   true,
 	"SINGLE_PC":          true,
 	"VALIDATE":           true,
 	"ROLL_STORAGE":       true,
@@ -241,17 +243,21 @@ func nullableUUIDParam(raw string) any {
 // matches the operation's configured RFID tracking flags (soft warning + exact mode match).
 func validateBulletinScanMode(op operationBulletinOp, trackingMode string) (matched bool, warning string) {
 	mode := strings.ToUpper(strings.TrimSpace(trackingMode))
-	hasAny := op.TrackBundleAlone || op.TrackBundleWithBundle || op.TrackSinglePc || op.TrackValidate
+	hasAny := op.TrackBundleAlone || op.TrackBundleWithBundle || op.TrackBundleToSingle || op.TrackSinglePc || op.TrackValidate
 	if !hasAny {
 		return true, ""
 	}
 	switch mode {
-	case "BUNDLE_ALONE":
+	case "BUNDLE_ALONE", "SINGLE_BUNDLE":
 		if op.TrackBundleAlone {
 			return true, ""
 		}
 	case "BUNDLE_WITH_BUNDLE":
 		if op.TrackBundleWithBundle {
+			return true, ""
+		}
+	case "BUNDLE_TO_SINGLE":
+		if op.TrackBundleToSingle {
 			return true, ""
 		}
 	case "SINGLE_PC":
@@ -476,8 +482,10 @@ func loadActiveBulletinsForRFID(ctx context.Context, tx *sql.Tx, tenant string) 
 						"machine_type":             op.MachineType,
 						"track_bundle_alone":       op.TrackBundleAlone,
 						"track_bundle_with_bundle": op.TrackBundleWithBundle,
+						"track_bundle_to_single":   op.TrackBundleToSingle,
 						"track_single_pc":          op.TrackSinglePc,
 						"track_validate":           op.TrackValidate,
+						"validator_instruction":    op.ValidatorInstruction,
 					})
 				}
 				out = append(out, map[string]any{

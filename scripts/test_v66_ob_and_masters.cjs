@@ -38,6 +38,6 @@ const root = path.resolve(__dirname, '..');
 const fHtml = fs.readFileSync(path.join(root, 'services/edge-daemon/internal/web/static/factory_setup.html'), 'utf8');
 const obHtml = fs.readFileSync(path.join(root, 'services/edge-daemon/internal/web/static/operation_bulletin.html'), 'utf8');
 assert.ok(fHtml.includes('factory_masters_v66.js') && fHtml.includes('Spare Parts Catalog') && fHtml.includes('Operation Capabilities'), 'Module 01 missing v66 Operators/Machines/Spares UI');
-assert.ok(obHtml.includes('Machine ID') && obHtml.includes('Mc. Eff. %') && obHtml.includes('Op. Alloc.') && obHtml.includes('Occ. (Hrs/d)') && obHtml.includes('ob-qc-dialog'), 'OB HTML missing v66 columns & QC escalation modal');
+assert.ok(obHtml.includes('Workstation ID') && obHtml.includes('Workstation Description') && obHtml.includes('Operator Allocation') && obHtml.includes('ob-qc-dialog'), 'OB HTML missing v66/v68 columns & QC escalation modal');
 
 console.log('PASS: v66 Module 01 Operators/Checkers/Machines/Spares & OB dual-eff/fractional/shared/QC contracts verified.');

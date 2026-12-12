@@ -11,12 +11,11 @@
 </head>
 <body data-ag-phase="ob" data-view-mode="full">
   <main class="ob-workspace">
-    <!-- Controls Toolbar (hidden in print) -->
-    <section class="ob-toolbar no-print" aria-label="Bulletin controls">
-      <!-- Row 1: Navigation, Bulletin Picker & Primary Lifecycle Actions -->
+    <!-- Minimalistic Top Bar: Navigation, Bulletin Picker & View Toggle (hidden in print) -->
+    <section class="ob-toolbar ob-toolbar-slim no-print" aria-label="Bulletin controls">
       <div class="ob-toolbar-row ob-toolbar-top">
         <a id="btn-back-to-order" href="/buyer-review?mode=po&step=4" class="ob-btn secondary ob-back-btn" title="Return to Buyer Order &amp; Tech Pack details">← Back to Order</a>
-        <label class="ob-ctrl">
+        <label class="ob-ctrl ob-ctrl-grow">
           <span>Saved Bulletin</span>
           <select id="ob-bulletin-picker">
             <option value="">New / Current Bulletin…</option>
@@ -36,41 +35,66 @@
           </div>
         </div>
         <div class="ob-btn-group ob-push-right">
-          <button type="button" id="btn-save-draft" class="ob-btn primary">Save Draft</button>
-          <button type="button" id="btn-mgr-review" class="ob-btn secondary">Manager Reviewed</button>
-          <button type="button" id="btn-approve" class="ob-btn approve" hidden>Approve Bulletin (CEO)</button>
-          <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>New Version (vN+1)</button>
-          <button type="button" id="btn-publish-floor" class="ob-btn floor" disabled title="Send this bulletin's stations, operators, and targets to the sewing floor">Publish to Floor (Assigned OB)</button>
-          <button type="button" id="btn-print-pdf" class="ob-btn dark">Print / Save PDF</button>
-        </div>
-      </div>
-
-      <!-- Row 2: Quick Shift/Target Parameters & Operation Actions -->
-      <div class="ob-toolbar-row ob-toolbar-ops">
-        <label class="ob-ctrl ob-ctrl-xs">
-          <span>Shift (min)</span>
-          <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
-        </label>
-        <label class="ob-ctrl ob-ctrl-xs">
-          <span>Line Eff. (%)</span>
-          <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
-        </label>
-        <label class="ob-ctrl ob-ctrl-xs">
-          <span>Target/Day</span>
-          <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="0 = Auto-calculated from bottleneck" />
-        </label>
-        <div class="ob-btn-group">
           <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Op</button>
-          <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators &amp; machines across operations and fix line bottlenecks">⚡ Auto-Balance</button>
-          <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and scan steps">Auto-RFID</button>
-          <button type="button" id="btn-qc-workbench" class="ob-btn secondary" title="Manual in-line QC check, defect-to-operator attribution &amp; supervisor escalation">✓ QC Check &amp; Escalate</button>
-          <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
+          <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>New Version (vN+1)</button>
+          <button type="button" id="btn-print-pdf" class="ob-btn dark">Print / PDF</button>
         </div>
-        <div id="ob-status-banner" class="ob-status ob-status-inline" role="status" aria-live="polite"></div>
       </div>
 
-      <!-- Row 3: Clean Auto-Collapsed Secondary Tool Drawers -->
-      <div class="ob-drawers-row">
+      <!-- HERO PRIORITY STRIP: OB Validity Window & Dynamic RFID Readers (Always Top & Prominent) -->
+      <section class="ob-validity-bar ob-validity-hero" aria-label="OB validity window and duration">
+        <div class="ob-validity-fields">
+          <label class="ob-validity-field">
+            <span>OB Valid From</span>
+            <input id="inp-valid-from" type="datetime-local" />
+            <span id="pr-valid-from" class="ob-print-val"></span>
+          </label>
+          <span class="ob-validity-arrow">→</span>
+          <label class="ob-validity-field">
+            <span>OB Valid To</span>
+            <input id="inp-valid-to" type="datetime-local" />
+            <span id="pr-valid-to" class="ob-print-val"></span>
+          </label>
+          <div class="ob-validity-total">
+            <span class="ob-validity-total-lbl">Total Duration Allowed in OB</span>
+            <strong id="ob-validity-duration" class="ob-validity-dur">—</strong>
+          </div>
+        </div>
+        <div class="ob-validity-readers">
+          <span id="ob-readers-pill" class="ob-readers-pill">RFID Readers: loading…</span>
+          <button type="button" id="btn-manage-readers" class="ob-btn secondary ob-btn-sm" title="Toggle RFID readers IN SERVICE / OUT OF SERVICE and inspect wired scan modes">Manage Readers</button>
+        </div>
+      </section>
+
+      <!-- Collapsed Secondary Controls & Advisories (zero visual noise by default) -->
+      <div class="ob-drawers-row ob-drawers-3">
+        <details id="ob-tools-drawer" class="ob-drawer">
+          <summary><span>⚙ Shift, Balance &amp; Tools</span><span class="ob-drawer-chip">Shift · Auto-Balance · RFID · QC · CSV</span></summary>
+          <div class="ob-drawer-body">
+            <div class="ob-toolbar-row ob-toolbar-ops" style="border-top:0;padding-top:0;">
+              <label class="ob-ctrl ob-ctrl-xs">
+                <span>Shift (min)</span>
+                <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
+              </label>
+              <label class="ob-ctrl ob-ctrl-xs">
+                <span>Line Eff. (%)</span>
+                <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
+              </label>
+              <label class="ob-ctrl ob-ctrl-xs">
+                <span>Target/Day</span>
+                <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="0 = Auto-calculated from bottleneck" />
+              </label>
+              <div class="ob-btn-group">
+                <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators &amp; machines across operations and fix line bottlenecks">⚡ Auto-Balance</button>
+                <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and scan steps">Auto-RFID</button>
+                <button type="button" id="btn-qc-workbench" class="ob-btn secondary" title="Manual in-line QC check, defect-to-operator attribution &amp; supervisor escalation">✓ QC Check &amp; Escalate</button>
+                <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
+              </div>
+            </div>
+            <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>
+          </div>
+        </details>
+
         <details id="ob-balancer-drawer" class="ob-drawer">
           <summary><span>⚙ Line Balance &amp; Delivery Planner</span><span id="ob-balancer-chip" class="ob-drawer-chip">Goal · Qty · Days · Lines</span></summary>
           <div id="ob-balancer-bar" class="ob-balancer-bar">
@@ -113,12 +137,12 @@
         </details>
 
         <details id="ob-floor-drawer" class="ob-drawer">
-          <summary><span>⚙ Floor Schedule, RFID Locks &amp; Approval Notes</span><span id="ob-lock-summary" class="ob-drawer-chip">Store &amp; RFID Locks</span></summary>
+          <summary><span>⚙ Floor Schedule, Locks &amp; Notes</span><span id="ob-lock-summary" class="ob-drawer-chip">Store &amp; RFID Locks</span></summary>
           <div class="ob-drawer-body">
             <div id="ob-approval-bar" class="ob-approval-input" hidden>
               <label>
                 <span>Review / Approval Note:</span>
-                <input id="inp-approval-note" type="text" placeholder="e.g., Verified SAM, 9 belt loops for extended waist sizes, and UHF/NFC station layout" />
+                <input id="inp-approval-note" type="text" placeholder="e.g., Verified SAM, belt loops, and UHF/NFC station layout" />
               </label>
             </div>
             <div id="ob-floor-strip" class="ob-floor-strip">
@@ -152,11 +176,15 @@
         </details>
       </div>
 
-      <div id="ob-advisories-bar" class="ob-advisories-bar no-print" hidden></div>
+      <!-- Compact Collapsible Advisories Pill (never dominates the top of the OB) -->
+      <details id="ob-advisories-bar" class="ob-advisories-bar ob-advisories-compact no-print" hidden>
+        <summary id="ob-advisories-summary">⚠ Advisories</summary>
+        <div id="ob-advisories-list" class="ob-advisories-list"></div>
+      </details>
     </section>
 
     <!-- In-Situ Tech Pack Drawings & Sketches (visible while building/reviewing OB, hidden on formal print) -->
-    <div id="ob-drawings-host" class="no-print" style="margin:0 0 14px;"></div>
+    <div id="ob-drawings-host" class="no-print" style="margin:0 0 12px;"></div>
 
     <!-- Formal Printable Operation Breakdown Sheet -->
     <article id="ob-sheet" class="ob-sheet">
@@ -224,27 +252,21 @@
           <table id="ob-ops-table" class="ob-ops-table">
             <thead>
               <tr>
-                <th class="col-sl">Sl #</th>
-                <th class="col-rfid">Operator ID</th>
-                <th class="col-rfid">W/S ID</th>
-                <th class="col-rfid" title="Individual physical Machine ID from Module 01 (auto-loads Machine Eff. % &amp; Shared status)">Machine ID</th>
-                <th class="col-opid">Op ID</th>
-                <th class="col-desc">Operation Description</th>
-                <th class="col-eff" title="Operator's accumulated historical efficiency for this operation (starts at 100%, editable)">Op. Eff. %</th>
-                <th class="col-eff" title="Machine's accumulated uptime efficiency (starts at 100%, editable)">Mc. Eff. %</th>
-                <th class="col-rfid">Reader ID</th>
-                <th class="col-mc">Machine Type</th>
-                <th class="col-num">SAM</th>
-                <th class="col-num" title="Fractional operator capacity allocated (editable, e.g. 0.5, 1.0, 1.5, 2.0) — calc shown below">Op. Alloc. ✎</th>
-                <th class="col-num" title="Fractional machine / workstation count allocated (editable)">No. of W/S</th>
-                <th class="col-num" title="SAM-driven occupation duration (hours / days) for Order Qty, or manual duration when Shared">Occ. (Hrs/d)</th>
-                <th class="col-num" title="Editable by manager — type to override calculated hourly target">Target / Hr ✎</th>
-                <th class="col-num" title="Editable by manager — type to override calculated daily target">Target / Day ✎</th>
-                <th class="col-rfid col-trk" title="Bundle Alone">Bundle Alone</th>
-                <th class="col-rfid col-trk" title="Bundle with Bundle">Bundle + Bundle</th>
-                <th class="col-rfid col-trk" title="Single Piece">Single Pc</th>
-                <th class="col-rfid col-trk" title="Quality Validation">Validate</th>
-                <th class="col-act no-print">Edit</th>
+                <th class="col-sl">S.No</th>
+                <th class="col-opid" title="Available Master Operations — pick or + Add New Operation (saved to DB)">Operation ID</th>
+                <th class="col-desc" title="Auto-populated from Operation ID and wrapped for full visibility">Operation Description</th>
+                <th class="col-num" title="Fixed Standard Allowed Minutes auto-populated from system (not editable in bulletin)">SAM</th>
+                <th class="col-rfid" title="Click to open Operator Allocation Worksheet (available-only operators, multi-select to meet target)">Operator ID</th>
+                <th class="col-rfid" title="Click to open Workstation / Machine Allocation Worksheet (available-only machines, 1:1 or shared)">Workstation ID</th>
+                <th class="col-mc" title="Auto-populated from selected Workstation ID (machine name, type, shared/1:1 &amp; efficiency)">Workstation Description</th>
+                <th class="col-rfid" title="Dynamic in-service RFID Reader ID per operator">Reader ID</th>
+                <th class="col-num" title="Operator allocation %, +/- overage or idle capacity available for next operations">Operator Allocation</th>
+                <th class="col-rfid col-trk" title="Single Bundle — wired to assigned RFID Reader">Single Bundle</th>
+                <th class="col-rfid col-trk" title="Bundle + Bundle — wired to assigned RFID Reader">Bundle + Bundle</th>
+                <th class="col-rfid col-trk" title="Bundle to Single — wired to assigned RFID Reader">Bundle to Single</th>
+                <th class="col-rfid col-trk" title="Single Piece — wired to assigned RFID Reader">Single Pc</th>
+                <th class="col-rfid col-trk" title="Manual Validator Instruction: instructs the Validator to perform a manual check in the operations line">Validate</th>
+                <th class="col-act no-print">Delete</th>
               </tr>
             </thead>
             <tbody id="ob-ops-tbody"></tbody>
@@ -326,6 +348,17 @@
       </footer>
     </article>
   </main>
+
+  <!-- Floating Save WIP Dock (always visible so any user can save & resume shared WIP across sessions) -->
+  <div id="ob-floating-save-dock" class="ob-floating-save-dock no-print" role="region" aria-label="Save work in progress">
+    <span id="ob-wip-sync-dot" class="ob-wip-dot" aria-hidden="true"></span>
+    <span id="ob-wip-sync-text" class="ob-wip-text">All changes saved</span>
+    <button id="btn-sync-latest-wip" type="button" class="ob-btn secondary ob-btn-sm" title="Reload latest saved WIP from shared database">↻ Sync Latest</button>
+    <button type="button" id="btn-save-draft" class="ob-btn primary ob-save-hero" title="Save work-in-progress to shared database so any user can resume from here">Save WIP</button>
+    <button type="button" id="btn-mgr-review" class="ob-btn secondary ob-btn-sm">Manager Reviewed</button>
+    <button type="button" id="btn-approve" class="ob-btn approve ob-btn-sm" hidden>Approve (CEO)</button>
+    <button type="button" id="btn-publish-floor" class="ob-btn floor ob-btn-sm" disabled title="Send this bulletin's stations, operators, and targets to the sewing floor">Publish to Floor</button>
+  </div>
 
   <div id="ob-toast" class="ob-toast no-print" role="status" aria-live="polite" hidden></div>
 
@@ -420,6 +453,248 @@
           <strong style="font-size:12px;color:#334155;">Recent QC Validation &amp; Escalation Reports</strong>
           <div id="ob-qc-list" class="ob-qc-list">Loading reports…</div>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Quick Add Operator Modal (saves straight to PostgreSQL /api/v1/factory/operators) -->
+  <dialog id="ob-quick-op-dialog" class="ob-modal no-print">
+    <form id="ob-quick-op-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3>+ Add New Operator (Saved to Factory DB)</h3>
+        <button type="button" id="ob-qop-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <div class="ob-modal-grid">
+          <label>Operator / Employee ID *
+            <input id="ob-qop-id" type="text" required placeholder="e.g. OP-1042 or NGOK-32190" />
+          </label>
+          <label>Full Name *
+            <input id="ob-qop-name" type="text" required placeholder="e.g. Sunita Devi" />
+          </label>
+          <label>Role
+            <select id="ob-qop-role">
+              <option value="OPERATOR">Machine Operator</option>
+              <option value="CHECKER">Validator / Checker</option>
+              <option value="HELPER">Helper</option>
+              <option value="PRESS_MAN">Press Man</option>
+            </select>
+          </label>
+          <label>Unit / Line
+            <input id="ob-qop-unit" type="text" value="UNIT-01" />
+          </label>
+          <label>Initial Efficiency % (starts at 100%)
+            <input id="ob-qop-eff" type="number" min="10" max="200" step="1" value="100" />
+          </label>
+          <label>Primary Skill / Operation
+            <input id="ob-qop-skill" type="text" placeholder="Auto-filled from row operation" />
+          </label>
+        </div>
+      </div>
+      <div class="ob-modal-foot">
+        <button type="button" id="ob-qop-cancel" class="ob-btn secondary">Cancel</button>
+        <button type="submit" class="ob-btn primary">Save Operator to DB &amp; Assign</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Quick Add Workstation / Machine Modal (saves straight to PostgreSQL /api/v1/factory/machines) -->
+  <dialog id="ob-quick-ws-dialog" class="ob-modal no-print">
+    <form id="ob-quick-ws-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3>+ Add New Workstation / Machine (Saved to Factory DB)</h3>
+        <button type="button" id="ob-qws-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <div class="ob-modal-grid">
+          <label>Workstation / Machine ID *
+            <input id="ob-qws-id" type="text" required placeholder="e.g. WS-FUSE-01 or MC-42" />
+          </label>
+          <label>Machine Name
+            <input id="ob-qws-name" type="text" placeholder="e.g. Hashima Fusing Press #1" />
+          </label>
+          <label>Machine Type *
+            <select id="ob-qws-type">
+              <option value="SNLS">SNLS</option>
+              <option value="FUSING">FUSING</option>
+              <option value="SNCS">SNCS</option>
+              <option value="SNEC">SNEC</option>
+              <option value="DNCS">DNCS</option>
+              <option value="DNLS">DNLS</option>
+              <option value="3T O/L">3T O/L</option>
+              <option value="4T O/L">4T O/L</option>
+              <option value="5T O/L">5T O/L</option>
+              <option value="4T F/L">4T F/L</option>
+              <option value="BARTACK">BARTACK</option>
+              <option value="BUTTON HOLE">BUTTON HOLE</option>
+              <option value="BUTTON STITCH">BUTTON STITCH</option>
+              <option value="APW">APW</option>
+              <option value="BLIND STITCH">BLIND STITCH</option>
+              <option value="KEY HOLE">KEY HOLE</option>
+              <option value="KANSAI">KANSAI</option>
+              <option value="HELPER">HELPER</option>
+              <option value="I-TABLE">I-TABLE</option>
+              <option value="CHECKER">CHECKER</option>
+            </select>
+          </label>
+          <label>Line / Workshop
+            <input id="ob-qws-line" type="text" value="LINE_01" />
+          </label>
+        </div>
+        <label class="ob-shared-toggle" style="margin-top:8px;">
+          <input id="ob-qws-shared" type="checkbox" />
+          <span>Shared / Multi-Line Machine (available across multiple lines)</span>
+        </label>
+      </div>
+      <div class="ob-modal-foot">
+        <button type="button" id="ob-qws-cancel" class="ob-btn secondary">Cancel</button>
+        <button type="submit" class="ob-btn primary">Save W/S to DB &amp; Assign</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Quick Add Master Operation Modal (saves straight to PostgreSQL /api/v1/ob-master-library) -->
+  <dialog id="ob-quick-master-op-dialog" class="ob-modal no-print">
+    <form id="ob-quick-master-op-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3>+ Add New Operation (Saved to Master Library DB)</h3>
+        <button type="button" id="ob-qmop-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <div class="ob-modal-grid">
+          <label>Op ID / Code *
+            <input id="ob-qmop-code" type="text" required placeholder="e.g. PF-010 or FUSE-WB" />
+          </label>
+          <label>Section
+            <input id="ob-qmop-sec" type="text" value="Prep &amp; Fusing" />
+          </label>
+          <label style="grid-column:span 2;">Operation Description *
+            <input id="ob-qmop-name" type="text" required placeholder="e.g. Fuse waistband interlining &amp; press crease" />
+          </label>
+          <label>Machine Type
+            <select id="ob-qmop-mc">
+              <option value="SNLS">SNLS</option>
+              <option value="FUSING">FUSING</option>
+              <option value="SNCS">SNCS</option>
+              <option value="DNLS">DNLS</option>
+              <option value="3T O/L">3T O/L</option>
+              <option value="4T O/L">4T O/L</option>
+              <option value="5T O/L">5T O/L</option>
+              <option value="BARTACK">BARTACK</option>
+              <option value="APW">APW</option>
+              <option value="HELPER">HELPER</option>
+              <option value="I-TABLE">I-TABLE</option>
+              <option value="CHECKER">CHECKER</option>
+            </select>
+          </label>
+          <label>Standard SAM (min) *
+            <input id="ob-qmop-sam" type="number" min="0" step="0.01" value="0.50" required />
+          </label>
+        </div>
+      </div>
+      <div class="ob-modal-foot">
+        <button type="button" id="ob-qmop-cancel" class="ob-btn secondary">Cancel</button>
+        <button type="submit" class="ob-btn primary">Save Operation to DB &amp; Select</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dynamic RFID Reader Service Pool Modal -->
+  <dialog id="ob-readers-dialog" class="ob-modal no-print">
+    <div class="ob-modal-head">
+      <h3>Dynamic RFID Reader Service Pool &amp; Wired Modes</h3>
+      <button type="button" id="ob-rdr-close" class="ob-mini-btn">×</button>
+    </div>
+    <div class="ob-modal-body">
+      <p style="margin:0 0 10px;font-size:12px;color:#475569;">
+        Toggle any reader <strong>In Service</strong> or <strong>Out of Service</strong>. OB Reader IDs update dynamically as readers go in and out of service, and OB checkboxes wire scan modes directly to each reader.
+      </p>
+      <div id="ob-rdr-list" class="ob-qc-list" style="max-height:290px;">Loading readers…</div>
+      <form id="ob-rdr-add-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0;">
+        <label style="font-size:11px;font-weight:700;">New Reader ID
+          <input id="ob-rdr-new-id" type="text" required placeholder="e.g. NFC-13 or UHF-13" style="width:130px;padding:5px 7px;border:1px solid #cbd5e1;border-radius:5px;" />
+        </label>
+        <label style="font-size:11px;font-weight:700;">Band
+          <select id="ob-rdr-new-type" style="padding:5px 7px;border:1px solid #cbd5e1;border-radius:5px;">
+            <option value="NFC">NFC</option>
+            <option value="UHF">UHF</option>
+          </select>
+        </label>
+        <button type="submit" class="ob-btn primary" style="min-height:30px;padding:4px 10px;">+ Register Reader</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Operator Allocation Worksheet Modal (shows available-only operators, live target/balance reconciliation & sub-row split) -->
+  <dialog id="ob-op-alloc-dialog" class="ob-modal ob-modal-wide no-print">
+    <form id="ob-op-alloc-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3 id="ob-oa-title">Operator Allocation Worksheet</h3>
+        <button type="button" id="ob-oa-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <div id="ob-oa-summary" class="ob-alloc-banner"></div>
+        <div class="ob-alloc-toolbar">
+          <input id="ob-oa-search" type="search" placeholder="Filter available operators by ID, name, or skill…" style="flex:1;min-width:220px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;" />
+          <button type="button" id="ob-oa-add-new-btn" class="ob-btn secondary ob-btn-sm">+ Add New Operator (DB)</button>
+        </div>
+        <div class="ob-alloc-table-wrap">
+          <table class="ob-sum-table">
+            <thead>
+              <tr>
+                <th style="width:36px;">Pick</th>
+                <th>Operator ID &amp; Name</th>
+                <th>Skills &amp; Role</th>
+                <th class="ob-num">Eff. %</th>
+                <th class="ob-num">Avail. Cap.</th>
+                <th class="ob-num">Can Cover (Pcs/day)</th>
+              </tr>
+            </thead>
+            <tbody id="ob-oa-tbody"></tbody>
+          </table>
+        </div>
+        <div id="ob-oa-balance-bar" class="ob-alloc-balance"></div>
+      </div>
+      <div class="ob-modal-foot">
+        <button type="button" id="ob-oa-cancel" class="ob-btn secondary">Cancel</button>
+        <button type="submit" class="ob-btn primary">Apply &amp; Split Sub-Rows</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Workstation / Machine Allocation Worksheet Modal (available-only machines, 1:1 or shared reconciliation & sub-row split) -->
+  <dialog id="ob-ws-alloc-dialog" class="ob-modal ob-modal-wide no-print">
+    <form id="ob-ws-alloc-form" method="dialog">
+      <div class="ob-modal-head">
+        <h3 id="ob-wa-title">Workstation / Machine Allocation Worksheet</h3>
+        <button type="button" id="ob-wa-close" class="ob-mini-btn">×</button>
+      </div>
+      <div class="ob-modal-body">
+        <div id="ob-wa-summary" class="ob-alloc-banner"></div>
+        <div class="ob-alloc-toolbar">
+          <input id="ob-wa-search" type="search" placeholder="Filter available machines by W/S ID, type, or line…" style="flex:1;min-width:220px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;" />
+          <button type="button" id="ob-wa-add-new-btn" class="ob-btn secondary ob-btn-sm">+ Add New W/S (DB)</button>
+        </div>
+        <div class="ob-alloc-table-wrap">
+          <table class="ob-sum-table">
+            <thead>
+              <tr>
+                <th style="width:36px;">Pick</th>
+                <th>W/S &amp; Machine ID</th>
+                <th>Workstation Description</th>
+                <th>Mode (1:1 / Shared)</th>
+                <th class="ob-num">Mc. Eff. %</th>
+                <th class="ob-num">Avail. Cap.</th>
+              </tr>
+            </thead>
+            <tbody id="ob-wa-tbody"></tbody>
+          </table>
+        </div>
+        <div id="ob-wa-balance-bar" class="ob-alloc-balance"></div>
+      </div>
+      <div class="ob-modal-foot">
+        <button type="button" id="ob-wa-cancel" class="ob-btn secondary">Cancel</button>
+        <button type="submit" class="ob-btn primary">Apply Machine Allocation</button>
       </div>
     </form>
   </dialog>

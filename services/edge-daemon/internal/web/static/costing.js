@@ -26,11 +26,41 @@
     document.querySelectorAll('#stage-pills .stage-pill').forEach(p => p.classList.toggle('active', p.dataset.stage === stage));
   }
 
+  function updateCostingContextAndDock(isSaved) {
+    const style = ($('style-id')?.value || '').trim();
+    const po = ($('po-ref')?.value || '').trim();
+    const buyer = ($('buyer-id')?.value || '').trim();
+    const obId = ($('ob-id')?.value || '').trim();
+    const qty = ($('out-qty')?.textContent || '').trim();
+    const ctxOrder = $('ctx-order-summary');
+    const ctxOb = $('ctx-ob-summary');
+    if (ctxOrder) {
+      const parts = [style && `Style ${style}`, po && `PO ${po}`, buyer && `Buyer ${buyer}`, qty && qty !== '—' && `${qty} pcs`].filter(Boolean);
+      ctxOrder.textContent = parts.length ? parts.join(' · ') : 'Select or load a Buyer Order (Mod 02) to begin';
+    }
+    if (ctxOb) {
+      const samSum = Array.from($('ob-body')?.querySelectorAll('tr') || []).reduce((a, tr) => a + (Number(tr.querySelectorAll('input')[3]?.value) || 0), 0);
+      ctxOb.textContent = obId ? `${obId} (${samSum.toFixed(2)} SAM)` : (samSum > 0 ? `Draft OB (${samSum.toFixed(2)} SAM)` : 'Not yet synced');
+    }
+    const dot = $('costing-wip-dot');
+    const txt = $('costing-wip-text');
+    if (dot) dot.className = 'costing-wip-dot' + (state.stale && !isSaved ? ' dirty' : '');
+    if (txt) {
+      txt.textContent = (state.stale && !isSaved)
+        ? 'Unsaved changes — click Save WIP'
+        : (state.quoteId ? `Saved Quote (${style || state.quoteId.slice(0, 8)})` : 'All changes saved');
+    }
+  }
+
+  $('btn-float-save-wip')?.addEventListener('click', () => { $('btn-save-draft')?.click(); });
+  $('btn-float-preview')?.addEventListener('click', () => { $('btn-run-preview')?.click(); });
+
   function markStale() {
     state.stale = true;
     $('preview-card').classList.add('preview-stale');
     $('stale-banner').textContent = 'Stale – recompute preview before Submit';
     $('btn-submit').disabled = true;
+    updateCostingContextAndDock(false);
   }
 
   document.addEventListener('input', e => {

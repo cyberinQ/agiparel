@@ -11,10 +11,19 @@
     .costing-shell { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; padding: 16px; max-width: 1460px; margin: 0 auto; }
     @media (max-width: 980px) { .costing-shell { grid-template-columns: 1fr; } }
     .panel-card { background: #fff; border: 1px solid #d7dee8; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
-    .stage-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; justify-content: space-between; background: #fff; border: 1px solid #d7dee8; border-radius: 10px; padding: 12px 16px; }
+    .stage-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; justify-content: space-between; background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%); color: #f8fafc; border: 1px solid #0f172a; border-radius: 10px; padding: 10px 14px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16); }
+    .stage-bar strong { color: #f8fafc; }
     .stage-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-    .stage-pill { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
-    .stage-pill.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+    .stage-pill { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #334155; color: #e2e8f0; border: 1px solid #475569; }
+    .stage-pill.active { background: #38bdf8; color: #0f172a; border-color: #38bdf8; font-weight: 800; }
+    .costing-context-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; margin-bottom: 12px; background: linear-gradient(90deg, #e0f2fe 0%, #f0f9ff 65%, #f0fdf4 100%); border: 1.5px solid #38bdf8; border-radius: 10px; font-size: 12px; color: #0c4a6e; }
+    .costing-context-strip strong { color: #0f172a; }
+    .costing-floating-save-dock { position: fixed; bottom: 16px; right: 18px; z-index: 950; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 12px; background: rgba(15, 23, 42, 0.94); color: #f8fafc; border: 1px solid #334155; border-radius: 999px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.30); backdrop-filter: blur(8px); }
+    .costing-wip-dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex-shrink: 0; }
+    .costing-wip-dot.dirty { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28); }
+    .costing-wip-text { font-size: 11.5px; font-weight: 600; color: #e2e8f0; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .costing-floating-save-dock button { border-radius: 999px; padding: 6px 14px; font-size: 12px; font-weight: 800; }
+    body[data-ag-phase="buyer"] { padding-bottom: 76px; }
     .preview-sticky { position: sticky; top: 14px; }
     .preview-stale { opacity: 0.62; border-color: #d97706; }
     .verdict-chip { display: inline-block; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; }
@@ -86,10 +95,10 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
     <div class="stage-bar">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <strong>Costing &amp; Buyer Quote</strong>
-        <a id="nav-costing-back-mod02" href="/buyer-review" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;text-decoration:none;">← Tech Pack (Mod 02)</a>
-        <a id="nav-costing-po-mod02" href="/buyer-review?mode=po" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;text-decoration:none;">Buyer PO Arrived →</a>
-        <a id="nav-costing-ob" href="/operation-bulletin" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;text-decoration:none;">Operations Bulletin →</a>
-        <a href="/stores" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#0f766e;text-decoration:none;">Store &amp; Vendor Orders (Mod 03) →</a>
+        <a id="nav-costing-back-mod02" href="/buyer-review" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;text-decoration:none;">← Tech Pack (Mod 02)</a>
+        <a id="nav-costing-po-mod02" href="/buyer-review?mode=po" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;text-decoration:none;">Buyer PO (Mod 02)</a>
+        <a id="nav-costing-ob" href="/operation-bulletin" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #0284c7;background:#0284c7;color:#ffffff;text-decoration:none;">Operations Bulletin →</a>
+        <a href="/stores" style="font-size:12px;font-weight:700;padding:4px 9px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f766e;text-decoration:none;">Store &amp; Vendor Orders (Mod 03) →</a>
       </div>
       <div class="stage-pills" id="stage-pills">
         <span class="stage-pill active" data-stage="S1">S1 · Saved Quotes</span>
@@ -98,6 +107,10 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
         <span class="stage-pill" data-stage="S4">S4 · Owner Approval</span>
         <span class="stage-pill" data-stage="S5">S5 · Lock Confirmed Order</span>
       </div>
+    </div>
+    <div id="costing-context-strip" class="costing-context-strip s1-hide">
+      <div><strong>Active Order:</strong> <span id="ctx-order-summary">Select or load a Buyer Order (Mod 02) to begin</span></div>
+      <div><strong>OB Link:</strong> <span id="ctx-ob-summary">Not yet synced</span></div>
     </div>
   </div>
 
@@ -221,7 +234,7 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
           </div>
           <div id="ob-bulletin-banner" style="margin:8px 0 6px;font-size:12px;color:#475569;"></div>
           <table>
-            <thead><tr><th>Op ID</th><th>Seq</th><th>Machine Type</th><th>Skill Grade</th><th>SAM (min)</th><th>Critical?</th><th>Remove</th></tr></thead>
+            <thead><tr><th>Op ID</th><th>Seq</th><th>Machine Type</th><th>Op. Eff. Grade</th><th>SAM (min)</th><th>Critical?</th><th>Remove</th></tr></thead>
             <tbody id="ob-body">
               <tr><td><input value="OP-10" /></td><td><input type="number" value="10" /></td><td><input value="SINGLE_NEEDLE_LOCKSTITCH" /></td><td><select><option value="A" selected>A</option><option value="B">B</option><option value="C">C</option></select></td><td><input type="number" step="0.01" value="0.60" /></td><td><input type="checkbox" /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
               <tr><td><input value="OP-20" /></td><td><input type="number" value="20" /></td><td><input value="OVERLOCK_4_THREAD" /></td><td><select><option value="A" selected>A</option><option value="B">B</option><option value="C">C</option></select></td><td><input type="number" step="0.01" value="0.85" /></td><td><input type="checkbox" checked /></td><td><button type="button" class="danger rm-row">×</button></td></tr>
@@ -407,6 +420,15 @@ body[data-stage="S5"] .s2-header-form{display:none!important}
       </div>
     </aside>
   </div>
+
+  <!-- Floating Save WIP Dock (consistent across Mod 02, OB & Costing) -->
+  <div id="costing-floating-save-dock" class="costing-floating-save-dock s1-hide" role="region" aria-label="Save costing work in progress">
+    <span id="costing-wip-dot" class="costing-wip-dot" aria-hidden="true"></span>
+    <span id="costing-wip-text" class="costing-wip-text">All changes saved</span>
+    <button id="btn-float-save-wip" type="button" style="background:#1d4ed8;border-color:#1d4ed8;color:#fff;">Save WIP</button>
+    <button id="btn-float-preview" type="button" class="secondary" style="background:#1e293b;color:#f1f5f9;border-color:#475569;">Check Line Load</button>
+  </div>
+
   <script src="/static/costing.js"></script>
 </body>
 </html>

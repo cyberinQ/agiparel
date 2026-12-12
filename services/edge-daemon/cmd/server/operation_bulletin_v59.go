@@ -151,8 +151,10 @@ type operationBulletinOp struct {
 	IsBottleneck          bool     `json:"is_bottleneck,omitempty"`
 	TrackBundleAlone      bool     `json:"track_bundle_alone,omitempty"`
 	TrackBundleWithBundle bool     `json:"track_bundle_with_bundle,omitempty"`
+	TrackBundleToSingle   bool     `json:"track_bundle_to_single,omitempty"`
 	TrackSinglePc         bool     `json:"track_single_pc,omitempty"`
 	TrackValidate         bool     `json:"track_validate,omitempty"`
+	ValidatorInstruction  string   `json:"validator_instruction,omitempty"`
 	QCScopeOps            string   `json:"qc_scope_ops,omitempty"`
 	QCHowToCheck          string   `json:"qc_how_to_check,omitempty"`
 	QCEscalateTo          string   `json:"qc_escalate_to,omitempty"`
@@ -236,30 +238,34 @@ type operationBulletinSummary struct {
 }
 
 type operationBulletinRecord struct {
-	ID                  string                   `json:"id,omitempty"`
-	StyleCode           string                   `json:"style_code"`
-	PONumber            string                   `json:"po_number"`
-	VersionNo           int                      `json:"version_no"`
-	Status              string                   `json:"status"`
-	Buyer               string                   `json:"buyer"`
-	RefNo               string                   `json:"ref_no"`
-	SizeRange           string                   `json:"size_range"`
-	Description         string                   `json:"description"`
-	Fabric              string                   `json:"fabric"`
-	ShiftMinutes        int                      `json:"shift_minutes"`
-	TargetEfficiencyPct float64                  `json:"target_efficiency_pct"`
-	PlannedTargetPerDay int                      `json:"planned_target_per_day"`
-	Operations          []operationBulletinOp    `json:"operations"`
-	Summary             operationBulletinSummary `json:"summary"`
-	PreparedBy          string                   `json:"prepared_by,omitempty"`
-	ReviewedBy          string                   `json:"reviewed_by,omitempty"`
-	ReviewedAt          *time.Time               `json:"reviewed_at,omitempty"`
-	ApprovedBy          string                   `json:"approved_by,omitempty"`
-	ApprovedAt          *time.Time               `json:"approved_at,omitempty"`
-	ApprovalNote        string                   `json:"approval_note,omitempty"`
-	ApprovalDigest      string                   `json:"approval_digest,omitempty"`
-	CreatedAt           *time.Time               `json:"created_at,omitempty"`
-	UpdatedAt           *time.Time               `json:"updated_at,omitempty"`
+	ID                     string                   `json:"id,omitempty"`
+	StyleCode              string                   `json:"style_code"`
+	PONumber               string                   `json:"po_number"`
+	VersionNo              int                      `json:"version_no"`
+	Status                 string                   `json:"status"`
+	Buyer                  string                   `json:"buyer"`
+	RefNo                  string                   `json:"ref_no"`
+	SizeRange              string                   `json:"size_range"`
+	Description            string                   `json:"description"`
+	Fabric                 string                   `json:"fabric"`
+	ShiftMinutes           int                      `json:"shift_minutes"`
+	TargetEfficiencyPct    float64                  `json:"target_efficiency_pct"`
+	PlannedTargetPerDay    int                      `json:"planned_target_per_day"`
+	OrderQty               int                      `json:"order_qty,omitempty"`
+	ValidFrom              *time.Time               `json:"valid_from,omitempty"`
+	ValidTo                *time.Time               `json:"valid_to,omitempty"`
+	AllowedDurationMinutes int                      `json:"allowed_duration_minutes,omitempty"`
+	Operations             []operationBulletinOp    `json:"operations"`
+	Summary                operationBulletinSummary `json:"summary"`
+	PreparedBy             string                   `json:"prepared_by,omitempty"`
+	ReviewedBy             string                   `json:"reviewed_by,omitempty"`
+	ReviewedAt             *time.Time               `json:"reviewed_at,omitempty"`
+	ApprovedBy             string                   `json:"approved_by,omitempty"`
+	ApprovedAt             *time.Time               `json:"approved_at,omitempty"`
+	ApprovalNote           string                   `json:"approval_note,omitempty"`
+	ApprovalDigest         string                   `json:"approval_digest,omitempty"`
+	CreatedAt              *time.Time               `json:"created_at,omitempty"`
+	UpdatedAt              *time.Time               `json:"updated_at,omitempty"`
 }
 
 type operationBulletinVersionMeta struct {
@@ -295,6 +301,9 @@ type operationBulletinSaveRequest struct {
 	ShiftMinutes        int                      `json:"shift_minutes"`
 	TargetEfficiencyPct float64                  `json:"target_efficiency_pct"`
 	PlannedTargetPerDay int                      `json:"planned_target_per_day"`
+	OrderQty            int                      `json:"order_qty,omitempty"`
+	ValidFrom           string                   `json:"valid_from,omitempty"`
+	ValidTo             string                   `json:"valid_to,omitempty"`
 	Operations          []operationBulletinOp    `json:"operations"`
 	MaterialLines       []obMaterialLockInputV62 `json:"material_lines,omitempty"`
 	WindowFrom          string                   `json:"window_from,omitempty"`
@@ -687,6 +696,14 @@ func computeOperationBulletin(
 		op.QCScopeOps = strings.TrimSpace(op.QCScopeOps)
 		op.QCHowToCheck = strings.TrimSpace(op.QCHowToCheck)
 		op.QCEscalateTo = strings.TrimSpace(op.QCEscalateTo)
+		op.ValidatorInstruction = strings.TrimSpace(op.ValidatorInstruction)
+		if op.TrackValidate && op.ValidatorInstruction == "" {
+			if op.QCHowToCheck != "" {
+				op.ValidatorInstruction = op.QCHowToCheck
+			} else {
+				op.ValidatorInstruction = "Validator must manually inspect and validate " + op.Description + " in the operations line."
+			}
+		}
 		op.Notes = strings.TrimSpace(op.Notes)
 		op.IsBottleneck = false
 
@@ -1574,12 +1591,45 @@ func loadOwnedMachinesRoster(ctx context.Context, tx *sql.Tx, tenant string) map
 	return owned
 }
 
+func parseOBValidityTimeV67(raw string) *time.Time {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	layouts := []string{
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			u := t.UTC()
+			return &u
+		}
+	}
+	return nil
+}
+
+func computeOBAllowedDurationMinutesV67(from, to *time.Time) int {
+	if from == nil || to == nil || !to.After(*from) {
+		return 0
+	}
+	mins := int(math.Round(to.Sub(*from).Minutes()))
+	if mins < 0 {
+		return 0
+	}
+	return mins
+}
+
 func scanOperationBulletinRow(row interface {
 	Scan(dest ...any) error
 }) (operationBulletinRecord, error) {
 	var rec operationBulletinRecord
 	var opsRaw, sumRaw []byte
-	var revAt, appAt sql.NullTime
+	var revAt, appAt, validFrom, validTo sql.NullTime
 	var createdAt, updatedAt time.Time
 	err := row.Scan(
 		&rec.ID, &rec.StyleCode, &rec.PONumber, &rec.VersionNo, &rec.Status,
@@ -1589,6 +1639,7 @@ func scanOperationBulletinRow(row interface {
 		&rec.PreparedBy, &rec.ReviewedBy, &revAt,
 		&rec.ApprovedBy, &appAt, &rec.ApprovalNote, &rec.ApprovalDigest,
 		&createdAt, &updatedAt,
+		&validFrom, &validTo, &rec.AllowedDurationMinutes, &rec.OrderQty,
 	)
 	if err != nil {
 		return rec, err
@@ -1600,6 +1651,17 @@ func scanOperationBulletinRow(row interface {
 	if appAt.Valid {
 		t := appAt.Time
 		rec.ApprovedAt = &t
+	}
+	if validFrom.Valid {
+		t := validFrom.Time
+		rec.ValidFrom = &t
+	}
+	if validTo.Valid {
+		t := validTo.Time
+		rec.ValidTo = &t
+	}
+	if rec.AllowedDurationMinutes <= 0 && rec.ValidFrom != nil && rec.ValidTo != nil {
+		rec.AllowedDurationMinutes = computeOBAllowedDurationMinutesV67(rec.ValidFrom, rec.ValidTo)
 	}
 	rec.CreatedAt = &createdAt
 	rec.UpdatedAt = &updatedAt
@@ -1643,7 +1705,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				       operations, summary,
 				       prepared_by, reviewed_by, reviewed_at,
 				       approved_by, approved_at, approval_note, approval_digest,
-				       created_at, updated_at
+				       created_at, updated_at,
+				       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 				FROM operation_bulletins_v59
 				WHERE tenant_id=$1 AND id=$2::uuid`, tenant, idParam))
 			if errors.Is(qErr, sql.ErrNoRows) {
@@ -1686,7 +1749,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 					       operations, summary,
 					       prepared_by, reviewed_by, reviewed_at,
 					       approved_by, approved_at, approval_note, approval_digest,
-					       created_at, updated_at
+					       created_at, updated_at,
+					       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 					FROM operation_bulletins_v59
 					WHERE tenant_id=$1 AND UPPER(style_code)=$2 AND (po_number=$3 OR po_number='')
 					ORDER BY (CASE WHEN po_number=$3 THEN 0 ELSE 1 END) ASC, version_no DESC
@@ -1699,7 +1763,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 					       operations, summary,
 					       prepared_by, reviewed_by, reviewed_at,
 					       approved_by, approved_at, approval_note, approval_digest,
-					       created_at, updated_at
+					       created_at, updated_at,
+					       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 					FROM operation_bulletins_v59
 					WHERE tenant_id=$1 AND UPPER(style_code)=$2
 					ORDER BY version_no DESC, updated_at DESC
@@ -1806,7 +1871,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			       operations, summary,
 			       prepared_by, reviewed_by, reviewed_at,
 			       approved_by, approved_at, approval_note, approval_digest,
-			       created_at, updated_at
+			       created_at, updated_at,
+			       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 			FROM operation_bulletins_v59
 			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.ID))
 		if qErr != nil {
@@ -1831,13 +1897,15 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				tenant_id, style_code, po_number, version_no, status,
 				buyer, ref_no, size_range, description, fabric,
 				shift_minutes, target_efficiency_pct, planned_target_per_day,
-				operations, summary, prepared_by
-			) VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15)
+				operations, summary, prepared_by,
+				valid_from, valid_to, allowed_duration_minutes, order_qty
+			) VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19)
 			RETURNING id::text`,
 			tenant, orig.StyleCode, orig.PONumber, maxVer+1,
 			orig.Buyer, orig.RefNo, orig.SizeRange, orig.Description, orig.Fabric,
 			orig.ShiftMinutes, orig.TargetEfficiencyPct, orig.PlannedTargetPerDay,
-			string(opsJSON), string(sumJSON), actor).Scan(&newID); err != nil {
+			string(opsJSON), string(sumJSON), actor,
+			orig.ValidFrom, orig.ValidTo, orig.AllowedDurationMinutes, orig.OrderQty).Scan(&newID); err != nil {
 			http.Error(w, "Failed to create revised bulletin version", http.StatusServiceUnavailable)
 			return
 		}
@@ -1848,7 +1916,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			       operations, summary,
 			       prepared_by, reviewed_by, reviewed_at,
 			       approved_by, approved_at, approval_note, approval_digest,
-			       created_at, updated_at
+			       created_at, updated_at,
+			       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 			FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, newID))
 		versions := listOBVersions(ctx, tx, tenant, created.StyleCode, created.PONumber)
 		if err = tx.Commit(); err != nil {
@@ -1940,6 +2009,14 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		nextStatus = "APPROVED"
 	}
 
+	validFrom := parseOBValidityTimeV67(req.ValidFrom)
+	validTo := parseOBValidityTimeV67(req.ValidTo)
+	allowedDurMin := computeOBAllowedDurationMinutesV67(validFrom, validTo)
+	orderQty := req.OrderQty
+	if orderQty < 0 {
+		orderQty = 0
+	}
+
 	if targetID == "" {
 		var maxVer int
 		if err = tx.QueryRowContext(ctx, `
@@ -1955,14 +2032,17 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				tenant_id, style_code, po_number, version_no, status,
 				buyer, ref_no, size_range, description, fabric,
 				shift_minutes, target_efficiency_pct, planned_target_per_day,
-				operations, summary, prepared_by, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,$16,clock_timestamp())
+				operations, summary, prepared_by,
+				valid_from, valid_to, allowed_duration_minutes, order_qty,
+				updated_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,$16,$17,$18,$19,$20,clock_timestamp())
 			RETURNING id::text`,
 			tenant, styleCode, poNumber, targetVer, nextStatus,
 			strings.TrimSpace(req.Buyer), strings.TrimSpace(req.RefNo), strings.TrimSpace(req.SizeRange),
 			strings.TrimSpace(req.Description), strings.TrimSpace(req.Fabric),
 			req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay,
-			string(opsJSON), string(sumJSON), actor).Scan(&targetID); err != nil {
+			string(opsJSON), string(sumJSON), actor,
+			validFrom, validTo, allowedDurMin, orderQty).Scan(&targetID); err != nil {
 			http.Error(w, "Failed to save operation bulletin", http.StatusServiceUnavailable)
 			return
 		}
@@ -1973,13 +2053,18 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			    buyer=$4, ref_no=$5, size_range=$6, description=$7, fabric=$8,
 			    shift_minutes=$9, target_efficiency_pct=$10, planned_target_per_day=$11,
 			    operations=$12::jsonb, summary=$13::jsonb,
+			    valid_from=COALESCE($14, valid_from),
+			    valid_to=COALESCE($15, valid_to),
+			    allowed_duration_minutes=CASE WHEN $16 > 0 THEN $16 ELSE allowed_duration_minutes END,
+			    order_qty=CASE WHEN $17 > 0 THEN $17 ELSE order_qty END,
 			    updated_at=clock_timestamp()
 			WHERE tenant_id=$1 AND id=$2::uuid`,
 			tenant, targetID, nextStatus,
 			strings.TrimSpace(req.Buyer), strings.TrimSpace(req.RefNo), strings.TrimSpace(req.SizeRange),
 			strings.TrimSpace(req.Description), strings.TrimSpace(req.Fabric),
 			req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay,
-			string(opsJSON), string(sumJSON)); err != nil {
+			string(opsJSON), string(sumJSON),
+			validFrom, validTo, allowedDurMin, orderQty); err != nil {
 			http.Error(w, "Failed to update operation bulletin", http.StatusServiceUnavailable)
 			return
 		}
@@ -2033,7 +2118,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		       operations, summary,
 		       prepared_by, reviewed_by, reviewed_at,
 		       approved_by, approved_at, approval_note, approval_digest,
-		       created_at, updated_at
+		       created_at, updated_at,
+		       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 		FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, targetID))
 	if qErr != nil {
 		http.Error(w, "Failed to reload saved bulletin", http.StatusServiceUnavailable)
@@ -2044,6 +2130,8 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	}
 	// Real-time two-tier OB locking: DRAFT/MANAGER_REVIEWED -> SOFT_LOCK; APPROVED -> HARD_LOCK
 	_ = syncOBLocksForBulletinV62(ctx, tx, tenant, saved, req.WindowFrom, req.WindowTo, req.MaterialLines, actor)
+	// Wire each OB row's Reader ID + RFID scan mode checkboxes directly to public.rfid_readers_v67
+	syncOBReadersV67(ctx, tx, tenant, saved.ID, saved.Operations)
 	versions := listOBVersions(ctx, tx, tenant, saved.StyleCode, saved.PONumber)
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
