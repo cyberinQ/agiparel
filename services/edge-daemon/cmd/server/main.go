@@ -1229,12 +1229,17 @@ func (s *EdgeServer) handleAgieConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ConfirmRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
 		return
 	}
 	if req.ConfirmationPIN == "" || req.ConfirmedBy == "" {
 		http.Error(w, "ERR_UNCONFIRMED: Human approval signature required before code/schema updates", http.StatusBadRequest)
+		return
+	}
+	managerPIN := strings.TrimSpace(os.Getenv("MANAGER_PIN"))
+	if managerPIN == "" || !sameSecret(managerPIN, req.ConfirmationPIN) {
+		http.Error(w, "ERR_INVALID_MANAGER_PIN: Manager PIN not configured or invalid", http.StatusForbidden)
 		return
 	}
 	if len(req.CandidateConfig.Lines) == 0 {
@@ -1328,7 +1333,12 @@ func (s *EdgeServer) handleGetIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, "SET LOCAL app.current_tenant_id = 'TENANT_DEFAULT'"); err != nil {
+	tenantID, tErr := intakeTenant()
+	if tErr != nil || tenantID == "" {
+		http.Error(w, "Tenant identity unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "SELECT set_config('app.current_tenant_id', $1, true)", tenantID); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to set tenant context: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -1563,8 +1573,13 @@ func (s *EdgeServer) handleResolveIssue(w http.ResponseWriter, r *http.Request) 
 		IssueID string `json:"issue_id"`
 		Action  string `json:"action"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.IssueID) == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || strings.TrimSpace(req.IssueID) == "" {
 		http.Error(w, "Invalid issue resolution payload", http.StatusBadRequest)
+		return
+	}
+	tenantID, tErr := intakeTenant()
+	if tErr != nil || tenantID == "" {
+		http.Error(w, "Tenant identity unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -1575,13 +1590,6 @@ func (s *EdgeServer) handleResolveIssue(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-
-	s.cfgMu.Lock()
-	tenantID, _ := s.activeConfig["tenant_id"].(string)
-	s.cfgMu.Unlock()
-	if tenantID == "" {
-		tenantID = "TENANT_DEFAULT"
-	}
 	if _, err := tx.ExecContext(ctx, "SELECT set_config('app.current_tenant_id', $1, true)", tenantID); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

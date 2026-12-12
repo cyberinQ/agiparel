@@ -168,7 +168,7 @@ func configuredOperatorGate(next http.Handler) http.Handler {
 	// providing no identity assurance. Never exempt generic /api paths.
 	secureIngress := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/", "/demo", "/demo/cutting", "/demo-assets/cutter.css", "/demo-assets/cutter-model.js", "/demo-assets/cutter.js", "/about", "/login", "/register", "/demo-assets/portal.css", "/demo-assets/portal.js":
+		case "/", "/healthz", "/demo", "/demo/cutting", "/demo-assets/cutter.css", "/demo-assets/cutter-model.js", "/demo-assets/cutter.js", "/about", "/login", "/register", "/demo-assets/portal.css", "/demo-assets/portal.js":
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				next.ServeHTTP(w, r)
 				return

@@ -49,6 +49,7 @@
         if (!r.ok) {
           const msg = await r.text().catch(() => '');
           if (msg) setStatus(`Server sync note (${r.status}): ${msg}`, true);
+          syncFromServer();
           return;
         }
         const out = await r.json().catch(() => null);

@@ -1577,6 +1577,14 @@ func (s *EdgeServer) handleStoresPurchaseOrdersV62(w http.ResponseWriter, r *htt
 			http.Error(w, "Failed to create received lot: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		if tMode == "RFID_TAGGED" && strings.TrimSpace(req.RFIDEPC) != "" {
+			syncLotRFIDTagV62(ctx, tx, tenant, inventoryLotV62{
+				LotCode: lotCode, SKUCode: po.SKUCode, SupplierPONo: po.SupplierPONo,
+				ShadeBand: strings.TrimSpace(req.ShadeBand), RemainingQty: roundTo3(recQty), UOM: po.UOM,
+				OwnershipType: po.OwnershipType, QCStatus: "ACCEPTED", TrackingMode: tMode,
+				RFIDEPC: strings.ToUpper(strings.TrimSpace(req.RFIDEPC)),
+			}, req.ItemCategory, "", actor)
+		}
 		evHash := appendInventoryLedgerEventV62(ctx, tx, tenant, "PO_RECEIVED_INTO_STORE", po.SKUCode, lotCode, "", "", po.SupplierPONo,
 			recQty, po.UOM, po.OwnershipType, tMode, req.RFIDEPC, actor,
 			fmt.Sprintf("Received %.2f %s from %s (%s)", recQty, po.UOM, po.SupplierName, po.SupplierPONo),
@@ -1782,14 +1790,16 @@ func (s *EdgeServer) handleStoresLocksV62(w http.ResponseWriter, r *http.Request
 			err = tx.QueryRowContext(ctx, `
 				SELECT lot_code, remaining_qty::double precision, ownership_type, tracking_mode, rfid_epc
 				FROM inventory_lots_v62
-				WHERE tenant_id=$1 AND lot_code=$2 AND sku_code=$3 AND qc_status IN ('ACCEPTED','CONDITIONAL_PASS')`,
+				WHERE tenant_id=$1 AND lot_code=$2 AND sku_code=$3 AND qc_status IN ('ACCEPTED','CONDITIONAL_PASS')
+				FOR UPDATE`,
 				tenant, lotCode, sku).Scan(&chosenLot, &remQty, &ownership, &trackMode, &epc)
 		} else {
 			err = tx.QueryRowContext(ctx, `
 				SELECT lot_code, remaining_qty::double precision, ownership_type, tracking_mode, rfid_epc
 				FROM inventory_lots_v62
 				WHERE tenant_id=$1 AND sku_code=$2 AND qc_status IN ('ACCEPTED','CONDITIONAL_PASS') AND remaining_qty >= $3
-				ORDER BY created_at ASC LIMIT 1`,
+				ORDER BY created_at ASC LIMIT 1
+				FOR UPDATE`,
 				tenant, sku, req.IssueQty).Scan(&chosenLot, &remQty, &ownership, &trackMode, &epc)
 		}
 		if err != nil {
@@ -1808,17 +1818,29 @@ func (s *EdgeServer) handleStoresLocksV62(w http.ResponseWriter, r *http.Request
 		if newRem > 0 && minRem > 0 && newRem < minRem {
 			nextQC = "SCRAP"
 		}
-		_, _ = tx.ExecContext(ctx, `
+		if _, err = tx.ExecContext(ctx, `
 			UPDATE inventory_lots_v62
 			SET remaining_qty=$3, is_remnant=$4, qc_status=CASE WHEN $5='SCRAP' THEN 'SCRAP' ELSE qc_status END,
 			    updated_by=$6, updated_at=clock_timestamp()
 			WHERE tenant_id=$1 AND lot_code=$2`,
-			tenant, chosenLot, newRem, isRem, nextQC, actor)
-		_, _ = tx.ExecContext(ctx, `
+			tenant, chosenLot, newRem, isRem, nextQC, actor); err != nil {
+			http.Error(w, "Failed to deduct store lot quantity", http.StatusServiceUnavailable)
+			return
+		}
+		if _, err = tx.ExecContext(ctx, `
 			UPDATE ob_resource_locks_v62
 			SET issued_qty=issued_qty+$4, updated_by=$5, updated_at=clock_timestamp()
 			WHERE tenant_id=$1 AND bulletin_id=$2 AND resource_type='MATERIAL' AND resource_key=$3`,
-			tenant, req.BulletinID, sku, roundTo3(req.IssueQty), actor)
+			tenant, req.BulletinID, sku, roundTo3(req.IssueQty), actor); err != nil {
+			http.Error(w, "Failed to update OB lock issued quantity", http.StatusServiceUnavailable)
+			return
+		}
+		if epc != "" && (newRem <= 0 || nextQC == "SCRAP") {
+			syncLotRFIDTagV62(ctx, tx, tenant, inventoryLotV62{
+				LotCode: chosenLot, SKUCode: sku, RemainingQty: newRem, UOM: uom,
+				OwnershipType: ownership, QCStatus: nextQC, TrackingMode: trackMode, RFIDEPC: epc,
+			}, "", epc, actor)
+		}
 
 		evHash := appendInventoryLedgerEventV62(ctx, tx, tenant, "ISSUE_TO_FLOOR", sku, chosenLot, req.BulletinID, styleCode, poNum,
 			-req.IssueQty, uom, ownership, trackMode, epc, actor,
@@ -1864,11 +1886,11 @@ func (s *EdgeServer) handleStoresLocksV62(w http.ResponseWriter, r *http.Request
 			http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 			return
 		}
-		tier := "SOFT_LOCK"
-		if strings.EqualFold(rec.Status, "APPROVED") {
-			tier = "HARD_LOCK"
+		if !strings.EqualFold(rec.Status, "APPROVED") {
+			docJSON(w, http.StatusOK, map[string]any{"status": "UNLOCKED_DRAFT", "lock_tier": "NONE", "bulletin_id": rec.ID})
+			return
 		}
-		docJSON(w, http.StatusOK, map[string]any{"status": "SYNCED", "lock_tier": tier, "bulletin_id": rec.ID})
+		docJSON(w, http.StatusOK, map[string]any{"status": "SYNCED", "lock_tier": "HARD_LOCK", "bulletin_id": rec.ID})
 	}
 }
 
