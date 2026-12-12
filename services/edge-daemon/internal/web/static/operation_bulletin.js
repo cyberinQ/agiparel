@@ -900,6 +900,9 @@
       if (count > 1) {
         sub._sub_index = i + 1;
         sub._sub_total = count;
+        if (opsArr.length > 1) {
+          sub.is_shared_decoupled = false;
+        }
       }
       out.push(sub);
     }
