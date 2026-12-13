@@ -42,63 +42,113 @@
         </div>
       </div>
 
-      <!-- HERO PRIORITY STRIP: OB Validity Window & Dynamic RFID Readers (Always Top & Prominent) -->
-      <section class="ob-validity-bar ob-validity-hero" aria-label="OB validity window and duration">
-        <div class="ob-validity-fields">
-          <label class="ob-validity-field">
-            <span>OB Valid From</span>
-            <input id="inp-valid-from" type="datetime-local" />
-            <span id="pr-valid-from" class="ob-print-val"></span>
-          </label>
-          <span class="ob-validity-arrow">→</span>
-          <label class="ob-validity-field">
-            <span>OB Valid To</span>
-            <input id="inp-valid-to" type="datetime-local" />
-            <span id="pr-valid-to" class="ob-print-val"></span>
-          </label>
-          <div class="ob-validity-total">
-            <span class="ob-validity-total-lbl">Total Duration Allowed in OB</span>
-            <strong id="ob-validity-duration" class="ob-validity-dur">—</strong>
+      <!-- UNIFIED OB PLANNING, SCHEDULE & LIFECYCLE HEADER (Single Source of Truth) -->
+      <section id="ob-unified-header" class="ob-validity-bar ob-validity-hero" aria-label="Unified Operation Bulletin Header" style="flex-direction:column;align-items:stretch;gap:8px;">
+        <!-- Row 1: Identity, Factory/Line/Product Type & Dynamic RFID Readers -->
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;justify-content:space-between;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+            <label class="ob-validity-field">
+              <span>Bulletin ID</span>
+              <input id="v70-bul-code" type="text" readonly placeholder="BUL-YYYY-NNNN" style="width:128px;background:#f8fafc;font-weight:700;" />
+            </label>
+            <label class="ob-validity-field">
+              <span>Factory</span>
+              <select id="v70-factory-sel" style="min-width:130px;"></select>
+            </label>
+            <label class="ob-validity-field">
+              <span>Primary Line</span>
+              <select id="v70-line-sel" style="min-width:130px;"></select>
+            </label>
+            <label class="ob-validity-field">
+              <span>Product Type</span>
+              <select id="v70-ptype-sel" style="min-width:130px;"></select>
+            </label>
+          </div>
+          <div class="ob-validity-readers">
+            <span id="ob-readers-pill" class="ob-readers-pill">RFID Readers: loading…</span>
+            <button type="button" id="btn-manage-readers" class="ob-btn secondary ob-btn-sm" title="Toggle RFID readers IN SERVICE / OUT OF SERVICE and inspect wired scan modes">Manage Readers</button>
           </div>
         </div>
-        <div class="ob-validity-readers">
-          <span id="ob-readers-pill" class="ob-readers-pill">RFID Readers: loading…</span>
-          <button type="button" id="btn-manage-readers" class="ob-btn secondary ob-btn-sm" title="Toggle RFID readers IN SERVICE / OUT OF SERVICE and inspect wired scan modes">Manage Readers</button>
-        </div>
-      </section>
 
-      <!-- Collapsed Secondary Controls & Advisories (zero visual noise by default) -->
-      <div class="ob-drawers-row ob-drawers-3">
-        <details id="ob-tools-drawer" class="ob-drawer">
-          <summary><span>⚙ Shift, Balance &amp; Tools</span><span class="ob-drawer-chip">Shift · Auto-Balance · RFID · QC · CSV</span></summary>
-          <div class="ob-drawer-body">
-            <div class="ob-toolbar-row ob-toolbar-ops" style="border-top:0;padding-top:0;">
-              <label class="ob-ctrl ob-ctrl-xs">
-                <span>Shift (min)</span>
-                <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
-              </label>
-              <label class="ob-ctrl ob-ctrl-xs">
-                <span>Line Eff. (%)</span>
-                <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
-              </label>
-              <label class="ob-ctrl ob-ctrl-xs">
-                <span>Target/Day</span>
-                <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="0 = Auto-calculated from bottleneck" />
-              </label>
-              <div class="ob-btn-group">
-                <button type="button" id="btn-auto-balance" class="ob-btn accent" title="Balance operators &amp; machines across operations and fix line bottlenecks">⚡ Auto-Balance</button>
-                <button type="button" id="btn-auto-rfid" class="ob-btn secondary" title="Auto-assign NFC/UHF RFID readers and scan steps">Auto-RFID</button>
-                <button type="button" id="btn-qc-workbench" class="ob-btn secondary" title="Manual in-line QC check, defect-to-operator attribution &amp; supervisor escalation">✓ QC Check &amp; Escalate</button>
-                <button type="button" id="btn-export-csv" class="ob-btn secondary">Export CSV</button>
-              </div>
+        <!-- Row 2: Quantities, Shift, Efficiency & Targets -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:8px;padding-top:6px;border-top:1px solid #e2e8f0;">
+          <label class="ob-validity-field">
+            <span>Order Qty</span>
+            <input id="inp-order-qty" type="number" min="0" step="100" placeholder="16800" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Cut Allow %</span>
+            <input id="v70-hdr-cut-allow" type="number" min="0" max="50" step="0.1" value="2.0" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Planned Cut Qty</span>
+            <input id="v70-hdr-cut-qty" type="number" readonly style="background:#f8fafc;font-weight:700;" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Shift (min)</span>
+            <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Line Eff. (%)</span>
+            <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Target / Day</span>
+            <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="0 = Auto-calculated from bottleneck" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Target / Hr</span>
+            <input id="v70-hdr-tgt-hr" type="text" readonly style="background:#f8fafc;font-weight:700;" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Start-up Hrs</span>
+            <input id="v70-hdr-startup" type="number" min="0" step="0.5" value="2" />
+          </label>
+          <label class="ob-validity-field">
+            <span>Planned Hrs</span>
+            <input id="v70-hdr-total-hrs" type="text" readonly style="background:#f8fafc;font-weight:700;" />
+          </label>
+        </div>
+
+        <!-- Row 3: Schedule Window, Holidays & Delivery Date -->
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;justify-content:space-between;padding-top:6px;border-top:1px solid #e2e8f0;">
+          <div class="ob-validity-fields" style="flex-wrap:wrap;">
+            <label class="ob-validity-field">
+              <span>Line Start / Valid From</span>
+              <input id="inp-valid-from" type="datetime-local" />
+              <span id="pr-valid-from" class="ob-print-val"></span>
+            </label>
+            <button type="button" id="v70-btn-next-slot" class="ob-btn secondary ob-btn-sm" title="Set start time to the line's next free calendar slot">Next Free Slot</button>
+            <span class="ob-validity-arrow">→</span>
+            <label class="ob-validity-field">
+              <span>Planned End / Valid To</span>
+              <input id="inp-valid-to" type="datetime-local" />
+              <span id="pr-valid-to" class="ob-print-val"></span>
+            </label>
+            <div class="ob-validity-total">
+              <span class="ob-validity-total-lbl">Window Duration</span>
+              <strong id="ob-validity-duration" class="ob-validity-dur">—</strong>
             </div>
-            <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>
+            <label class="ob-validity-field">
+              <span>Delivery Date</span>
+              <input id="v70-hdr-delivery" type="datetime-local" />
+            </label>
           </div>
-        </details>
+          <div class="ob-btn-group" style="flex-wrap:wrap;">
+            <button type="button" id="v70-btn-pull-holidays" class="ob-btn secondary ob-btn-sm">Pull Holidays</button>
+            <button type="button" id="btn-auto-balance" class="ob-btn accent ob-btn-sm" title="Balance operators &amp; machines across operations">⚡ Auto-Balance</button>
+            <button type="button" id="btn-auto-rfid" class="ob-btn secondary ob-btn-sm" title="Auto-assign NFC/UHF RFID readers">Auto-RFID</button>
+            <button type="button" id="btn-qc-workbench" class="ob-btn secondary ob-btn-sm" title="In-line QC check &amp; escalation">✓ QC Check</button>
+            <button type="button" id="btn-export-csv" class="ob-btn secondary ob-btn-sm">Export CSV</button>
+          </div>
+        </div>
+        <div id="v70-hdr-status" style="font-size:12px;"></div>
+        <div id="ob-status-banner" class="ob-status" role="status" aria-live="polite"></div>
 
-        <details id="ob-balancer-drawer" class="ob-drawer">
-          <summary><span>⚙ Line Balance &amp; Delivery Planner</span><span id="ob-balancer-chip" class="ob-drawer-chip">Goal · Qty · Days · Lines</span></summary>
-          <div id="ob-balancer-bar" class="ob-balancer-bar">
+        <!-- Collapsed Secondary Planner & Locks (keeps all legacy controls accessible without visual noise) -->
+        <details id="ob-advanced-drawer" class="ob-drawer" style="margin-top:2px;">
+          <summary><span>⚙ Advanced Balance Rules, Floor Locks &amp; Buyer Draft Import</span><span id="ob-balancer-chip" class="ob-drawer-chip">Goal · Clubbing · RFID Pool · Locks</span></summary>
+          <div class="ob-drawer-body">
             <div class="ob-balancer-controls">
               <label class="ob-mini-ctrl">
                 <span>Line Balance Goal</span>
@@ -109,10 +159,6 @@
                 </select>
               </label>
               <label class="ob-mini-ctrl">
-                <span>Order Qty</span>
-                <input id="inp-order-qty" type="number" min="0" step="100" placeholder="e.g. 16800" />
-              </label>
-              <label class="ob-mini-ctrl">
                 <span>Avail. Days</span>
                 <input id="inp-avail-days" type="number" min="1" max="365" step="1" placeholder="e.g. 25" />
               </label>
@@ -120,26 +166,16 @@
                 <span>Lines</span>
                 <input id="inp-line-count" type="number" min="1" max="20" step="1" value="1" />
               </label>
-              <label class="ob-mini-ctrl ob-mini-xs ob-ceo-only">
-                <span>CPM ($)</span>
-                <input id="inp-minute-cost" type="number" min="0" step="0.01" placeholder="0.08" />
-              </label>
-              <label class="ob-mini-ctrl ob-mini-xs ob-ceo-only">
-                <span>FOB ($)</span>
-                <input id="inp-fob-price" type="number" min="0" step="0.10" placeholder="6.90" />
-              </label>
               <label class="ob-inline-check">
                 <input id="chk-enable-clubbing" type="checkbox" checked />
                 <span>Club compatible ops</span>
               </label>
+              <label class="ob-inline-check">
+                <input id="chk-active-machines" type="checkbox" />
+                <span>Active machine types only</span>
+              </label>
             </div>
             <div id="ob-feasibility-summary" class="ob-feasibility-summary">Enter Order Qty &amp; Available Days to check learning-curve ramp schedule and recommended lines.</div>
-          </div>
-        </details>
-
-        <details id="ob-floor-drawer" class="ob-drawer">
-          <summary><span>⚙ Floor Schedule, Locks &amp; Notes</span><span id="ob-lock-summary" class="ob-drawer-chip">Store &amp; RFID Locks</span></summary>
-          <div class="ob-drawer-body">
             <div id="ob-approval-bar" class="ob-approval-input" hidden>
               <label>
                 <span>Review / Approval Note:</span>
@@ -167,15 +203,11 @@
                 <a id="link-ob-rfid-pool" href="/rfid-tags" class="ob-mini-link">RFID Pool ↗</a>
                 <a href="/stores" class="ob-mini-link">Stores Locks ↗</a>
                 <button type="button" id="btn-import-ch02" class="ob-mini-btn">Import Buyer Order Draft</button>
-                <label class="ob-inline-check" style="margin-left:6px;">
-                  <input id="chk-active-machines" type="checkbox" />
-                  <span>Active machine types only</span>
-                </label>
               </div>
             </div>
           </div>
         </details>
-      </div>
+      </section>
 
       <!-- Compact Collapsible Advisories Pill (never dominates the top of the OB) -->
       <details id="ob-advisories-bar" class="ob-advisories-bar ob-advisories-compact no-print" hidden>
@@ -243,7 +275,7 @@
       </section>
 
       <!-- Section-Grouped Operations Breakdown Table -->
-      <details id="ob-v69-plan-drawer" class="ob-drawer" style="margin:10px 0;">
+      <details id="ob-v69-plan-drawer" class="ob-drawer" hidden style="margin:10px 0;">
         <summary style="cursor:pointer;font-weight:600;font-size:13px;">
           Schedule, Line Calendar &amp; Change Diff (OB Guidelines)
         </summary>
@@ -460,10 +492,15 @@
     <span id="ob-wip-sync-dot" class="ob-wip-dot" aria-hidden="true"></span>
     <span id="ob-wip-sync-text" class="ob-wip-text">All changes saved</span>
     <button id="btn-sync-latest-wip" type="button" class="ob-btn secondary ob-btn-sm" title="Reload latest saved WIP from shared database">↻ Sync Latest</button>
-    <button type="button" id="btn-save-draft" class="ob-btn primary ob-save-hero" title="Save work-in-progress to shared database so any user can resume from here">Save WIP</button>
-    <button type="button" id="btn-mgr-review" class="ob-btn secondary ob-btn-sm">Manager Reviewed</button>
+    <button type="button" id="btn-save-draft" class="ob-btn primary ob-save-hero" title="Save work-in-progress to shared database">Save Draft</button>
+    <button type="button" class="ob-btn primary ob-btn-sm" data-v70-lifecycle="submit">Submit Bulletin</button>
+    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="propose_change">Propose Change</button>
+    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="withdraw">Withdraw</button>
+    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="cancel">Cancel</button>
+    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="complete">Mark Complete</button>
+    <button type="button" id="btn-mgr-review" class="ob-btn secondary ob-btn-sm" hidden>Manager Reviewed</button>
     <button type="button" id="btn-approve" class="ob-btn approve ob-btn-sm" hidden>Approve (CEO)</button>
-    <button type="button" id="btn-publish-floor" class="ob-btn floor ob-btn-sm" disabled title="Send this bulletin's stations, operators, and targets to the sewing floor">Publish to Floor</button>
+    <button type="button" id="btn-publish-floor" class="ob-btn floor ob-btn-sm" hidden disabled>Publish to Floor</button>
   </div>
 
   <div id="ob-toast" class="ob-toast no-print" role="status" aria-live="polite" hidden></div>

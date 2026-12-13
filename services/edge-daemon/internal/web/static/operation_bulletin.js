@@ -1150,7 +1150,12 @@
     if (!isoStr) return '';
     const d = new Date(isoStr);
     if (Number.isNaN(d.getTime())) return String(isoStr);
-    return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
   }
 
   function escHtml(v) {
@@ -1726,7 +1731,7 @@
               const best = Number(lib.best_sam_achieved) || 0;
               const avg = Number(lib.average_sam) || 0;
               const plan = best > 0 ? best : des;
-              o.textContent = `${lib.op_code} · ${lib.op_name} [SAM ${plan.toFixed(2)} | D:${des.toFixed(2)} B:${best > 0 ? best.toFixed(2) : '—'} A:${avg > 0 ? avg.toFixed(2) : '—'}]`;
+              o.textContent = `${lib.op_code} · ${lib.op_name}`;
               if (curCode && lib.op_code.toUpperCase() === curCode.toUpperCase()) {
                 o.selected = true;
                 curCodeIncluded = true;
@@ -1814,7 +1819,13 @@
             bn.textContent = 'BOTTLENECK';
             descTd.appendChild(bn);
           }
-          if (typeof op.balance_pct === 'number' && op.balance_color) {
+          const isCheckerOp = String(op.machine_type || '').toUpperCase() === 'CHECKER' || Number(op.sam) === 0;
+          if (isCheckerOp) {
+            const qcChip = document.createElement('span');
+            qcChip.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#e0f2fe;color:#075985;';
+            qcChip.textContent = 'QC Gate · Manual Tap';
+            descTd.appendChild(qcChip);
+          } else if (typeof op.balance_pct === 'number' && op.balance_color) {
             const bp = document.createElement('span');
             const bg = op.balance_color === 'GREEN' ? '#dcfce7' : (op.balance_color === 'AMBER' ? '#fef3c7' : '#fee2e2');
             const fg = op.balance_color === 'GREEN' ? '#166534' : (op.balance_color === 'AMBER' ? '#92400e' : '#991b1b');
@@ -1946,7 +1957,7 @@
               if (rr.reader_id === curRdr) { o.selected = true; rIncluded = true; }
               rSel.appendChild(o);
             }
-            if (!rIncluded && curRdr) {
+            if (!rIncluded && curRdr && (!isRdrOOS || locked)) {
               const o = document.createElement('option');
               o.value = curRdr;
               o.textContent = isRdrOOS ? `${curRdr} [OUT OF SERVICE]` : curRdr;
@@ -2092,8 +2103,8 @@
       <td class="col-rfid"></td>
       <td class="col-mc"></td>
       <td class="col-rfid"></td>
-      <td class="ob-num">${Math.round(totalOpAlloc * 100)}%</td>
-      <td class="col-rfid" colspan="5"></td>
+      <td class="ob-num">${totalOpAlloc.toFixed(1)} Ops</td>
+      <td class="col-rfid col-trk" colspan="5"></td>
       <td class="col-act no-print"></td>
     `;
     tfoot.appendChild(ftr);

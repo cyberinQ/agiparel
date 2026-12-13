@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 var obSeededTenantsV70 sync.Map
@@ -29,7 +30,52 @@ func execWithSavepointV70(ctx context.Context, tx *sql.Tx, spName, ddl string, a
 
 // ensureOBSchemaAndSeedV70 ensures starter factory FAC-01, 5-role users, lines,
 // product types, sections, 24 machine types, IE settings, and fault types exist for tenant.
+var obSchemaDDLCheckedV70 atomic.Bool
+
+func ensureOBCoreDDLOnceV70(ctx context.Context, tx *sql.Tx) {
+	if obSchemaDDLCheckedV70.Load() {
+		return
+	}
+	_ = execWithSavepointV70(ctx, tx, "sp_ob_widen_status_v70", `
+		DO $$
+		DECLARE r RECORD;
+		BEGIN
+			FOR r IN
+				SELECT conname
+				FROM pg_constraint
+				WHERE conrelid = 'public.operation_bulletins_v59'::regclass
+				  AND contype = 'c'
+				  AND pg_get_constraintdef(oid) ILIKE '%status%'
+			LOOP
+				EXECUTE format('ALTER TABLE public.operation_bulletins_v59 DROP CONSTRAINT IF EXISTS %I', r.conname);
+			END LOOP;
+		END $$;
+		ALTER TABLE public.operation_bulletins_v59
+			ADD CONSTRAINT operation_bulletins_v59_status_check
+			CHECK (status IN (
+				'DRAFT','SUBMITTED','MANAGER_REVIEWED','RETURNED',
+				'APPROVED','IN_PRODUCTION','CHANGE_FOR_APPROVAL',
+				'COMPLETED','CANCELLED','WITHDRAWN'
+			));
+		ALTER TABLE public.operation_bulletins_v59
+			ADD COLUMN IF NOT EXISTS bulletin_code TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS factory_id TEXT NOT NULL DEFAULT 'FAC-01',
+			ADD COLUMN IF NOT EXISTS line_id TEXT NOT NULL DEFAULT 'LINE-01',
+			ADD COLUMN IF NOT EXISTS product_type TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS proposed_by TEXT NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS proposed_at TIMESTAMPTZ,
+			ADD COLUMN IF NOT EXISTS parent_approved_id UUID,
+			ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMPTZ,
+			ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ,
+			ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+	`)
+	obSchemaDDLCheckedV70.Store(true)
+}
+
 func ensureOBSchemaAndSeedV70(ctx context.Context, tx *sql.Tx, tenant string) {
+	if tx != nil {
+		ensureOBCoreDDLOnceV70(ctx, tx)
+	}
 	tenant = strings.TrimSpace(tenant)
 	if tenant == "" || tx == nil {
 		return

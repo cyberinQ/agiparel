@@ -86,8 +86,7 @@
       </summary>
       <div style="margin-top:10px;">
         <div id="v70-tabs" style="display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;padding-bottom:8px;margin-bottom:10px;">
-          <button type="button" class="ob-btn primary" data-v70-tab="header">${esc(t('ob.tab.header', 'Header & Lifecycle'))}</button>
-          <button type="button" class="ob-btn secondary" data-v70-tab="list">${esc(t('ob.tab.list', 'Bulletin List'))}</button>
+          <button type="button" class="ob-btn primary" data-v70-tab="list">${esc(t('ob.tab.list', 'Bulletin List'))}</button>
           <button type="button" class="ob-btn secondary" data-v70-tab="masters">${esc(t('ob.tab.masters', 'Master Data (13)'))}</button>
           <button type="button" class="ob-btn secondary" data-v70-tab="inbox">${esc(t('ob.tab.inbox', 'PM Inbox & Diff'))}</button>
           <button type="button" class="ob-btn secondary" data-v70-tab="calendar">${esc(t('ob.tab.calendar', '24h Line Calendar'))}</button>
@@ -96,37 +95,8 @@
           <button type="button" class="ob-btn secondary" data-v70-tab="admin">${esc(t('ob.tab.admin', 'Users & Audit Trail'))}</button>
         </div>
 
-        <!-- TAB 1: Unified PRD Header & 7-State Lifecycle -->
-        <div data-v70-pane="header">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;font-size:12px;">
-            <label>Bulletin ID<input id="v70-bul-code" type="text" readonly placeholder="BUL-YYYY-NNNN" style="width:100%;background:#f8fafc;"></label>
-            <label>Factory<select id="v70-factory-sel" style="width:100%;"></select></label>
-            <label>Primary Line<select id="v70-line-sel" style="width:100%;"></select></label>
-            <label>Product Type<select id="v70-ptype-sel" style="width:100%;"></select></label>
-            <label>Order Qty (pcs)<input id="v70-hdr-order-qty" type="number" min="1" value="1000" style="width:100%;"></label>
-            <label>Cutting Allow %<input id="v70-hdr-cut-allow" type="number" step="0.1" value="2.0" style="width:100%;"></label>
-            <label>Planned Cut Qty<input id="v70-hdr-cut-qty" type="number" readonly style="width:100%;background:#f8fafc;font-weight:600;"></label>
-            <label>Target / Day<input id="v70-hdr-tgt-day" type="number" min="1" value="500" style="width:100%;"></label>
-            <label>Target / Hr<input id="v70-hdr-tgt-hr" type="text" readonly style="width:100%;background:#f8fafc;font-weight:600;"></label>
-            <label>Start-up Hrs<input id="v70-hdr-startup" type="number" step="0.5" value="2" style="width:100%;"></label>
-            <label>Working Hrs / Day<input id="v70-hdr-work-hrs" type="text" readonly value="8.0" style="width:100%;background:#f8fafc;"></label>
-            <label>Total Planned Hrs<input id="v70-hdr-total-hrs" type="text" readonly style="width:100%;background:#f8fafc;font-weight:600;"></label>
-            <label>Delivery Date<input id="v70-hdr-delivery" type="datetime-local" style="width:100%;"></label>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0;">
-            <button type="button" class="ob-btn secondary" id="v70-btn-pull-holidays">Pull Factory Holidays</button>
-            <button type="button" class="ob-btn secondary" id="v70-btn-next-slot">Default Start to Line's Next Free Slot</button>
-            <button type="button" class="ob-btn primary" data-v70-lifecycle="submit">${esc(t('ob.action.submit', 'Submit Bulletin'))}</button>
-            <button type="button" class="ob-btn secondary" data-v70-lifecycle="propose_change">${esc(t('ob.action.propose_change', 'Propose Change'))}</button>
-            <button type="button" class="ob-btn secondary" data-v70-lifecycle="withdraw">${esc(t('ob.action.withdraw', 'Withdraw'))}</button>
-            <button type="button" class="ob-btn secondary" data-v70-lifecycle="cancel">${esc(t('ob.action.cancel', 'Cancel Bulletin'))}</button>
-            <button type="button" class="ob-btn secondary" data-v70-lifecycle="complete">${esc(t('ob.action.complete', 'Mark Complete'))}</button>
-            <span id="v70-hdr-status" style="font-size:12px;"></span>
-          </div>
-        </div>
-
         <!-- TAB 2: Screen 2 - Bulletin List with Status, Line & Date Filters -->
-        <div data-v70-pane="list" hidden>
+        <div data-v70-pane="list">
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;font-size:12px;">
             <select id="v70-list-status">
               <option value="">All Statuses</option>
@@ -292,25 +262,24 @@
   }
 
   function recalcUnifiedHeader() {
-    const oq = Math.max(0, Number($('v70-hdr-order-qty')?.value) || 0);
+    const oq = Math.max(0, Number($('inp-order-qty')?.value) || 0);
     const allow = Math.max(0, Number($('v70-hdr-cut-allow')?.value) || 0);
     const cutQty = Math.ceil(oq * (1 + allow / 100));
-    const tgtDay = Math.max(1, Number($('v70-hdr-tgt-day')?.value) || 500);
-    const workHrs = Math.max(0.5, Number($('v70-hdr-work-hrs')?.value) || 8.0);
-    const startup = Math.max(0, Number($('v70-hdr-startup')?.value) || 0);
+    const shiftMin = Math.max(60, Number($('inp-shift-min')?.value) || 480);
+    const workHrs = shiftMin / 60.0;
+    const rawTgt = Number($('inp-planned-target')?.value) || 0;
+    const tgtDay = rawTgt > 0 ? rawTgt : 500;
     const tgtHr = (tgtDay / workHrs).toFixed(1);
+    const startup = Math.max(0, Number($('v70-hdr-startup')?.value) || 0);
     const totalHrs = cutQty > 0 ? Math.ceil((cutQty / tgtDay) * workHrs + startup) : 0;
 
     if ($('v70-hdr-cut-qty')) $('v70-hdr-cut-qty').value = String(cutQty);
     if ($('v70-hdr-tgt-hr')) $('v70-hdr-tgt-hr').value = tgtHr;
     if ($('v70-hdr-total-hrs')) $('v70-hdr-total-hrs').value = String(totalHrs);
-
-    if ($('inp-order-qty')) $('inp-order-qty').value = String(oq);
-    if ($('inp-planned-target')) $('inp-planned-target').value = String(tgtDay);
   }
 
   function bindHeaderAndLifecycle() {
-    ['v70-hdr-order-qty', 'v70-hdr-cut-allow', 'v70-hdr-tgt-day', 'v70-hdr-startup'].forEach((id) => {
+    ['inp-order-qty', 'v70-hdr-cut-allow', 'inp-planned-target', 'inp-shift-min', 'v70-hdr-startup'].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener('input', recalcUnifiedHeader);
     });
@@ -369,8 +338,8 @@
               factory_id: $('v70-factory-sel')?.value || sessionState.factory_id || 'FAC-01',
               line_id: $('v70-line-sel')?.value || 'LINE-01',
               product_type: $('v70-ptype-sel')?.value || '',
-              order_qty: Number($('v70-hdr-order-qty')?.value) || doc.order_qty || 0,
-              planned_target_per_day: Number($('v70-hdr-tgt-day')?.value) || doc.planned_target_per_day || 0,
+              order_qty: Number($('inp-order-qty')?.value) || doc.order_qty || 0,
+              planned_target_per_day: Number($('inp-planned-target')?.value) || doc.planned_target_per_day || 0,
               action,
               review_comment: comment,
             }),
@@ -525,6 +494,7 @@
           $('v70-master-json').value = '';
           await loadMasterKind();
           await hydrateDropdownMasters();
+    void loadBulletinList();
         } catch (err) {
           alert(err.message);
         }
@@ -924,9 +894,25 @@
     if ($('v70-bul-code')) $('v70-bul-code').value = d.bulletin_code || (d.id ? 'BUL-' + String(d.id).slice(0, 8).toUpperCase() : '');
     if (d.factory_id && $('v70-factory-sel')) $('v70-factory-sel').value = d.factory_id;
     if (d.line_id && $('v70-line-sel')) $('v70-line-sel').value = d.line_id;
-    if (d.product_type && $('v70-ptype-sel')) $('v70-ptype-sel').value = d.product_type;
-    if (Number(d.order_qty) > 0 && $('v70-hdr-order-qty')) $('v70-hdr-order-qty').value = String(d.order_qty);
-    if (Number(d.planned_target_per_day) > 0 && $('v70-hdr-tgt-day')) $('v70-hdr-tgt-day').value = String(d.planned_target_per_day);
+    const pSel = $('v70-ptype-sel');
+    if (pSel) {
+      let pt = String(d.product_type || '').trim().toUpperCase();
+      if (!pt) {
+        const desc = String(d.description || '').toUpperCase();
+        if (desc.includes('PANT') || desc.includes('TROUSER') || desc.includes('JEAN')) pt = 'PANT';
+        else if (desc.includes('JACKET') || desc.includes('COAT')) pt = 'JACKET';
+        else if (desc.includes('SHIRT') || desc.includes('POLO')) pt = 'SHIRT';
+      }
+      if (pt) {
+        if (!Array.from(pSel.options).some((o) => o.value.toUpperCase() === pt)) {
+          const opt = document.createElement('option');
+          opt.value = pt;
+          opt.textContent = pt;
+          pSel.appendChild(opt);
+        }
+        pSel.value = pt;
+      }
+    }
     recalcUnifiedHeader();
     enforceCapableMachinesAndUniqueReaders();
   });
