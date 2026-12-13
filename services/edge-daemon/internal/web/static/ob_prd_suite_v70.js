@@ -291,17 +291,20 @@
       const opts = Array.from(pSel.options);
       if (!pt) {
         if (desc.includes('DENIM') || desc.includes('JEAN')) {
-          const m = opts.find((o) => o.value.toUpperCase().includes('DENIM') || o.value.toUpperCase().includes('JEAN'));
-          pt = m ? m.value : 'DENIM';
-        } else if (desc.includes('TWILL') || desc.includes('CHINO') || desc.includes('PANT') || desc.includes('TROUSER')) {
-          const m = opts.find((o) => /TROUSER|CHINO|PANT/i.test(o.value + ' ' + o.textContent) && !/DENIM/i.test(o.value));
-          pt = m ? m.value : 'TROUSER_TWILL';
+          const m = opts.find((o) => o.value.toUpperCase().includes('DENIM'));
+          pt = m ? m.value : 'DENIM_5POCKET';
+        } else if (desc.includes('TWILL') || desc.includes('CHINO') || desc.includes('PANT') || desc.includes('TROUSER') || desc.includes('SLIM FF')) {
+          const m = opts.find((o) => o.value.toUpperCase() === 'TROUSER_TAILORED') || opts.find((o) => /TROUSER|CHINO|PANT/i.test(o.value));
+          pt = m ? m.value : 'TROUSER_TAILORED';
         } else if (desc.includes('JACKET') || desc.includes('COAT')) {
-          const m = opts.find((o) => /JACKET|COAT/i.test(o.value + ' ' + o.textContent));
-          pt = m ? m.value : 'JACKET';
+          const m = opts.find((o) => o.value.toUpperCase().includes('JACKET'));
+          pt = m ? m.value : 'OUTERWEAR_JACKET';
         } else if (desc.includes('SHIRT') || desc.includes('POLO')) {
-          const m = opts.find((o) => /SHIRT|POLO/i.test(o.value + ' ' + o.textContent));
-          pt = m ? m.value : 'SHIRT';
+          const m = opts.find((o) => o.value.toUpperCase().includes('SHIRT'));
+          pt = m ? m.value : 'WOVEN_SHIRT';
+        } else if (desc.includes('DRESS') || desc.includes('SKIRT')) {
+          const m = opts.find((o) => o.value.toUpperCase().includes('DRESS'));
+          pt = m ? m.value : 'DRESS_SKIRT';
         }
       }
       if (pt) {
