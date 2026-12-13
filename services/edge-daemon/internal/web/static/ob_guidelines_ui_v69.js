@@ -616,4 +616,130 @@
       window.location.href = '/api/v1/operation-bulletin/export-xlsx?id=' + encodeURIComponent(id);
     });
   }
+
+  // Batch 9: Multi-Line Sub-Plan Splitter & PostgreSQL v69-meta persistence
+  let v69LinePlans = [];
+
+  function renderLinePlans() {
+    const listEl = $('v69-line-plans-list');
+    const totEl = $('v69-line-plans-totals');
+    if (!listEl || !totEl) return;
+    if (!v69LinePlans.length) {
+      listEl.innerHTML = '<span style="font-size:11px;color:#64748b;">Single-line mode. Click "+ Add Line" to split cut quantity across multiple lines.</span>';
+      totEl.textContent = '';
+      return;
+    }
+    listEl.innerHTML = v69LinePlans.map((lp, idx) => `
+      <div style="display:grid;grid-template-columns:110px 110px 110px 160px auto;gap:6px;align-items:center;font-size:12px;">
+        <input type="text" data-lp-field="line_id" data-lp-idx="${idx}" value="${lp.line_id || ''}" placeholder="LINE-01" style="padding:3px 6px;">
+        <input type="number" data-lp-field="planned_cut_qty" data-lp-idx="${idx}" value="${lp.planned_cut_qty || 0}" placeholder="Cut Qty" style="padding:3px 6px;">
+        <input type="number" data-lp-field="target_per_day" data-lp-idx="${idx}" value="${lp.target_per_day || 1200}" placeholder="Target/Day" style="padding:3px 6px;">
+        <input type="datetime-local" data-lp-field="start_dt" data-lp-idx="${idx}" value="${lp.start_dt || ''}" style="padding:3px 6px;">
+        <button type="button" class="ob-btn secondary" data-lp-del="${idx}" style="padding:2px 6px;font-size:11px;">Remove</button>
+      </div>`).join('');
+
+    listEl.querySelectorAll('[data-lp-field]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const i = Number(inp.getAttribute('data-lp-idx'));
+        const f = inp.getAttribute('data-lp-field');
+        if (!v69LinePlans[i]) return;
+        v69LinePlans[i][f] = (f === 'planned_cut_qty' || f === 'target_per_day') ? (Number(inp.value) || 0) : inp.value.trim();
+        renderLinePlans();
+      });
+    });
+    listEl.querySelectorAll('[data-lp-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        v69LinePlans.splice(Number(btn.getAttribute('data-lp-del')), 1);
+        renderLinePlans();
+      });
+    });
+
+    const totalCut = v69LinePlans.reduce((a, x) => a + (Number(x.planned_cut_qty) || 0), 0);
+    const totalDay = v69LinePlans.reduce((a, x) => a + (Number(x.target_per_day) || 0), 0);
+    totEl.innerHTML = `<strong>Roll-up Totals:</strong> ${v69LinePlans.length} line(s) · Total Split Cut Qty: <strong>${totalCut.toLocaleString()} pcs</strong> · Combined Target/Day: <strong>${totalDay.toLocaleString()} pcs/day</strong>`;
+  }
+
+  const addLpBtn = $('v69-add-line-plan');
+  if (addLpBtn) {
+    addLpBtn.addEventListener('click', () => {
+      const nextNum = v69LinePlans.length + 1;
+      const defaultCut = Math.ceil((Number($('v69-order-qty')?.value) || 0) * (1 + (Number($('v69-cut-allow')?.value) || 0) / 100));
+      v69LinePlans.push({
+        line_id: `LINE-0${nextNum}`,
+        planned_cut_qty: v69LinePlans.length === 0 ? defaultCut : 0,
+        target_per_day: Number($('v69-target-day')?.value) || 1200,
+        start_dt: $('v69-start-dt')?.value || '',
+      });
+      renderLinePlans();
+    });
+  }
+
+  const saveMetaBtn = $('v69-save-meta');
+  if (saveMetaBtn) {
+    saveMetaBtn.addEventListener('click', async () => {
+      const doc = window.__agiparelOBDoc || {};
+      const id = String(doc.id || $('v69-clash-bul')?.value || '').trim();
+      if (!id) {
+        alert('Save the Operation Bulletin first before saving Calendar & Line Plans.');
+        return;
+      }
+      const calPlan = {
+        line_id: $('v69-line-id')?.value || 'LINE-01',
+        order_qty: Number($('v69-order-qty')?.value) || 0,
+        cutting_allowance_pct: Number($('v69-cut-allow')?.value) || 0,
+        target_per_day: Number($('v69-target-day')?.value) || 0,
+        startup_hours: Number($('v69-startup-hrs')?.value) || 0,
+        shift_start: $('v69-shift-start')?.value || '09:00',
+        shift_end: $('v69-shift-end')?.value || '17:30',
+        start_dt: $('v69-start-dt')?.value || '',
+      };
+      try {
+        const res = await fetch('/api/v1/operation-bulletin/v69-meta', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bulletin_id: id, calendar_plan: calPlan, line_plans: v69LinePlans }),
+        });
+        if (!res.ok) {
+          alert(await res.text());
+          return;
+        }
+        if ($('v69-plan-out')) {
+          $('v69-plan-out').innerHTML = badge('Calendar & Multi-Line Plans saved to PostgreSQL.', 'ok');
+        }
+      } catch (err) {
+        alert('Network error: ' + err.message);
+      }
+    });
+  }
+
+  window.addEventListener('agiparel:ob-synced', async (ev) => {
+    const d = ev.detail || {};
+    const id = String(d.id || '').trim();
+    const banner = $('v69-pm-comment-banner');
+    if (banner) { banner.hidden = true; banner.textContent = ''; }
+    if (!id) return;
+    try {
+      const res = await fetch('/api/v1/operation-bulletin/v69-meta?bulletin_id=' + encodeURIComponent(id), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const meta = await res.json();
+      if (meta.review_comment && banner) {
+        banner.hidden = false;
+        banner.innerHTML = `<strong>Production Manager Comment:</strong> ${meta.review_comment}`;
+      }
+      const cp = meta.calendar_plan || {};
+      if (cp.line_id && $('v69-line-id')) $('v69-line-id').value = cp.line_id;
+      if (cp.cutting_allowance_pct != null && $('v69-cut-allow')) $('v69-cut-allow').value = cp.cutting_allowance_pct;
+      if (cp.startup_hours != null && $('v69-startup-hrs')) $('v69-startup-hrs').value = cp.startup_hours;
+      if (cp.shift_start && $('v69-shift-start')) $('v69-shift-start').value = cp.shift_start;
+      if (cp.shift_end && $('v69-shift-end')) $('v69-shift-end').value = cp.shift_end;
+      if (Array.isArray(meta.line_plans)) {
+        v69LinePlans = meta.line_plans;
+        renderLinePlans();
+      }
+    } catch {}
+  });
 })();

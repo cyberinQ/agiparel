@@ -2171,6 +2171,12 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	// Wire each OB row's Reader ID + RFID scan mode checkboxes directly to public.rfid_readers_v67
 	syncOBReadersV67(ctx, tx, tenant, saved.ID, saved.Operations)
 	versions := listOBVersions(ctx, tx, tenant, saved.StyleCode, saved.PONumber)
+	if strings.TrimSpace(req.ReviewComment) != "" || len(req.CalendarPlan) > 0 {
+		if metaErr := upsertOBV69MetaTx(ctx, tx, tenant, targetID, req.ReviewComment, req.CalendarPlan, nil); metaErr != nil {
+			http.Error(w, "Failed to persist v69 metadata", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 		return
