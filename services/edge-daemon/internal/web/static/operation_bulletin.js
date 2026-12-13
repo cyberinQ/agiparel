@@ -1235,6 +1235,8 @@
   function syncHeaderInputsFromState() {
     const d = state.doc;
     d.fabric = sanitizeFabricLabel(d.fabric || '');
+    window.__agiparelOBDoc = d;
+    window.__agiparelOBRender = renderSheet;
     window.dispatchEvent(new CustomEvent('agiparel:ob-synced', { detail: d }));
     $('inp-buyer').value = d.buyer || '';
     $('inp-style').value = d.style_code || '';
@@ -1346,22 +1348,39 @@
     const { operations, summary } = computeBulletin(
       d.operations, d.shift_minutes, d.target_efficiency_pct, d.planned_target_per_day, state.ownedMachines, orderQtyVal
     );
+    const ieCfg = window.__agiparelIESettings || { secondOpPct: 90, thirdOpPct: 80, greenMinPct: 100, amberMinPct: 90, defaultEffPct: 80 };
+    const obStatusV69 = String(d.status || 'DRAFT').toUpperCase();
+    const allowLibSync = (obStatusV69 === 'DRAFT' || obStatusV69 === 'RETURNED');
+    const libByCode = new Map((state.masterOperations || []).map((m) => [String(m.op_code || '').trim().toUpperCase(), m]));
     const opOrderByOperator = new Map();
     const shiftHrsV69 = Math.max(1, (Number(d.shift_minutes) || 480) / 60);
     const targetHrV69 = (Number(d.planned_target_per_day) || 0) / shiftHrsV69;
     const capByOpKey = new Map();
     for (const op of operations) {
+      if (allowLibSync && op.operation_id) {
+        const lib = libByCode.get(String(op.operation_id).trim().toUpperCase());
+        if (lib) {
+          const des = Number(lib.desired_sam || lib.base_sam) || 0;
+          const best = Number(lib.best_sam_achieved) || 0;
+          const avg = Number(lib.average_sam) || 0;
+          if (des > 0) op.desired_sam = des;
+          if (best > 0) op.best_sam_achieved = best;
+          if (avg > 0) op.average_sam = avg;
+          const plan = best > 0 ? best : des;
+          if (plan > 0) op.planning_sam = plan;
+        }
+      }
       const opId = String(op.operator_id || '').trim().toUpperCase();
       let order = 1;
       if (opId) {
         order = (opOrderByOperator.get(opId) || 0) + 1;
         opOrderByOperator.set(opId, order);
       }
-      const decay = order === 1 ? 1.0 : (order === 2 ? 0.9 : 0.8);
+      const decay = order === 1 ? 1.0 : (order === 2 ? (ieCfg.secondOpPct / 100) : (ieCfg.thirdOpPct / 100));
       op.operation_order = order;
       op.decay_factor = decay;
       const planSam = Number(op.planning_sam || op.best_sam_achieved || op.desired_sam || op.sam) || 0;
-      const eff = (Number(op.operator_eff_pct || op.operator_efficiency_pct) || Number(d.target_efficiency_pct) || 100) / 100;
+      const eff = (Number(op.operator_eff_pct || op.operator_efficiency_pct) || ieCfg.defaultEffPct || 80) / 100;
       const share = Number(op.operator_alloc) > 0
         ? Math.min(1, Number(op.operator_alloc))
         : ((Number(op.operator_alloc_pct) || 100) / 100);
@@ -1380,7 +1399,7 @@
       op.assigned_cap_hr = totalCapHr;
       op.target_hr = Math.round(targetHrV69 * 100) / 100;
       op.balance_pct = balPct;
-      op.balance_color = balPct >= 100 ? 'GREEN' : (balPct >= 90 ? 'AMBER' : 'RED');
+      op.balance_color = balPct >= ieCfg.greenMinPct ? 'GREEN' : (balPct >= ieCfg.amberMinPct ? 'AMBER' : 'RED');
     }
     d.operations = operations;
 

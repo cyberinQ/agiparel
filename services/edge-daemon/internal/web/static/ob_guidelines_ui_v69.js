@@ -524,4 +524,82 @@
   if (inboxRefreshBtn) inboxRefreshBtn.addEventListener('click', loadApprovalInbox);
   const inboxTabBtn = drawer.querySelector('[data-v69-tab="inbox"]');
   if (inboxTabBtn) inboxTabBtn.addEventListener('click', loadApprovalInbox);
+
+  // Batch 6A: IE Configurable Settings (persisted in localStorage)
+  const IE_SETTINGS_KEY = 'agiparel:ob:ie-settings:v1';
+  function loadIESettings() {
+    const def = { secondOpPct: 90, thirdOpPct: 80, greenMinPct: 100, amberMinPct: 90, defaultEffPct: 80 };
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(IE_SETTINGS_KEY) || '{}');
+      return {
+        secondOpPct: Number(raw.secondOpPct) > 0 ? Number(raw.secondOpPct) : def.secondOpPct,
+        thirdOpPct: Number(raw.thirdOpPct) > 0 ? Number(raw.thirdOpPct) : def.thirdOpPct,
+        greenMinPct: Number(raw.greenMinPct) > 0 ? Number(raw.greenMinPct) : def.greenMinPct,
+        amberMinPct: Number(raw.amberMinPct) > 0 ? Number(raw.amberMinPct) : def.amberMinPct,
+        defaultEffPct: Number(raw.defaultEffPct) > 0 ? Number(raw.defaultEffPct) : def.defaultEffPct,
+      };
+    } catch {
+      return def;
+    }
+  }
+  window.__agiparelIESettings = loadIESettings();
+  if ($('v69-set-op2')) $('v69-set-op2').value = window.__agiparelIESettings.secondOpPct;
+  if ($('v69-set-op3')) $('v69-set-op3').value = window.__agiparelIESettings.thirdOpPct;
+  if ($('v69-set-green')) $('v69-set-green').value = window.__agiparelIESettings.greenMinPct;
+  if ($('v69-set-amber')) $('v69-set-amber').value = window.__agiparelIESettings.amberMinPct;
+  if ($('v69-set-defeff')) $('v69-set-defeff').value = window.__agiparelIESettings.defaultEffPct;
+
+  const setSaveBtn = $('v69-set-save');
+  if (setSaveBtn) {
+    setSaveBtn.addEventListener('click', () => {
+      const next = {
+        secondOpPct: Number($('v69-set-op2')?.value) || 90,
+        thirdOpPct: Number($('v69-set-op3')?.value) || 80,
+        greenMinPct: Number($('v69-set-green')?.value) || 100,
+        amberMinPct: Number($('v69-set-amber')?.value) || 90,
+        defaultEffPct: Number($('v69-set-defeff')?.value) || 80,
+      };
+      window.__agiparelIESettings = next;
+      try { window.localStorage.setItem(IE_SETTINGS_KEY, JSON.stringify(next)); } catch {}
+      if (typeof window.__agiparelOBRender === 'function') window.__agiparelOBRender();
+      if ($('v69-set-status')) $('v69-set-status').textContent = 'Saved & recalculated OB table.';
+    });
+  }
+
+  // Batch 6B: Submit Gap-Reason Gate (PRD p. 5)
+  const mgrBtn = $('btn-mgr-review');
+  if (mgrBtn) {
+    mgrBtn.addEventListener('click', (ev) => {
+      const doc = window.__agiparelOBDoc;
+      if (!doc || !Array.isArray(doc.operations) || !doc.operations.length) return;
+      const cfg = window.__agiparelIESettings || { greenMinPct: 100 };
+      const gaps = [];
+      for (const op of doc.operations) {
+        const reasons = [];
+        if (typeof op.balance_pct === 'number' && op.balance_pct < cfg.greenMinPct) {
+          reasons.push(`balance ${op.balance_pct.toFixed(1)}% < ${cfg.greenMinPct}%`);
+        }
+        if (!op.machine_id && !op.workstation_id) reasons.push('no machine');
+        if (op.operator_id && !op.reader_id) reasons.push('operator missing reader');
+        if (reasons.length && !op.gap_reason) {
+          gaps.push({ op, summary: `${op.operation_id || op.description}: ${reasons.join(', ')}` });
+        }
+      }
+      if (!gaps.length) return;
+      const preview = gaps.slice(0, 6).map((g) => '• ' + g.summary).join('\n');
+      const more = gaps.length > 6 ? `\n…and ${gaps.length - 6} more` : '';
+      const reason = window.prompt(
+        `Submit Warning (${gaps.length} operation gap(s) detected):\n${preview}${more}\n\nEnter a Gap Reason to record on these rows for the Production Manager (Cancel to fix first):`
+      );
+      if (reason === null || !reason.trim()) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+      for (const g of gaps) {
+        g.op.gap_reason = reason.trim();
+      }
+      if (typeof window.__agiparelOBRender === 'function') window.__agiparelOBRender();
+    }, true);
+  }
 })();
