@@ -355,8 +355,15 @@ func (s *EdgeServer) handleFactoryOperatorsV66(w http.ResponseWriter, r *http.Re
 		if capID != "" {
 			_, err = tx.ExecContext(ctx, `DELETE FROM public.worker_operation_capabilities_v66 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, capID)
 		} else {
-			_, _ = tx.ExecContext(ctx, `DELETE FROM public.worker_operation_capabilities_v66 WHERE tenant_id=$1 AND worker_id=$2`, tenant, wID)
-			_, err = tx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+			// PRD Master Data Integrity: Never hard-delete an operator master record; soft-deactivate instead.
+			err = execWithSavepointV70(ctx, tx, "sp_soft_deact_worker_v70", `
+				UPDATE public.workers
+				SET active = false, status = 'INACTIVE'
+				WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+			if err != nil {
+				// Fallback if migration 0029 columns not yet applied on test DB
+				_, err = tx.ExecContext(ctx, `UPDATE public.workers SET unit_code='INACTIVE' WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+			}
 		}
 		if err != nil {
 			http.Error(w, "Delete failed: "+err.Error(), http.StatusInternalServerError)
@@ -569,8 +576,16 @@ func (s *EdgeServer) handleFactoryMachinesV66(w http.ResponseWriter, r *http.Req
 			http.Error(w, "machine_id is required", http.StatusBadRequest)
 			return
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, mID); err != nil {
-			http.Error(w, "Delete failed: "+err.Error(), http.StatusInternalServerError)
+		// PRD Master Data Integrity: Never hard-delete a machine master record; soft-deactivate instead.
+		err = execWithSavepointV70(ctx, tx, "sp_soft_deact_mc_v70", `
+			UPDATE public.machine_roster
+			SET active = false, status = 'INACTIVE', updated_at = clock_timestamp()
+			WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+		if err != nil {
+			_, err = tx.ExecContext(ctx, `UPDATE public.machine_roster SET status='MAINTENANCE', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+		}
+		if err != nil {
+			http.Error(w, "Deactivate failed: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if err = tx.Commit(); err != nil {

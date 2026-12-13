@@ -388,7 +388,7 @@ type obResourceClashV69 struct {
 
 func blockLevelForStatusV69(status string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
-	case "SUBMITTED", "MANAGER_REVIEWED", "RETURNED":
+	case "SUBMITTED", "MANAGER_REVIEWED", "RETURNED", "CHANGE_FOR_APPROVAL":
 		return "PROVISIONAL_HOLD"
 	case "APPROVED", "IN_PRODUCTION":
 		return "FIRM_BLOCK"

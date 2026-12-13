@@ -301,7 +301,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               <button type="button" id="v69-clash-btn" class="ob-btn primary">Check Clashes &amp; Next Free Slot</button>
               <button type="button" id="v69-cal-btn" class="ob-btn secondary">Load Line Calendar</button>
-              <a id="v69-export-sched" class="ob-btn secondary" href="/api/v1/operation-bulletin/resource-schedule?format=csv" download="ob_resource_schedule.csv" style="text-decoration:none;">Export Resource Schedule CSV</a>
+              <a id="v69-export-sched" class="ob-btn secondary" href="/api/v1/operation-bulletin/resource-schedule?format=csv&blocked_only=true" download="ob_resource_schedule.csv" style="text-decoration:none;">Export Resource Schedule CSV</a>
             </div>
             <div id="v69-clash-out" style="margin-top:8px;"></div>
             <div id="v69-cal-out" style="margin-top:8px;"></div>
@@ -807,5 +807,6 @@
 
   <script src="/static/operation_bulletin.js"></script>
   <script src="/static/ob_guidelines_ui_v69.js"></script>
+  <script src="/static/ob_prd_suite_v70.js"></script>
 </body>
 </html>

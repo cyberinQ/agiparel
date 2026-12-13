@@ -678,7 +678,8 @@ func executeApprovedPlanTweakV64(ctx context.Context, tx *sql.Tx, tenant string,
 		}
 		if cutDraftUUID.MatchString(obID) {
 			var opsBytes []byte
-			if tx.QueryRowContext(ctx, `SELECT operations FROM public.operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, obID).Scan(&opsBytes) == nil {
+			var curStatus, styleCode, poNumber string
+			if tx.QueryRowContext(ctx, `SELECT status, style_code, po_number, operations FROM public.operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, obID).Scan(&curStatus, &styleCode, &poNumber, &opsBytes) == nil {
 				var ops []operationBulletinOp
 				if json.Unmarshal(opsBytes, &ops) == nil {
 					patched := 0
@@ -693,7 +694,41 @@ func executeApprovedPlanTweakV64(ctx context.Context, tx *sql.Tx, tenant string,
 					}
 					if patched > 0 {
 						newOps, _ := json.Marshal(ops)
-						_, _ = tx.ExecContext(ctx, `UPDATE public.operation_bulletins_v59 SET operations=$3::jsonb, updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, obID, string(newOps))
+						if curStatus == "APPROVED" || curStatus == "IN_PRODUCTION" {
+							// PRD Governance: Never mutate an approved bulletin in place; create a CHANGE_FOR_APPROVAL revision!
+							var nextVer int
+							_ = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_no), 0) + 1 FROM public.operation_bulletins_v59 WHERE tenant_id=$1 AND style_code=$2 AND po_number=$3`, tenant, styleCode, poNumber).Scan(&nextVer)
+							if nextVer <= 0 {
+								nextVer = 2
+							}
+							var revID string
+							if err := tx.QueryRowContext(ctx, `
+								INSERT INTO public.operation_bulletins_v59 (
+									tenant_id, style_code, po_number, version_no, status,
+									buyer, ref_no, size_range, description, fabric,
+									shift_minutes, target_efficiency_pct, planned_target_per_day,
+									operations, summary, prepared_by, valid_from, valid_to, allowed_duration_minutes, order_qty,
+									factory_id, line_id, product_type_id, parent_approved_id, proposed_by, proposed_at, updated_at
+								)
+								SELECT
+									tenant_id, style_code, po_number, $3, 'CHANGE_FOR_APPROVAL',
+									buyer, ref_no, size_range, description, fabric,
+									shift_minutes, target_efficiency_pct, planned_target_per_day,
+									$4::jsonb, summary, prepared_by, valid_from, valid_to, allowed_duration_minutes, order_qty,
+									COALESCE(factory_id, 'FAC-01'), COALESCE(line_id, 'LINE-01'), COALESCE(product_type_id, ''), id, $5, clock_timestamp(), clock_timestamp()
+								FROM public.operation_bulletins_v59
+								WHERE tenant_id=$1 AND id=$2::uuid
+								RETURNING id::text`, tenant, obID, nextVer, string(newOps), actor).Scan(&revID); err == nil {
+								appendOBAuditTrailTxV70(ctx, tx, tenant, "FAC-01", revID, "BULLETIN", revID, "PROPOSE_CHANGE", actor, []string{OBRoleIE}, map[string]any{"parent_approved_id": obID}, map[string]any{"new_machine_type": toType, "extra_sam": extraSAM}, "Proposed machine substitution on approved OB")
+								createOBNotificationTxV70(ctx, tx, tenant, "FAC-01", OBRoleProductionManager, "", "CHANGE_PROPOSED", "WARN", revID,
+									fmt.Sprintf("Change Proposed: %s v%d", styleCode, nextVer),
+									fmt.Sprintf("Machine substitution (%s -> %s, +%.2f SAM) awaits Production Manager approval; approved bulletin remains active.", fromCls, toType, extraSAM))
+								res["proposed_revision_id"] = revID
+								res["approval_required"] = true
+							}
+						} else {
+							_, _ = tx.ExecContext(ctx, `UPDATE public.operation_bulletins_v59 SET operations=$3::jsonb, updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2::uuid`, tenant, obID, string(newOps))
+						}
 						res["patched_ops"] = patched
 						res["new_machine_type"] = toType
 						res["message"] = fmt.Sprintf("Substituted %d operation(s) in OB to %s (+%.2f SAM).", patched, toType, extraSAM)

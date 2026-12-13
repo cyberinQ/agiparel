@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -101,6 +102,24 @@ func (s *EdgeServer) handleOBSAMFeedbackV69(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if s.db != nil {
+		if tenant, tErr := intakeTenant(); tErr == nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			if tx, txErr := s.docTransaction(ctx, tenant); txErr == nil {
+				fid := resolveRequestedFactoryIDV70(r, "")
+				effMin := req.MinutesWorked - req.DowntimeMinutes
+				if dbResp, dbErr := updatePersistentSAMAndEfficiencyTxV70(ctx, tx, tenant, fid, "", req.OperationID, req.OperatorID, req.PiecesCompleted, effMin, req.FrozenBulletinSAM); dbErr == nil {
+					if req.PriorSampleCount == 0 && req.CurrentAvgSAM == 0 && req.CurrentBestSAM == 0 {
+						resp = dbResp
+					}
+					_ = tx.Commit()
+				} else {
+					_ = tx.Rollback()
+				}
+			}
+			cancel()
+		}
 	}
 	docJSON(w, http.StatusOK, resp)
 }
@@ -317,17 +336,33 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Operation bulletin not found", http.StatusNotFound)
 		return
 	}
+	v70Rec := operationBulletinRecord{ID: id}
+	enrichBulletinV70ColsTx(ctx, tx, tenant, &v70Rec)
+	var prepBy, appBy string
+	var appAt sql.NullTime
+	_ = tx.QueryRowContext(ctx, `SELECT prepared_by, approved_by, approved_at FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, id).Scan(&prepBy, &appBy, &appAt)
 	_ = tx.Commit()
 
 	var ops []operationBulletinOp
 	_ = json.Unmarshal(opsRaw, &ops)
 
+	var appAtPtr *time.Time
+	if appAt.Valid {
+		t := appAt.Time
+		appAtPtr = &t
+	}
+	delivDisp := v70Rec.DeliveryDate
+	if dt, dErr := time.Parse("2006-01-02", v70Rec.DeliveryDate); dErr == nil {
+		delivDisp = dt.Format("02-01-2006")
+	}
+
 	rows := [][]string{
-		{"Operation Bulletin Export", fmt.Sprintf("%s (PO %s) v%d", styleCode, poNumber, versionNo), "Status", status},
-		{"Buyer", buyer, "Order Qty", fmt.Sprintf("%d", orderQty), "Target/Day", fmt.Sprintf("%d", plannedTarget), "Shift (min)", fmt.Sprintf("%d", shiftMin)},
-		{"Valid From (DD-MM-YYYY HH:MM)", formatOBDateDDMMYYYYV69(vf), "Valid To (DD-MM-YYYY HH:MM)", formatOBDateDDMMYYYYV69(vt), "Target Eff %", fmt.Sprintf("%.1f", targetEff)},
+		{"Operation Bulletin Export", fmt.Sprintf("%s (PO %s) v%d", styleCode, poNumber, versionNo), "Bulletin Code", v70Rec.BulletinCode, "Status", status, "Factory", nonEmptyOr(v70Rec.FactoryID, "FAC-01"), "Line", nonEmptyOr(v70Rec.LineID, "LINE-01"), "Product Type", v70Rec.ProductTypeID},
+		{"Buyer", buyer, "Order Qty", fmt.Sprintf("%d", orderQty), "Cut Allowance %", fmt.Sprintf("%.1f", v70Rec.CuttingAllowancePct), "Planned Cut Qty", fmt.Sprintf("%d", v70Rec.PlannedCutQty), "Target/Day", fmt.Sprintf("%d", plannedTarget), "Target/Hr", fmt.Sprintf("%.2f", v70Rec.TargetPerHour)},
+		{"Valid From (DD-MM-YYYY HH:MM)", formatOBDateDDMMYYYYV69(vf), "Valid To (DD-MM-YYYY HH:MM)", formatOBDateDDMMYYYYV69(vt), "Start-up Hrs", fmt.Sprintf("%.1f", v70Rec.StartupHours), "Work Hrs/Day", fmt.Sprintf("%.2f", v70Rec.WorkingHoursPerDay), "Total Planned Hrs", fmt.Sprintf("%d", v70Rec.TotalPlannedHours), "Delivery Date", delivDisp},
+		{"Prepared By", prepBy, "Approved By", appBy, "Approved At", formatOBDateDDMMYYYYV69(appAtPtr), "Target Eff %", fmt.Sprintf("%.1f", targetEff), "Working Calendar", string(v70Rec.WorkingCalendar), "Multi-Line Sub-Plans", string(v70Rec.LinePlans)},
 		{},
-		{"S.No", "Section", "Operation ID", "Description", "Machine Type", "Desired SAM", "Best SAM", "Avg SAM", "Planning SAM", "Operator ID", "Workstation/Machine", "Reader ID", "Op Order", "Balance %", "Balance Tier", "Gap Reason"},
+		{"S.No", "Section", "Operation ID", "Description", "Machine Type", "Desired SAM", "Best SAM", "Avg SAM", "Planning SAM", "Operator ID", "Operator Eff %", "Workstation/Machine", "Reader ID", "Op Order", "Balance %", "Balance Tier", "Gap Reason"},
 	}
 	for _, op := range ops {
 		des := op.DesiredSAM
@@ -357,6 +392,7 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 			fmt.Sprintf("%.2f", op.AverageSAM),
 			fmt.Sprintf("%.2f", plan),
 			op.OperatorID,
+			fmt.Sprintf("%.1f", op.OperatorEffPct),
 			mc,
 			op.ReaderID,
 			fmt.Sprintf("%d", op.OperationOrder),

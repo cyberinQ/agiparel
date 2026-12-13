@@ -1,0 +1,22 @@
+{
+  "locale": "en",
+  "ob.suite.title": "Operation Bulletin PRD Suite (v70)",
+  "ob.tab.header": "Header & Lifecycle",
+  "ob.tab.list": "Bulletin List",
+  "ob.tab.masters": "Master Data (13)",
+  "ob.tab.inbox": "PM Inbox & Diff",
+  "ob.tab.calendar": "24h Line Calendar",
+  "ob.tab.live": "Live Line & Overruns",
+  "ob.tab.shopfloor": "NFC Joins & Checker/DHU",
+  "ob.tab.admin": "Users & Audit Trail",
+  "ob.action.submit": "Submit Bulletin",
+  "ob.action.propose_change": "Propose Change",
+  "ob.action.withdraw": "Withdraw",
+  "ob.action.cancel": "Cancel Bulletin",
+  "ob.action.complete": "Mark Complete",
+  "ob.action.import_xlsx": "Import Excel (.xlsx)",
+  "ob.action.deactivate": "Deactivate",
+  "ob.action.reactivate": "Reactivate",
+  "ob.msg.sod_blocked": "Separation of Duties: you cannot approve a bulletin or change you submitted yourself.",
+  "ob.msg.manual_tap": "Manual Pass tap required on checker device; proximity scan alone never counts."
+}

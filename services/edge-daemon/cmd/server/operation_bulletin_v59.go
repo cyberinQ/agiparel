@@ -247,6 +247,10 @@ type operationBulletinSummary struct {
 
 type operationBulletinRecord struct {
 	ID                     string                   `json:"id,omitempty"`
+	BulletinCode           string                   `json:"bulletin_code,omitempty"`
+	FactoryID              string                   `json:"factory_id,omitempty"`
+	LineID                 string                   `json:"line_id,omitempty"`
+	ProductTypeID          string                   `json:"product_type_id,omitempty"`
 	StyleCode              string                   `json:"style_code"`
 	PONumber               string                   `json:"po_number"`
 	VersionNo              int                      `json:"version_no"`
@@ -260,6 +264,23 @@ type operationBulletinRecord struct {
 	TargetEfficiencyPct    float64                  `json:"target_efficiency_pct"`
 	PlannedTargetPerDay    int                      `json:"planned_target_per_day"`
 	OrderQty               int                      `json:"order_qty,omitempty"`
+	CuttingAllowancePct    float64                  `json:"cutting_allowance_pct,omitempty"`
+	PlannedCutQty          int                      `json:"planned_cut_qty,omitempty"`
+	TargetPerHour          float64                  `json:"target_per_hour,omitempty"`
+	StartupHours           float64                  `json:"startup_hours,omitempty"`
+	WorkingHoursPerDay     float64                  `json:"working_hours_per_day,omitempty"`
+	TotalPlannedHours      int                      `json:"total_planned_hours,omitempty"`
+	DeliveryDate           string                   `json:"delivery_date,omitempty"`
+	WorkingCalendar        json.RawMessage          `json:"working_calendar,omitempty"`
+	LinePlans              json.RawMessage          `json:"line_plans,omitempty"`
+	RejectionComment       string                   `json:"rejection_comment,omitempty"`
+	ParentApprovedID       string                   `json:"parent_approved_id,omitempty"`
+	ProposedBy             string                   `json:"proposed_by,omitempty"`
+	ProposedAt             *time.Time               `json:"proposed_at,omitempty"`
+	ReleasedAt             *time.Time               `json:"released_at,omitempty"`
+	CancelReason           string                   `json:"cancel_reason,omitempty"`
+	CancelledBy            string                   `json:"cancelled_by,omitempty"`
+	CancelledAt            *time.Time               `json:"cancelled_at,omitempty"`
 	ValidFrom              *time.Time               `json:"valid_from,omitempty"`
 	ValidTo                *time.Time               `json:"valid_to,omitempty"`
 	AllowedDurationMinutes int                      `json:"allowed_duration_minutes,omitempty"`
@@ -277,28 +298,38 @@ type operationBulletinRecord struct {
 }
 
 type operationBulletinVersionMeta struct {
-	ID            string     `json:"id"`
-	StyleCode     string     `json:"style_code"`
-	PONumber      string     `json:"po_number"`
-	VersionNo     int        `json:"version_no"`
-	Status        string     `json:"status"`
-	Buyer         string     `json:"buyer"`
-	RefNo         string     `json:"ref_no"`
-	TotalSAM      float64    `json:"total_sam"`
-	TotalManpower int        `json:"total_manpower"`
-	PeakTarget    int        `json:"peak_target"`
-	OpCount       int        `json:"op_count"`
-	PreparedBy    string     `json:"prepared_by,omitempty"`
-	ReviewedBy    string     `json:"reviewed_by,omitempty"`
-	ApprovedBy    string     `json:"approved_by,omitempty"`
-	ApprovedAt    *time.Time `json:"approved_at,omitempty"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	ID               string     `json:"id"`
+	BulletinCode     string     `json:"bulletin_code,omitempty"`
+	FactoryID        string     `json:"factory_id,omitempty"`
+	LineID           string     `json:"line_id,omitempty"`
+	ProductTypeID    string     `json:"product_type_id,omitempty"`
+	StyleCode        string     `json:"style_code"`
+	PONumber         string     `json:"po_number"`
+	VersionNo        int        `json:"version_no"`
+	Status           string     `json:"status"`
+	Buyer            string     `json:"buyer"`
+	RefNo            string     `json:"ref_no"`
+	TotalSAM         float64    `json:"total_sam"`
+	TotalManpower    int        `json:"total_manpower"`
+	PeakTarget       int        `json:"peak_target"`
+	OpCount          int        `json:"op_count"`
+	ValidFromDisplay string     `json:"valid_from_display,omitempty"`
+	ValidToDisplay   string     `json:"valid_to_display,omitempty"`
+	PreparedBy       string     `json:"prepared_by,omitempty"`
+	ReviewedBy       string     `json:"reviewed_by,omitempty"`
+	ApprovedBy       string     `json:"approved_by,omitempty"`
+	ApprovedAt       *time.Time `json:"approved_at,omitempty"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type operationBulletinSaveRequest struct {
 	ID                  string                   `json:"id,omitempty"`
-	Action              string                   `json:"action,omitempty"` // save_draft | manager_review | approve | reopen_version
+	Action              string                   `json:"action,omitempty"` // save_draft | submit | manager_review | reject | approve | propose_change | withdraw | complete | approve_cancel | reopen_version
 	NewVersion          bool                     `json:"new_version,omitempty"`
+	BulletinCode        string                   `json:"bulletin_code,omitempty"`
+	FactoryID           string                   `json:"factory_id,omitempty"`
+	LineID              string                   `json:"line_id,omitempty"`
+	ProductTypeID       string                   `json:"product_type_id,omitempty"`
 	StyleCode           string                   `json:"style_code"`
 	PONumber            string                   `json:"po_number"`
 	Buyer               string                   `json:"buyer"`
@@ -310,6 +341,13 @@ type operationBulletinSaveRequest struct {
 	TargetEfficiencyPct float64                  `json:"target_efficiency_pct"`
 	PlannedTargetPerDay int                      `json:"planned_target_per_day"`
 	OrderQty            int                      `json:"order_qty,omitempty"`
+	CuttingAllowancePct float64                  `json:"cutting_allowance_pct,omitempty"`
+	PlannedCutQty       int                      `json:"planned_cut_qty,omitempty"`
+	TargetPerHour       float64                  `json:"target_per_hour,omitempty"`
+	StartupHours        float64                  `json:"startup_hours,omitempty"`
+	WorkingHoursPerDay  float64                  `json:"working_hours_per_day,omitempty"`
+	TotalPlannedHours   int                      `json:"total_planned_hours,omitempty"`
+	DeliveryDate        string                   `json:"delivery_date,omitempty"`
 	ValidFrom           string                   `json:"valid_from,omitempty"`
 	ValidTo             string                   `json:"valid_to,omitempty"`
 	Operations          []operationBulletinOp    `json:"operations"`
@@ -320,6 +358,10 @@ type operationBulletinSaveRequest struct {
 	ActorID             string                   `json:"actor_id,omitempty"`
 	ReviewComment       string                   `json:"review_comment,omitempty"`
 	CalendarPlan        json.RawMessage          `json:"calendar_plan,omitempty"`
+	WorkingCalendar     json.RawMessage          `json:"working_calendar,omitempty"`
+	LinePlans           json.RawMessage          `json:"line_plans,omitempty"`
+	ParentApprovedID    string                   `json:"parent_approved_id,omitempty"`
+	CancelReason        string                   `json:"cancel_reason,omitempty"`
 }
 
 func isManualMachineType(mt string) bool {
@@ -1698,8 +1740,18 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	}
 	defer tx.Rollback()
 
-	canApprove := isCEOOrApprover(r)
-	actor := resolveOperatorID(r, "dev1")
+	actor := resolveOBActorIDFromRequestV70(r, "dev1")
+	principal := resolveOBUserPrincipalV70(ctx, tx, r, tenant, actor)
+	if !principal.Active {
+		http.Error(w, "ERR_USER_INACTIVE: caller account is deactivated", http.StatusForbidden)
+		return
+	}
+	reqFactoryID := resolveRequestedFactoryIDV70(r, "")
+	if !principal.HasFactoryAccess(reqFactoryID) {
+		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+reqFactoryID, http.StatusForbidden)
+		return
+	}
+	canApprove := principal.CanApproveBulletin(r)
 
 	if r.Method == http.MethodGet {
 		owned := loadOwnedMachinesRoster(ctx, tx, tenant)
@@ -1727,6 +1779,11 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				http.Error(w, "Failed to load operation bulletin (apply migration 0021)", http.StatusServiceUnavailable)
 				return
 			}
+			enrichBulletinV70ColsTx(ctx, tx, tenant, &rec)
+			if principal.IsViewerRestricted() && rec.Status != "APPROVED" && rec.Status != "IN_PRODUCTION" && rec.Status != "COMPLETED" {
+				http.Error(w, "ERR_VIEWER_APPROVED_ONLY: Viewer role can only view and print APPROVED bulletins.", http.StatusForbidden)
+				return
+			}
 			ops, sum := computeOperationBulletin(rec.Operations, rec.ShiftMinutes, rec.TargetEfficiencyPct, rec.PlannedTargetPerDay, owned)
 			if rec.PreparedBy != "" && rec.ReviewedBy != "" && strings.EqualFold(rec.PreparedBy, rec.ReviewedBy) {
 				sum.GovernanceWarnings = append(sum.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", rec.PreparedBy, rec.ReviewedBy))
@@ -1739,8 +1796,9 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			docJSON(w, http.StatusOK, map[string]any{
 				"bulletin":          rec,
 				"versions":          versions,
-				"can_approve":       canApprove,
+				"can_approve":       canApprove && checkOBSeparationOfDutiesV70(actor, rec.PreparedBy, rec.ProposedBy, rec.Status) == nil,
 				"current_actor":     actor,
+				"current_roles":     principal.Roles,
 				"owned_machines":    owned,
 				"standard_sections": standardOBSections,
 				"standard_machines": standardIEMachineTypes,
@@ -1751,6 +1809,10 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 
 		if styleParam != "" {
 			var row *sql.Row
+			viewerClause := ""
+			if principal.IsViewerRestricted() {
+				viewerClause = " AND status IN ('APPROVED', 'IN_PRODUCTION', 'COMPLETED') "
+			}
 			if poParam != "" {
 				row = tx.QueryRowContext(ctx, `
 					SELECT id::text, style_code, po_number, version_no, status,
@@ -1762,7 +1824,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 					       created_at, updated_at,
 					       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 					FROM operation_bulletins_v59
-					WHERE tenant_id=$1 AND UPPER(style_code)=$2 AND (po_number=$3 OR po_number='')
+					WHERE tenant_id=$1 AND UPPER(style_code)=$2 AND (po_number=$3 OR po_number='')`+viewerClause+`
 					ORDER BY (CASE WHEN po_number=$3 THEN 0 ELSE 1 END) ASC, version_no DESC
 					LIMIT 1`, tenant, styleParam, poParam)
 			} else {
@@ -1776,7 +1838,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 					       created_at, updated_at,
 					       valid_from, valid_to, COALESCE(allowed_duration_minutes, 0), COALESCE(order_qty, 0)
 					FROM operation_bulletins_v59
-					WHERE tenant_id=$1 AND UPPER(style_code)=$2
+					WHERE tenant_id=$1 AND UPPER(style_code)=$2`+viewerClause+`
 					ORDER BY version_no DESC, updated_at DESC
 					LIMIT 1`, tenant, styleParam)
 			}
@@ -1788,6 +1850,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 					"versions":          []operationBulletinVersionMeta{},
 					"can_approve":       canApprove,
 					"current_actor":     actor,
+					"current_roles":     principal.Roles,
 					"owned_machines":    owned,
 					"standard_sections": standardOBSections,
 					"standard_machines": standardIEMachineTypes,
@@ -1799,6 +1862,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 				http.Error(w, "Failed to load operation bulletin (apply migration 0021)", http.StatusServiceUnavailable)
 				return
 			}
+			enrichBulletinV70ColsTx(ctx, tx, tenant, &rec)
 			ops, sum := computeOperationBulletin(rec.Operations, rec.ShiftMinutes, rec.TargetEfficiencyPct, rec.PlannedTargetPerDay, owned)
 			if rec.PreparedBy != "" && rec.ReviewedBy != "" && strings.EqualFold(rec.PreparedBy, rec.ReviewedBy) {
 				sum.GovernanceWarnings = append(sum.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", rec.PreparedBy, rec.ReviewedBy))
@@ -1811,8 +1875,9 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			docJSON(w, http.StatusOK, map[string]any{
 				"bulletin":          rec,
 				"versions":          versions,
-				"can_approve":       canApprove,
+				"can_approve":       canApprove && checkOBSeparationOfDutiesV70(actor, rec.PreparedBy, rec.ProposedBy, rec.Status) == nil,
 				"current_actor":     actor,
+				"current_roles":     principal.Roles,
 				"owned_machines":    owned,
 				"standard_sections": standardOBSections,
 				"standard_machines": standardIEMachineTypes,
@@ -1821,13 +1886,14 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			return
 		}
 
-		// List recent bulletins across tenant
-		list := listAllOBVersions(ctx, tx, tenant)
+		// List recent bulletins across tenant (Screen 2 Bulletin List with filters by status, line, date, factory)
+		list := listAllOBVersionsFilteredV70(ctx, tx, tenant, reqFactoryID, r.URL.Query().Get("status"), r.URL.Query().Get("line_id"), r.URL.Query().Get("from"), r.URL.Query().Get("to"), principal.IsViewerRestricted())
 		_ = tx.Commit()
 		docJSON(w, http.StatusOK, map[string]any{
 			"bulletins":         list,
 			"can_approve":       canApprove,
 			"current_actor":     actor,
+			"current_roles":     principal.Roles,
 			"owned_machines":    owned,
 			"standard_sections": standardOBSections,
 			"standard_machines": standardIEMachineTypes,
@@ -1858,12 +1924,27 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	}
 	if strings.TrimSpace(req.ActorID) != "" {
 		actor = strings.TrimSpace(req.ActorID)
+		principal = resolveOBUserPrincipalV70(ctx, tx, r, tenant, actor)
+		canApprove = principal.CanApproveBulletin(r)
+	}
+	saveFactoryID := resolveRequestedFactoryIDV70(r, req.FactoryID)
+	if !principal.HasFactoryAccess(saveFactoryID) {
+		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+saveFactoryID, http.StatusForbidden)
+		return
 	}
 
-	// Enforce CEO/Approver RBAC on final approval
-	if action == "approve" && !canApprove {
-		http.Error(w, "ERR_CEO_ONLY: Only Manager/CEO Approver accounts can finalize and approve an Operation Bulletin.", http.StatusForbidden)
-		return
+	// Enforce 5-Role PRD RBAC on every action
+	switch action {
+	case "approve", "reject", "return_to_ie", "approve_cancel":
+		if !canApprove {
+			http.Error(w, "ERR_CEO_ONLY: Only Production Manager / Approver accounts can approve, reject, or approve cancellation of an Operation Bulletin.", http.StatusForbidden)
+			return
+		}
+	default:
+		if !principal.CanEditBulletin() {
+			http.Error(w, "ERR_RBAC_IE_REQUIRED: Only Industrial Engineer (IE) accounts can create, edit, submit, withdraw, or propose changes on an Operation Bulletin.", http.StatusForbidden)
+			return
+		}
 	}
 
 	owned := loadOwnedMachinesRoster(ctx, tx, tenant)
@@ -1979,17 +2060,28 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	var targetID string
 	var targetStatus string
 	var targetVer int
+	var existingPreparedBy string
+	var existingProposedBy string
+	var parentApprovedID string
 	if strings.TrimSpace(req.ID) != "" && !req.NewVersion {
 		qErr := tx.QueryRowContext(ctx, `
-			SELECT id::text, status, version_no
+			SELECT id::text, status, version_no, prepared_by
 			FROM operation_bulletins_v59
-			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.ID).Scan(&targetID, &targetStatus, &targetVer)
+			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.ID).Scan(&targetID, &targetStatus, &targetVer, &existingPreparedBy)
 		if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
 			http.Error(w, "Failed to verify existing bulletin", http.StatusServiceUnavailable)
 			return
 		}
-		if targetStatus == "APPROVED" && action != "approve" {
-			// Immutable approved version: automatically fork a new version instead of mutating approved snapshot
+		if targetID != "" {
+			_ = execWithSavepointV70(ctx, tx, "sp_read_prop_by_v70", `SELECT 1`)
+			if _, spE := tx.ExecContext(ctx, "SAVEPOINT sp_read_prop_v70"); spE == nil {
+				_ = tx.QueryRowContext(ctx, `SELECT COALESCE(proposed_by, ''), COALESCE(parent_approved_id::text, '') FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, targetID).Scan(&existingProposedBy, &parentApprovedID)
+				_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_read_prop_v70")
+			}
+		}
+		if (targetStatus == "APPROVED" || targetStatus == "IN_PRODUCTION") && action != "approve" && action != "in_production" && action != "complete" && action != "approve_cancel" {
+			// Immutable approved version: fork a new revision linked via parent_approved_id; approved bulletin stays in force!
+			parentApprovedID = targetID
 			targetID = ""
 		}
 		if targetStatus == "APPROVED" && action == "approve" {
@@ -1998,25 +2090,64 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		}
 	}
 
-	if targetID == "" && !req.NewVersion {
-		// Reuse latest non-approved version for same (style_code, po_number) if one exists
+	if targetID == "" && !req.NewVersion && action != "propose_change" {
+		// Reuse latest non-approved/non-terminal version for same (style_code, po_number) if one exists
 		qErr := tx.QueryRowContext(ctx, `
-			SELECT id::text, status, version_no
+			SELECT id::text, status, version_no, prepared_by
 			FROM operation_bulletins_v59
-			WHERE tenant_id=$1 AND style_code=$2 AND po_number=$3 AND status <> 'APPROVED'
-			ORDER BY version_no DESC LIMIT 1`, tenant, styleCode, poNumber).Scan(&targetID, &targetStatus, &targetVer)
+			WHERE tenant_id=$1 AND style_code=$2 AND po_number=$3
+			  AND status NOT IN ('APPROVED', 'IN_PRODUCTION', 'COMPLETED', 'CANCELLED', 'WITHDRAWN')
+			ORDER BY version_no DESC LIMIT 1`, tenant, styleCode, poNumber).Scan(&targetID, &targetStatus, &targetVer, &existingPreparedBy)
 		if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
 			http.Error(w, "Failed to check existing draft bulletin", http.StatusServiceUnavailable)
 			return
 		}
+		if targetID != "" {
+			if _, spE := tx.ExecContext(ctx, "SAVEPOINT sp_read_prop2_v70"); spE == nil {
+				_ = tx.QueryRowContext(ctx, `SELECT COALESCE(proposed_by, ''), COALESCE(parent_approved_id::text, '') FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, targetID).Scan(&existingProposedBy, &parentApprovedID)
+				_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_read_prop2_v70")
+			}
+		}
+	}
+
+	if strings.TrimSpace(req.ParentApprovedID) != "" && parentApprovedID == "" {
+		parentApprovedID = strings.TrimSpace(req.ParentApprovedID)
+	}
+
+	// Enforce Strict PRD Separation of Duties on Approval: a user can NEVER approve a bulletin or change they submitted themselves!
+	if action == "approve" || action == "approve_cancel" {
+		prepCheck := existingPreparedBy
+		if prepCheck == "" && targetID == "" {
+			prepCheck = actor
+		}
+		if sodErr := checkOBSeparationOfDutiesV70(actor, prepCheck, existingProposedBy, targetStatus); sodErr != nil {
+			http.Error(w, sodErr.Error(), http.StatusForbidden)
+			return
+		}
+	}
+
+	// PRD SAM Sync/Freeze Lifecycle (p. 16): refresh Best SAM & Avg SAM while DRAFT or resubmitting from RETURNED; freeze once SUBMITTED/APPROVED
+	if targetStatus == "" || targetStatus == "DRAFT" || targetStatus == "RETURNED" || action == "propose_change" {
+		req.Operations = syncBulletinSAMFromMasterTxV70(ctx, tx, tenant, saveFactoryID, req.Operations)
+		ops, summary = computeOperationBulletin(req.Operations, req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay, owned)
+		opsJSON, _ = json.Marshal(ops)
+		sumJSON, _ = json.Marshal(summary)
 	}
 
 	if dupErr := validateUniqueOBOperationIDs(req.Operations); dupErr != nil {
 		http.Error(w, dupErr.Error(), http.StatusUnprocessableEntity)
 		return
 	}
+	if rdrErr := validateIntraBulletinReaderUniquenessV70(req.Operations); rdrErr != nil {
+		http.Error(w, rdrErr.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	saveLineID := strings.ToUpper(strings.TrimSpace(req.LineID))
+	if saveLineID == "" {
+		saveLineID = "LINE-01"
+	}
 	if action == "submit" || action == "manager_review" || action == "approve" || action == "propose_change" {
-		if clashErr := checkTransactionalOBClashesV69(ctx, tx, tenant, targetID, styleCode, req.ValidFrom, req.ValidTo, req.Operations); clashErr != nil {
+		if clashErr := checkTransactionalOBClashesV70(ctx, tx, tenant, saveFactoryID, targetID, styleCode, poNumber, saveLineID, req.ValidFrom, req.ValidTo, req.Operations, req.LinePlans); clashErr != nil {
 			http.Error(w, clashErr.Error(), http.StatusConflict)
 			return
 		}
@@ -2037,13 +2168,34 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	case "approve":
 		nextStatus = "APPROVED"
 	case "propose_change":
+		if parentApprovedID == "" {
+			_ = tx.QueryRowContext(ctx, `
+				SELECT id::text FROM operation_bulletins_v59
+				WHERE tenant_id=$1 AND style_code=$2 AND po_number=$3 AND status IN ('APPROVED', 'IN_PRODUCTION')
+				ORDER BY version_no DESC LIMIT 1`, tenant, styleCode, poNumber).Scan(&parentApprovedID)
+		}
 		nextStatus = "CHANGE_FOR_APPROVAL"
 	case "in_production":
 		nextStatus = "IN_PRODUCTION"
-	case "complete":
+	case "complete", "release":
 		nextStatus = "COMPLETED"
 	case "withdraw":
+		if targetStatus == "APPROVED" || targetStatus == "IN_PRODUCTION" {
+			http.Error(w, "ERR_ALREADY_APPROVED: Approved bulletins cannot be withdrawn unilaterally; submit a cancellation for Production Manager approval.", http.StatusConflict)
+			return
+		}
 		nextStatus = "WITHDRAWN"
+	case "approve_cancel":
+		cancelNote := strings.TrimSpace(req.CancelReason)
+		if cancelNote == "" {
+			cancelNote = strings.TrimSpace(req.ReviewComment)
+		}
+		if cancelNote == "" {
+			http.Error(w, "ERR_CANCEL_REASON_REQUIRED: Production Manager must record a reason when approving bulletin cancellation.", http.StatusBadRequest)
+			return
+		}
+		req.CancelReason = cancelNote
+		nextStatus = "CANCELLED"
 	}
 
 	validFrom := parseOBValidityTimeV67(req.ValidFrom)
@@ -2084,6 +2236,11 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			return
 		}
 	} else {
+		// Prevent PM/Approver from overwriting original prepared_by!
+		prepOverride := ""
+		if action == "save_draft" || action == "submit" {
+			prepOverride = actor
+		}
 		if _, err = tx.ExecContext(ctx, `
 			UPDATE operation_bulletins_v59
 			SET status=$3,
@@ -2102,10 +2259,22 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			strings.TrimSpace(req.Description), strings.TrimSpace(req.Fabric),
 			req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay,
 			string(opsJSON), string(sumJSON),
-			validFrom, validTo, allowedDurMin, orderQty, actor); err != nil {
+			validFrom, validTo, allowedDurMin, orderQty, prepOverride); err != nil {
 			http.Error(w, "Failed to update operation bulletin", http.StatusServiceUnavailable)
 			return
 		}
+	}
+
+	persistBulletinV70ColsTx(ctx, tx, tenant, saveFactoryID, saveLineID, targetID, parentApprovedID, req, action, nextStatus, actor)
+
+	if action == "approve" {
+		// Supersede any prior APPROVED / IN_PRODUCTION revision of the same (style_code, po_number) and release old holds immediately!
+		_ = execWithSavepointV70(ctx, tx, "sp_supersede_prior_ob_v70", `
+			UPDATE public.operation_bulletins_v59
+			SET status='COMPLETED', released_at=clock_timestamp(), updated_at=clock_timestamp()
+			WHERE tenant_id=$1 AND style_code=$2 AND po_number=$3 AND id <> $4::uuid
+			  AND status IN ('APPROVED', 'IN_PRODUCTION')`,
+			tenant, styleCode, poNumber, targetID)
 	}
 
 	if action == "manager_review" {
@@ -2163,6 +2332,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		http.Error(w, "Failed to reload saved bulletin", http.StatusServiceUnavailable)
 		return
 	}
+	enrichBulletinV70ColsTx(ctx, tx, tenant, &saved)
 	if saved.PreparedBy != "" && saved.ReviewedBy != "" && strings.EqualFold(saved.PreparedBy, saved.ReviewedBy) {
 		saved.Summary.GovernanceWarnings = append(saved.Summary.GovernanceWarnings, fmt.Sprintf("Separation-of-duties advisory: Prepared By (%s) and Manager Review (%s) are the same account.", saved.PreparedBy, saved.ReviewedBy))
 	}
@@ -2171,12 +2341,56 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	// Wire each OB row's Reader ID + RFID scan mode checkboxes directly to public.rfid_readers_v67
 	syncOBReadersV67(ctx, tx, tenant, saved.ID, saved.Operations)
 	versions := listOBVersions(ctx, tx, tenant, saved.StyleCode, saved.PONumber)
-	if strings.TrimSpace(req.ReviewComment) != "" || len(req.CalendarPlan) > 0 {
-		if metaErr := upsertOBV69MetaTx(ctx, tx, tenant, targetID, req.ReviewComment, req.CalendarPlan, nil); metaErr != nil {
+	calMeta := req.CalendarPlan
+	if len(calMeta) == 0 && len(req.WorkingCalendar) > 0 {
+		calMeta = req.WorkingCalendar
+	}
+	if strings.TrimSpace(req.ReviewComment) != "" || len(calMeta) > 0 || len(req.LinePlans) > 0 {
+		if metaErr := upsertOBV69MetaTx(ctx, tx, tenant, targetID, req.ReviewComment, calMeta, req.LinePlans); metaErr != nil {
 			http.Error(w, "Failed to persist v69 metadata", http.StatusServiceUnavailable)
 			return
 		}
 	}
+
+	// Record immutable audit trail & dispatch PRD notifications
+	auditAct := "EDIT"
+	switch action {
+	case "save_draft":
+		if targetVer == 1 && targetStatus == "" {
+			auditAct = "CREATE"
+		}
+	case "submit", "manager_review":
+		auditAct = "SUBMIT"
+		createOBNotificationTxV70(ctx, tx, tenant, saveFactoryID, OBRoleProductionManager, "", "SUBMITTED_FOR_APPROVAL", "INFO", saved.ID,
+			fmt.Sprintf("Bulletin Submitted: %s (%s) v%d", saved.StyleCode, saved.BulletinCode, saved.VersionNo),
+			fmt.Sprintf("Submitted by %s on line %s. Provisional resource holds active.", actor, saved.LineID))
+	case "propose_change":
+		auditAct = "PROPOSE_CHANGE"
+		createOBNotificationTxV70(ctx, tx, tenant, saveFactoryID, OBRoleProductionManager, "", "CHANGE_PROPOSED", "WARN", saved.ID,
+			fmt.Sprintf("Change Proposed: %s v%d", saved.StyleCode, saved.VersionNo),
+			fmt.Sprintf("Proposed by %s; current approved bulletin remains active until approved.", actor))
+	case "reject", "return_to_ie":
+		auditAct = "REJECT"
+		createOBNotificationTxV70(ctx, tx, tenant, saveFactoryID, OBRoleIE, saved.PreparedBy, "REJECTED_TO_IE", "WARN", saved.ID,
+			fmt.Sprintf("Bulletin Returned: %s v%d", saved.StyleCode, saved.VersionNo),
+			fmt.Sprintf("Returned by %s: %s", actor, req.ReviewComment))
+	case "approve":
+		auditAct = "APPROVE"
+		createOBNotificationTxV70(ctx, tx, tenant, saveFactoryID, OBRoleIE, saved.PreparedBy, "APPROVED", "INFO", saved.ID,
+			fmt.Sprintf("Bulletin Approved: %s v%d", saved.StyleCode, saved.VersionNo),
+			fmt.Sprintf("Approved by %s. Firm resource blocks active.", actor))
+	case "complete", "release":
+		auditAct = "RELEASE"
+	case "withdraw":
+		auditAct = "WITHDRAW"
+	case "approve_cancel":
+		auditAct = "CANCEL"
+	}
+	appendOBAuditTrailTxV70(ctx, tx, tenant, saveFactoryID, saved.ID, "BULLETIN", saved.ID, auditAct, actor, principal.Roles,
+		map[string]any{"previous_status": targetStatus},
+		map[string]any{"status": saved.Status, "version_no": saved.VersionNo, "line_id": saved.LineID, "bulletin_code": saved.BulletinCode},
+		nonEmptyOr(req.ReviewComment, req.ApprovalNote))
+
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "Commit failed", http.StatusServiceUnavailable)
 		return
@@ -2184,8 +2398,9 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	docJSON(w, http.StatusOK, map[string]any{
 		"bulletin":       saved,
 		"versions":       versions,
-		"can_approve":    canApprove,
+		"can_approve":    canApprove && checkOBSeparationOfDutiesV70(actor, saved.PreparedBy, saved.ProposedBy, saved.Status) == nil,
 		"current_actor":  actor,
+		"current_roles":  principal.Roles,
 		"owned_machines": owned,
 	})
 }
