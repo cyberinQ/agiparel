@@ -602,4 +602,18 @@
       if (typeof window.__agiparelOBRender === 'function') window.__agiparelOBRender();
     }, true);
   }
+
+  // Batch 8: Export active Operation Bulletin as Excel (.xlsx)
+  const xlsxBtn = $('btn-export-xlsx');
+  if (xlsxBtn) {
+    xlsxBtn.addEventListener('click', () => {
+      const doc = window.__agiparelOBDoc || {};
+      const id = String(doc.id || $('v69-clash-bul')?.value || '').trim();
+      if (!id) {
+        alert('Save the Operation Bulletin first before exporting to Excel (.xlsx).');
+        return;
+      }
+      window.location.href = '/api/v1/operation-bulletin/export-xlsx?id=' + encodeURIComponent(id);
+    });
+  }
 })();
