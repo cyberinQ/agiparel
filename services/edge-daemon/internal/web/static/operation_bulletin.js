@@ -1688,7 +1688,11 @@
             for (const lib of availLibOps) {
               const o = document.createElement('option');
               o.value = lib.op_code;
-              o.textContent = `${lib.op_code} · ${lib.op_name}`;
+              const des = Number(lib.desired_sam || lib.base_sam) || 0;
+              const best = Number(lib.best_sam_achieved) || 0;
+              const avg = Number(lib.average_sam) || 0;
+              const plan = best > 0 ? best : des;
+              o.textContent = `${lib.op_code} · ${lib.op_name} [SAM ${plan.toFixed(2)} | D:${des.toFixed(2)} B:${best > 0 ? best.toFixed(2) : '—'} A:${avg > 0 ? avg.toFixed(2) : '—'}]`;
               if (curCode && lib.op_code.toUpperCase() === curCode.toUpperCase()) {
                 o.selected = true;
                 curCodeIncluded = true;
@@ -1718,7 +1722,17 @@
               state.doc.operations[gIdx].operation_id = val;
               if (lib) {
                 state.doc.operations[gIdx].description = lib.op_name;
-                if (Number(lib.base_sam) > 0) state.doc.operations[gIdx].sam = Number(lib.base_sam);
+                const des = Number(lib.desired_sam || lib.base_sam) || 0;
+                const best = Number(lib.best_sam_achieved) || 0;
+                const avg = Number(lib.average_sam) || 0;
+                const plan = best > 0 ? best : des;
+                if (des > 0) state.doc.operations[gIdx].desired_sam = des;
+                if (best > 0) state.doc.operations[gIdx].best_sam_achieved = best;
+                if (avg > 0) state.doc.operations[gIdx].average_sam = avg;
+                if (plan > 0) {
+                  state.doc.operations[gIdx].planning_sam = plan;
+                  state.doc.operations[gIdx].sam = plan;
+                }
                 if (!state.doc.operations[gIdx].machine_id && lib.machine_type) {
                   state.doc.operations[gIdx].machine_type = normalizeIEMachineType(lib.machine_type);
                 }
@@ -1766,6 +1780,21 @@
             bn.textContent = 'BOTTLENECK';
             descTd.appendChild(bn);
           }
+          if (typeof op.balance_pct === 'number' && op.balance_color) {
+            const bp = document.createElement('span');
+            const bg = op.balance_color === 'GREEN' ? '#dcfce7' : (op.balance_color === 'AMBER' ? '#fef3c7' : '#fee2e2');
+            const fg = op.balance_color === 'GREEN' ? '#166534' : (op.balance_color === 'AMBER' ? '#92400e' : '#991b1b');
+            bp.style.cssText = `display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:${bg};color:${fg};`;
+            bp.textContent = `Bal ${op.balance_pct.toFixed(1)}%`;
+            bp.title = 'Assigned hourly capacity vs target/hr (Green >=100%, Amber 90-99%, Red <90%)';
+            descTd.appendChild(bp);
+          }
+          if (op.operation_order >= 2) {
+            const ord = document.createElement('span');
+            ord.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;background:#e0e7ff;color:#3730a3;';
+            ord.textContent = op.operation_order === 2 ? '2nd Op (90%)' : `${op.operation_order}th Op (80%)`;
+            descTd.appendChild(ord);
+          }
           if (op.track_validate) {
             const vp = document.createElement('button');
             vp.type = 'button';
@@ -1777,14 +1806,18 @@
           }
           tr.appendChild(descTd);
 
-          // 4. SAM (fixed & auto-populated from system — not editable in bulletin)
+          // 4. SAM (Planning SAM + Desired / Best / Average SAM from library, frozen at submission)
           const samTd = document.createElement('td');
-          samTd.className = 'ob-num ob-bold';
-          const samBadge = document.createElement('span');
-          samBadge.className = 'ob-sam-fixed';
-          samBadge.textContent = op.sam.toFixed(2);
-          samBadge.title = 'Fixed SAM auto-populated from system (not editable in bulletin)';
-          samTd.appendChild(samBadge);
+          samTd.className = 'col-num ob-bold';
+          const desSam = Number(op.desired_sam || op.sam) || 0;
+          const bestSam = Number(op.best_sam_achieved) || 0;
+          const avgSam = Number(op.average_sam) || 0;
+          const planSam = Number(op.planning_sam) || (bestSam > 0 ? bestSam : desSam);
+          samTd.innerHTML = `
+            <div style="font-weight:700;font-size:13px;line-height:1.2;">${planSam.toFixed(2)}</div>
+            <div style="font-size:10px;font-weight:500;color:#64748b;line-height:1.25;white-space:nowrap;" title="Desired SAM / Best SAM Achieved / Average SAM">
+              D:${desSam.toFixed(2)} · B:${bestSam > 0 ? bestSam.toFixed(2) : '—'} · A:${avgSam > 0 ? avgSam.toFixed(2) : '—'}
+            </div>`;
           tr.appendChild(samTd);
 
           // 5. Operator ID (click opens Operator Allocation Worksheet showing AVAILABLE-ONLY operators & multi-pick target reconciliation)

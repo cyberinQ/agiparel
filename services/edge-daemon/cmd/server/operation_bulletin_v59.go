@@ -135,6 +135,14 @@ type operationBulletinOp struct {
 	CanonicalMachineClass string   `json:"canonical_machine_class,omitempty"`
 	SkillGrade            string   `json:"skill_grade,omitempty"`
 	SAM                   float64  `json:"sam"`
+	DesiredSAM            float64  `json:"desired_sam,omitempty"`
+	BestSAMAchieved       float64  `json:"best_sam_achieved,omitempty"`
+	AverageSAM            float64  `json:"average_sam,omitempty"`
+	PlanningSAM           float64  `json:"planning_sam,omitempty"`
+	OperationOrder        int      `json:"operation_order,omitempty"`
+	BalancePct            float64  `json:"balance_pct,omitempty"`
+	BalanceColor          string   `json:"balance_color,omitempty"`
+	GapReason             string   `json:"gap_reason,omitempty"`
 	NoOfOperators         float64  `json:"no_of_operators"`
 	OperatorAlloc         float64  `json:"operator_alloc,omitempty"`
 	NoOfWS                float64  `json:"no_of_ws"`
