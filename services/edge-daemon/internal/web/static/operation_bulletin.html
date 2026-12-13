@@ -242,6 +242,70 @@
       </section>
 
       <!-- Section-Grouped Operations Breakdown Table -->
+      <details id="ob-v69-plan-drawer" class="ob-drawer" style="margin:10px 0;">
+        <summary style="cursor:pointer;font-weight:600;font-size:13px;">
+          Schedule, Line Calendar &amp; Change Diff (OB Guidelines)
+        </summary>
+        <div style="padding:10px 0 4px 0;">
+          <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+            <button type="button" class="ob-btn primary" data-v69-tab="plan">Working Calendar &amp; End-Time</button>
+            <button type="button" class="ob-btn secondary" data-v69-tab="clash">Line Calendar &amp; Clash Check</button>
+            <button type="button" class="ob-btn secondary" data-v69-tab="diff">Change Comparison (PM)</button>
+          </div>
+
+          <div data-v69-pane="plan">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:8px;">
+              <label style="font-size:12px;">Line ID<input id="v69-line-id" type="text" value="LINE-01" style="width:100%;"></label>
+              <label style="font-size:12px;">Order Qty<input id="v69-order-qty" type="number" value="16800" style="width:100%;"></label>
+              <label style="font-size:12px;">Cut Allow %<input id="v69-cut-allow" type="number" step="0.1" value="2" style="width:100%;"></label>
+              <label style="font-size:12px;">Target / Day<input id="v69-target-day" type="number" value="1200" style="width:100%;"></label>
+              <label style="font-size:12px;">Start-up Hrs<input id="v69-startup-hrs" type="number" step="0.5" value="17" style="width:100%;"></label>
+              <label style="font-size:12px;">Shift Start<input id="v69-shift-start" type="time" value="09:00" style="width:100%;"></label>
+              <label style="font-size:12px;">Shift End<input id="v69-shift-end" type="time" value="17:30" style="width:100%;"></label>
+              <label style="font-size:12px;">Break Start<input id="v69-break-start" type="time" value="13:00" style="width:100%;"></label>
+              <label style="font-size:12px;">Break End<input id="v69-break-end" type="time" value="13:30" style="width:100%;"></label>
+              <label style="font-size:12px;">Weekly Off<input id="v69-weekly-off" type="text" value="Sunday" style="width:100%;"></label>
+              <label style="font-size:12px;">Holidays (CSV)<input id="v69-holidays" type="text" placeholder="YYYY-MM-DD" style="width:100%;"></label>
+              <label style="font-size:12px;">Line Available From<input id="v69-start-dt" type="datetime-local" value="2027-05-05T10:00" style="width:100%;"></label>
+              <label style="font-size:12px;">Delivery Date<input id="v69-delivery-dt" type="date" value="2027-06-10" style="width:100%;"></label>
+            </div>
+            <button type="button" id="v69-calc-btn" class="ob-btn primary">Calculate Planned End-Time</button>
+            <div id="v69-plan-out" style="margin-top:8px;"></div>
+          </div>
+
+          <div data-v69-pane="clash" hidden>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;">
+              <label style="font-size:12px;">Bulletin ID<input id="v69-clash-bul" type="text" value="DRAFT-CURRENT" style="width:100%;"></label>
+              <label style="font-size:12px;">Line ID<input id="v69-clash-line" type="text" value="LINE-01" style="width:100%;"></label>
+              <label style="font-size:12px;">Window Start<input id="v69-clash-start" type="datetime-local" value="2027-05-05T10:00" style="width:100%;"></label>
+              <label style="font-size:12px;">Window End<input id="v69-clash-end" type="datetime-local" value="2027-05-24T14:30" style="width:100%;"></label>
+              <label style="font-size:12px;">Operators (CSV)<input id="v69-clash-ops" type="text" placeholder="OP-A, OP-B" style="width:100%;"></label>
+              <label style="font-size:12px;">Machines (CSV)<input id="v69-clash-mcs" type="text" placeholder="MC-01, MC-02" style="width:100%;"></label>
+              <label style="font-size:12px;">Readers (CSV)<input id="v69-clash-rdrs" type="text" placeholder="NFC-1, NFC-2" style="width:100%;"></label>
+            </div>
+            <button type="button" id="v69-clash-btn" class="ob-btn primary">Check Clashes &amp; Next Free Slot</button>
+            <div id="v69-clash-out" style="margin-top:8px;"></div>
+          </div>
+
+          <div data-v69-pane="diff" hidden>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:8px;">
+              <label style="font-size:12px;">Approved Start<input id="v69-diff-old-start" type="datetime-local" value="2027-05-05T10:00" style="width:100%;"></label>
+              <label style="font-size:12px;">Approved End<input id="v69-diff-old-end" type="datetime-local" value="2027-05-24T14:30" style="width:100%;"></label>
+              <label style="font-size:12px;">Approved Ops (CSV)<input id="v69-diff-old-ops" type="text" placeholder="OP-A, OP-B" style="width:100%;"></label>
+              <label style="font-size:12px;">Approved Machines<input id="v69-diff-old-mcs" type="text" placeholder="MC-01" style="width:100%;"></label>
+              <label style="font-size:12px;">Approved Readers<input id="v69-diff-old-rdrs" type="text" placeholder="NFC-1" style="width:100%;"></label>
+              <label style="font-size:12px;">Proposed Start<input id="v69-diff-new-start" type="datetime-local" value="2027-05-05T10:00" style="width:100%;"></label>
+              <label style="font-size:12px;">Proposed End<input id="v69-diff-new-end" type="datetime-local" value="2027-05-26T14:30" style="width:100%;"></label>
+              <label style="font-size:12px;">Proposed Ops (CSV)<input id="v69-diff-new-ops" type="text" placeholder="OP-A, OP-C" style="width:100%;"></label>
+              <label style="font-size:12px;">Proposed Machines<input id="v69-diff-new-mcs" type="text" placeholder="MC-01" style="width:100%;"></label>
+              <label style="font-size:12px;">Proposed Readers<input id="v69-diff-new-rdrs" type="text" placeholder="NFC-1" style="width:100%;"></label>
+            </div>
+            <button type="button" id="v69-diff-btn" class="ob-btn primary">Compare Approved vs Proposed</button>
+            <div id="v69-diff-out" style="margin-top:8px;"></div>
+          </div>
+        </div>
+      </details>
+
       <section class="ob-ops-section" id="ob-ops-section" aria-label="Operations table">
         <div class="ob-ops-filter-bar no-print">
           <span class="ob-filter-label">Filter by Section:</span>
@@ -700,5 +764,6 @@
   </dialog>
 
   <script src="/static/operation_bulletin.js"></script>
+  <script src="/static/ob_guidelines_ui_v69.js"></script>
 </body>
 </html>
