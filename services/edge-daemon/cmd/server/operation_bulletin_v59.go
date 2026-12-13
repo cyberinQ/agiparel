@@ -318,6 +318,8 @@ type operationBulletinSaveRequest struct {
 	WindowTo            string                   `json:"window_to,omitempty"`
 	ApprovalNote        string                   `json:"approval_note,omitempty"`
 	ActorID             string                   `json:"actor_id,omitempty"`
+	ReviewComment       string                   `json:"review_comment,omitempty"`
+	CalendarPlan        json.RawMessage          `json:"calendar_plan,omitempty"`
 }
 
 func isManualMachineType(mt string) bool {
@@ -2013,7 +2015,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		http.Error(w, dupErr.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	if action == "manager_review" || action == "approve" {
+	if action == "submit" || action == "manager_review" || action == "approve" || action == "propose_change" {
 		if clashErr := checkTransactionalOBClashesV69(ctx, tx, tenant, targetID, styleCode, req.ValidFrom, req.ValidTo, req.Operations); clashErr != nil {
 			http.Error(w, clashErr.Error(), http.StatusConflict)
 			return
@@ -2022,10 +2024,26 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 
 	nextStatus := "DRAFT"
 	switch action {
+	case "submit":
+		nextStatus = "SUBMITTED"
 	case "manager_review":
 		nextStatus = "MANAGER_REVIEWED"
+	case "reject", "return_to_ie":
+		if strings.TrimSpace(req.ReviewComment) == "" {
+			http.Error(w, "ERR_COMMENT_REQUIRED: Production Manager must provide a rejection comment when returning a bulletin to IE.", http.StatusBadRequest)
+			return
+		}
+		nextStatus = "RETURNED"
 	case "approve":
 		nextStatus = "APPROVED"
+	case "propose_change":
+		nextStatus = "CHANGE_FOR_APPROVAL"
+	case "in_production":
+		nextStatus = "IN_PRODUCTION"
+	case "complete":
+		nextStatus = "COMPLETED"
+	case "withdraw":
+		nextStatus = "WITHDRAWN"
 	}
 
 	validFrom := parseOBValidityTimeV67(req.ValidFrom)

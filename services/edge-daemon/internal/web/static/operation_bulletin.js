@@ -1349,6 +1349,7 @@
     const opOrderByOperator = new Map();
     const shiftHrsV69 = Math.max(1, (Number(d.shift_minutes) || 480) / 60);
     const targetHrV69 = (Number(d.planned_target_per_day) || 0) / shiftHrsV69;
+    const capByOpKey = new Map();
     for (const op of operations) {
       const opId = String(op.operator_id || '').trim().toUpperCase();
       let order = 1;
@@ -1359,11 +1360,25 @@
       const decay = order === 1 ? 1.0 : (order === 2 ? 0.9 : 0.8);
       op.operation_order = order;
       op.decay_factor = decay;
-      const sam = Number(op.sam) || 0;
-      const eff = (Number(op.operator_efficiency_pct) || Number(d.target_efficiency_pct) || 100) / 100;
-      const share = (Number(op.operator_alloc_pct) || 100) / 100;
-      const capHr = sam > 0 ? (60 / sam) * eff * decay * share : 0;
-      const balPct = targetHrV69 > 0 ? Math.round((capHr / targetHrV69) * 1000) / 10 : 100;
+      const planSam = Number(op.planning_sam || op.best_sam_achieved || op.desired_sam || op.sam) || 0;
+      const eff = (Number(op.operator_eff_pct || op.operator_efficiency_pct) || Number(d.target_efficiency_pct) || 100) / 100;
+      const share = Number(op.operator_alloc) > 0
+        ? Math.min(1, Number(op.operator_alloc))
+        : ((Number(op.operator_alloc_pct) || 100) / 100);
+      const rowCapHr = planSam > 0 ? (60 / planSam) * eff * decay * share : 0;
+      op._row_cap_hr = Math.round(rowCapHr * 100) / 100;
+      const opKey = String(op.operation_id || op.description || op.sl_no).trim().toUpperCase();
+      capByOpKey.set(opKey, (capByOpKey.get(opKey) || 0) + rowCapHr);
+    }
+    for (const op of operations) {
+      const planSam = Number(op.planning_sam || op.best_sam_achieved || op.desired_sam || op.sam) || 0;
+      const opKey = String(op.operation_id || op.description || op.sl_no).trim().toUpperCase();
+      const totalCapHr = Math.round((capByOpKey.get(opKey) || 0) * 100) / 100;
+      const theoOps = targetHrV69 > 0 && planSam > 0 ? Math.round(((targetHrV69 * planSam) / 60) * 100) / 100 : 0;
+      const balPct = targetHrV69 > 0 ? Math.round((totalCapHr / targetHrV69) * 1000) / 10 : 100;
+      op.theoretical_ops = theoOps;
+      op.assigned_cap_hr = totalCapHr;
+      op.target_hr = Math.round(targetHrV69 * 100) / 100;
       op.balance_pct = balPct;
       op.balance_color = balPct >= 100 ? 'GREEN' : (balPct >= 90 ? 'AMBER' : 'RED');
     }
@@ -1786,8 +1801,12 @@
             const fg = op.balance_color === 'GREEN' ? '#166534' : (op.balance_color === 'AMBER' ? '#92400e' : '#991b1b');
             bp.style.cssText = `display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:${bg};color:${fg};`;
             bp.textContent = `Bal ${op.balance_pct.toFixed(1)}%`;
-            bp.title = 'Assigned hourly capacity vs target/hr (Green >=100%, Amber 90-99%, Red <90%)';
+            bp.title = `Combined op capacity: ${Number(op.assigned_cap_hr || 0).toFixed(1)} vs target ${Number(op.target_hr || 0).toFixed(1)} pcs/hr (Green >=100%, Amber 90-99%, Red <90%)`;
             descTd.appendChild(bp);
+            const meta = document.createElement('div');
+            meta.style.cssText = 'font-size:10px;color:#475569;margin-top:2px;';
+            meta.textContent = `Theo: ${Number(op.theoretical_ops || 0).toFixed(2)} ops · Cap: ${Number(op.assigned_cap_hr || 0).toFixed(1)} / ${Number(op.target_hr || 0).toFixed(1)} pcs/hr` + (op.gap_reason ? ` · Gap: ${op.gap_reason}` : '');
+            descTd.appendChild(meta);
           }
           if (op.operation_order >= 2) {
             const ord = document.createElement('span');
