@@ -180,12 +180,121 @@
     if ($('v69-clash-rdrs')) $('v69-clash-rdrs').value = uniq(ops.map((o) => o.reader_id));
   });
 
-  // Visual Line Calendar table
+  // #3 Cross-Bulletin Resource Filtering (hides/flags resources held by other bulletins in active window)
+  window.__agiparelBlockedResources = { OPERATOR: new Set(), MACHINE: new Set(), READER: new Set(), details: new Map() };
+
+  async function refreshCrossBulletinHolds(doc) {
+    const d = doc || {};
+    const vf = String(d.valid_from || $('v69-clash-start')?.value || '').slice(0, 16);
+    const vt = String(d.valid_to || $('v69-clash-end')?.value || '').slice(0, 16);
+    const curID = String(d.id || $('v69-clash-bul')?.value || '').trim().toUpperCase();
+    const stateObj = { OPERATOR: new Set(), MACHINE: new Set(), READER: new Set(), details: new Map() };
+    if (!vf || !vt) {
+      window.__agiparelBlockedResources = stateObj;
+      return;
+    }
+    try {
+      const qs = new URLSearchParams({ from: vf, to: vt });
+      const res = await fetch('/api/v1/operation-bulletin/resource-schedule?' + qs.toString(), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      for (const r of (data.schedule || [])) {
+        if (curID && String(r.bulletin_id || '').trim().toUpperCase() === curID) continue;
+        if (r.block_level === 'NONE') continue;
+        const rType = String(r.resource_type || '').toUpperCase();
+        const rId = String(r.resource_id || '').trim().toUpperCase();
+        if (stateObj[rType] && rId) {
+          stateObj[rType].add(rId);
+          stateObj.details.set(`${rType}:${rId}`, r);
+        }
+      }
+    } catch {}
+    window.__agiparelBlockedResources = stateObj;
+    applyCrossBulletinFilters();
+  }
+
+  function applyCrossBulletinFilters() {
+    const blk = window.__agiparelBlockedResources;
+    if (!blk) return;
+
+    // Filter Operator Allocation modal rows (#ob-oa-tbody)
+    const oaBody = $('ob-oa-tbody');
+    if (oaBody && blk.OPERATOR.size > 0) {
+      oaBody.querySelectorAll('tr').forEach((tr) => {
+        const cb = tr.querySelector('input[type="checkbox"]');
+        const txt = (tr.textContent || '').toUpperCase();
+        let matched = null;
+        for (const id of blk.OPERATOR) {
+          if (txt.includes(id)) { matched = id; break; }
+        }
+        if (matched) {
+          if (cb && cb.checked) {
+            tr.style.background = '#fef2f2';
+            tr.title = `CLASH: ${matched} is held by another bulletin in this period`;
+          } else {
+            tr.style.display = 'none';
+          }
+        }
+      });
+    }
+
+    // Filter Workstation / Machine Allocation modal rows (#ob-wa-tbody)
+    const waBody = $('ob-wa-tbody');
+    if (waBody && blk.MACHINE.size > 0) {
+      waBody.querySelectorAll('tr').forEach((tr) => {
+        const cb = tr.querySelector('input[type="checkbox"], input[type="radio"]');
+        const txt = (tr.textContent || '').toUpperCase();
+        let matched = null;
+        for (const id of blk.MACHINE) {
+          if (txt.includes(id)) { matched = id; break; }
+        }
+        if (matched) {
+          if (cb && cb.checked) {
+            tr.style.background = '#fef2f2';
+            tr.title = `CLASH: ${matched} is held by another bulletin in this period`;
+          } else {
+            tr.style.display = 'none';
+          }
+        }
+      });
+    }
+
+    // Filter Reader dropdown options in main OB table (#ob-ops-tbody)
+    const opsBody = $('ob-ops-tbody');
+    if (opsBody && blk.READER.size > 0) {
+      opsBody.querySelectorAll('select').forEach((sel) => {
+        for (const opt of sel.options) {
+          const val = String(opt.value || '').trim().toUpperCase();
+          if (val && blk.READER.has(val) && !opt.selected) {
+            opt.hidden = true;
+            opt.disabled = true;
+          }
+        }
+      });
+    }
+  }
+
+  // Re-apply filters whenever allocation modals or operations table re-render
+  ['ob-oa-tbody', 'ob-wa-tbody', 'ob-ops-tbody'].forEach((id) => {
+    const el = $(id);
+    if (el) {
+      new MutationObserver(() => applyCrossBulletinFilters()).observe(el, { childList: true });
+    }
+  });
+
+  window.addEventListener('agiparel:ob-synced', (ev) => {
+    void refreshCrossBulletinHolds(ev.detail || {});
+  });
+
+  // #5 Visual Day-by-Hour Line Calendar (06:00 to 22:00 hourly grid + Apply Next Free Slot)
   const calBtn = $('v69-cal-btn');
   if (calBtn) {
     calBtn.addEventListener('click', async () => {
       const out = $('v69-cal-out');
-      out.innerHTML = '<span style="color:#64748b;">Loading line calendar…</span>';
+      out.innerHTML = '<span style="color:#64748b;">Loading day-by-hour line calendar…</span>';
       try {
         const res = await fetch('/api/v1/operation-bulletin/resource-schedule', { credentials: 'same-origin', cache: 'no-store' });
         if (!res.ok) {
@@ -193,30 +302,82 @@
           return;
         }
         const data = await res.json();
-        const rows = data.schedule || [];
+        const rows = (data.schedule || []).filter((r) => r.block_level !== 'NONE');
         if (!rows.length) {
-          out.innerHTML = '<span style="font-size:12px;color:#64748b;">No scheduled resource windows found yet.</span>';
+          out.innerHTML = '<span style="font-size:12px;color:#64748b;">No held or firm bulletin windows scheduled yet.</span>';
           return;
         }
-        const trs = rows.slice(0, 40).map((r) => `
-          <tr>
-            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${r.style_code} (${r.po_number})</td>
-            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${badge(r.block_level, r.block_level === 'FIRM_BLOCK' ? 'err' : 'warn')}</td>
-            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${r.valid_from} &rarr; ${r.valid_to}</td>
-            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${r.resource_type}: <strong>${r.resource_id}</strong></td>
-          </tr>`).join('');
+
+        // Deduplicate by bulletin window to plot clean day-by-hour bars
+        const byWin = new Map();
+        let latestEnd = '';
+        for (const r of rows) {
+          const key = `${r.bulletin_id}|${r.valid_from}|${r.valid_to}`;
+          if (!byWin.has(key)) {
+            byWin.set(key, { ...r, resources: [] });
+          }
+          byWin.get(key).resources.push(`${r.resource_type}:${r.resource_id}`);
+          if (r.valid_to > latestEnd) latestEnd = r.valid_to;
+        }
+
+        const hours = Array.from({ length: 16 }, (_, i) => i + 6); // 06:00 .. 21:00
+        const dayMap = new Map();
+        for (const w of byWin.values()) {
+          const startDate = String(w.valid_from).slice(0, 10);
+          const endDate = String(w.valid_to).slice(0, 10);
+          const cur = new Date(startDate + 'T00:00:00Z');
+          const end = new Date(endDate + 'T00:00:00Z');
+          for (let step = 0; step < 31 && cur <= end; step++) {
+            const dk = cur.toISOString().slice(0, 10);
+            if (!dayMap.has(dk)) dayMap.set(dk, []);
+            dayMap.get(dk).push(w);
+            cur.setUTCDate(cur.getUTCDate() + 1);
+          }
+        }
+
+        const sortedDays = [...dayMap.keys()].sort().slice(0, 14);
+        const thHours = hours.map((h) => `<th style="padding:3px 2px;text-align:center;font-size:10px;border-left:1px solid #e2e8f0;">${String(h).padStart(2, '0')}</th>`).join('');
+        const bodyRows = sortedDays.map((day) => {
+          const wins = dayMap.get(day);
+          const cells = hours.map((h) => {
+            const slotStart = `${day}T${String(h).padStart(2, '0')}:00`;
+            const slotEnd = `${day}T${String(h + 1).padStart(2, '0')}:00`;
+            const hit = wins.find((w) => w.valid_from < slotEnd && w.valid_to > slotStart);
+            if (!hit) return '<td style="border-left:1px solid #f1f5f9;height:20px;"></td>';
+            const bg = hit.block_level === 'FIRM_BLOCK' ? '#ef4444' : '#f59e0b';
+            const tip = `${hit.style_code} (${hit.po_number}) · ${hit.block_level} · ${hit.valid_from} to ${hit.valid_to} · ${hit.resources.slice(0, 4).join(', ')}`;
+            return `<td style="background:${bg};border-left:1px solid #fff;height:20px;" title="${tip}"></td>`;
+          }).join('');
+          const [yy, mm, dd] = day.split('-');
+          return `<tr><td style="padding:3px 6px;font-size:11px;font-weight:600;white-space:nowrap;border-bottom:1px solid #e2e8f0;">${dd}-${mm}-${yy}</td>${cells}</tr>`;
+        }).join('');
+
         out.innerHTML = `
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px;font-size:12px;">
+            <span><span style="display:inline-block;width:10px;height:10px;background:#ef4444;border-radius:2px;margin-right:4px;"></span>Firm Block</span>
+            <span><span style="display:inline-block;width:10px;height:10px;background:#f59e0b;border-radius:2px;margin-right:4px;"></span>Provisional Hold</span>
+            <span>Next Free Slot: <strong>${latestEnd}</strong></span>
+            <button type="button" id="v69-apply-next-slot" class="ob-btn secondary" style="padding:2px 8px;font-size:11px;">Use Next Free Slot</button>
+          </div>
           <div style="overflow-x:auto;border:1px solid #e2e8f0;border-radius:8px;">
-            <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-              <thead><tr style="background:#f8fafc;">
-                <th style="padding:5px 6px;">Style / PO</th>
-                <th style="padding:5px 6px;">Block</th>
-                <th style="padding:5px 6px;">Window</th>
-                <th style="padding:5px 6px;">Resource</th>
-              </tr></thead>
-              <tbody>${trs}</tbody>
+            <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+              <thead><tr style="background:#f8fafc;"><th style="width:84px;padding:4px 6px;font-size:11px;text-align:left;">Date</th>${thHours}</tr></thead>
+              <tbody>${bodyRows}</tbody>
             </table>
           </div>`;
+
+        const applySlot = $('v69-apply-next-slot');
+        if (applySlot && latestEnd) {
+          applySlot.addEventListener('click', () => {
+            if ($('v69-start-dt')) $('v69-start-dt').value = latestEnd;
+            if ($('v69-clash-start')) $('v69-clash-start').value = latestEnd;
+            const mainVF = $('inp-valid-from');
+            if (mainVF) {
+              mainVF.value = latestEnd;
+              mainVF.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          });
+        }
       } catch (err) {
         out.innerHTML = badge('Network error: ' + err.message, 'err');
       }
@@ -270,4 +431,97 @@
       }
     });
   }
+
+  // #4 Approval Inbox (PM): review pending bulletins/changes with mandatory rejection comment
+  async function loadApprovalInbox() {
+    const out = $('v69-inbox-out');
+    const cnt = $('v69-inbox-count');
+    if (!out) return;
+    out.innerHTML = '<span style="color:#64748b;">Loading pending approvals…</span>';
+    try {
+      const res = await fetch('/api/v1/operation-bulletin', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) {
+        out.innerHTML = badge(await res.text(), 'err');
+        return;
+      }
+      const data = await res.json();
+      const all = data.bulletins || data.versions || [];
+      const pending = all.filter((b) => {
+        const st = String(b.status || '').toUpperCase();
+        return st === 'SUBMITTED' || st === 'MANAGER_REVIEWED' || st === 'CHANGE_FOR_APPROVAL' || st === 'RETURNED';
+      });
+      if (cnt) cnt.textContent = `${pending.length} pending item(s)`;
+      if (!pending.length) {
+        out.innerHTML = '<span style="font-size:12px;color:#64748b;">No bulletins waiting for Production Manager approval.</span>';
+        return;
+      }
+      out.innerHTML = pending.map((b) => `
+        <div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#fff;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <div><strong>${b.style_code || 'Style'}</strong> · PO ${b.po_number || '—'} · v${b.version_no || 1} ${badge(b.status, b.status === 'RETURNED' ? 'err' : 'warn')}</div>
+            <div style="color:#475569;">${String(b.valid_from || '').slice(0, 16) || 'No start'} &rarr; ${String(b.valid_to || '').slice(0, 16) || 'No end'}</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="text" data-inbox-comment="${b.id}" placeholder="PM comment (required on reject)…" style="flex:1;min-width:200px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+            <button type="button" class="ob-btn primary" data-inbox-act="approve" data-inbox-id="${b.id}" data-inbox-style="${b.style_code || ''}" data-inbox-po="${b.po_number || ''}">Approve</button>
+            <button type="button" class="ob-btn secondary" data-inbox-act="reject" data-inbox-id="${b.id}" data-inbox-style="${b.style_code || ''}" data-inbox-po="${b.po_number || ''}">Reject / Return</button>
+          </div>
+        </div>`).join('');
+
+      out.querySelectorAll('[data-inbox-act]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const act = btn.getAttribute('data-inbox-act');
+          const id = btn.getAttribute('data-inbox-id');
+          const styleCode = btn.getAttribute('data-inbox-style');
+          const poNum = btn.getAttribute('data-inbox-po');
+          const commentEl = out.querySelector(`[data-inbox-comment="${id}"]`);
+          const comment = (commentEl ? commentEl.value : '').trim();
+          if (act === 'reject' && !comment) {
+            alert('A rejection comment is required when returning a bulletin to the IE.');
+            if (commentEl) commentEl.focus();
+            return;
+          }
+          try {
+            const fullRes = await fetch('/api/v1/operation-bulletin?id=' + encodeURIComponent(id), { credentials: 'same-origin' });
+            const fullDoc = fullRes.ok ? await fullRes.json() : {};
+            const doc = fullDoc.bulletin || fullDoc;
+            const saveRes = await fetch('/api/v1/operation-bulletin', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id,
+                style_code: doc.style_code || styleCode,
+                po_number: doc.po_number || poNum,
+                buyer: doc.buyer || '',
+                shift_minutes: doc.shift_minutes || 480,
+                target_efficiency_pct: doc.target_efficiency_pct || 70,
+                planned_target_per_day: doc.planned_target_per_day || 0,
+                valid_from: doc.valid_from || '',
+                valid_to: doc.valid_to || '',
+                order_qty: doc.order_qty || 0,
+                operations: doc.operations || [],
+                action: act,
+                review_comment: comment,
+              }),
+            });
+            if (!saveRes.ok) {
+              alert(await saveRes.text());
+              return;
+            }
+            await loadApprovalInbox();
+          } catch (err) {
+            alert('Network error: ' + err.message);
+          }
+        });
+      });
+    } catch (err) {
+      out.innerHTML = badge('Network error: ' + err.message, 'err');
+    }
+  }
+
+  const inboxRefreshBtn = $('v69-inbox-refresh');
+  if (inboxRefreshBtn) inboxRefreshBtn.addEventListener('click', loadApprovalInbox);
+  const inboxTabBtn = drawer.querySelector('[data-v69-tab="inbox"]');
+  if (inboxTabBtn) inboxTabBtn.addEventListener('click', loadApprovalInbox);
 })();

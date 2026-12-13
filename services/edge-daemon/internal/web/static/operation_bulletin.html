@@ -251,6 +251,7 @@
             <button type="button" class="ob-btn primary" data-v69-tab="plan">Working Calendar &amp; End-Time</button>
             <button type="button" class="ob-btn secondary" data-v69-tab="clash">Line Calendar &amp; Clash Check</button>
             <button type="button" class="ob-btn secondary" data-v69-tab="diff">Change Comparison (PM)</button>
+            <button type="button" class="ob-btn secondary" data-v69-tab="inbox">Approval Inbox (PM)</button>
           </div>
 
           <div data-v69-pane="plan">
@@ -307,6 +308,14 @@
             </div>
             <button type="button" id="v69-diff-btn" class="ob-btn primary">Compare Approved vs Proposed</button>
             <div id="v69-diff-out" style="margin-top:8px;"></div>
+          </div>
+
+          <div data-v69-pane="inbox" hidden>
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+              <button type="button" id="v69-inbox-refresh" class="ob-btn primary">Refresh Pending Approvals</button>
+              <span id="v69-inbox-count" style="font-size:12px;color:#475569;"></span>
+            </div>
+            <div id="v69-inbox-out"></div>
           </div>
         </div>
       </details>
