@@ -326,6 +326,7 @@ func main() {
 	mux.HandleFunc("/api/v1/operation-bulletin/plan-calc", server.handleOBPlanCalcV69)
 	mux.HandleFunc("/api/v1/operation-bulletin/calendar-check", server.handleOBCalendarCheckV69)
 	mux.HandleFunc("/api/v1/operation-bulletin/change-diff", server.handleOBChangeDiffV69)
+	mux.HandleFunc("/api/v1/operation-bulletin/resource-schedule", server.handleOBResourceScheduleV69)
 	mux.HandleFunc("/api/v1/buyer-review/techpack-diff", server.handleTechPackDiffV68)
 	mux.HandleFunc("/operation-bulletin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

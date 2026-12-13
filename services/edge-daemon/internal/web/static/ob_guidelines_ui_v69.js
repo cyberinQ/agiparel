@@ -164,6 +164,65 @@
     });
   }
 
+  // Auto-hydrate v69 drawer from active OB state
+  window.addEventListener('agiparel:ob-synced', (ev) => {
+    const d = ev.detail || {};
+    if ($('v69-order-qty') && Number(d.order_qty) > 0) $('v69-order-qty').value = d.order_qty;
+    if ($('v69-target-day') && Number(d.planned_target_per_day) > 0) $('v69-target-day').value = d.planned_target_per_day;
+    if ($('v69-start-dt') && d.valid_from) $('v69-start-dt').value = String(d.valid_from).slice(0, 16);
+    if ($('v69-clash-bul') && d.id) $('v69-clash-bul').value = d.id;
+    if ($('v69-clash-start') && d.valid_from) $('v69-clash-start').value = String(d.valid_from).slice(0, 16);
+    if ($('v69-clash-end') && d.valid_to) $('v69-clash-end').value = String(d.valid_to).slice(0, 16);
+    const ops = Array.isArray(d.operations) ? d.operations : [];
+    const uniq = (arr) => [...new Set(arr.map((x) => String(x || '').trim()).filter(Boolean))].join(', ');
+    if ($('v69-clash-ops')) $('v69-clash-ops').value = uniq(ops.map((o) => o.operator_id));
+    if ($('v69-clash-mcs')) $('v69-clash-mcs').value = uniq(ops.map((o) => o.machine_id || o.workstation_id));
+    if ($('v69-clash-rdrs')) $('v69-clash-rdrs').value = uniq(ops.map((o) => o.reader_id));
+  });
+
+  // Visual Line Calendar table
+  const calBtn = $('v69-cal-btn');
+  if (calBtn) {
+    calBtn.addEventListener('click', async () => {
+      const out = $('v69-cal-out');
+      out.innerHTML = '<span style="color:#64748b;">Loading line calendar…</span>';
+      try {
+        const res = await fetch('/api/v1/operation-bulletin/resource-schedule', { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) {
+          out.innerHTML = badge(await res.text(), 'err');
+          return;
+        }
+        const data = await res.json();
+        const rows = data.schedule || [];
+        if (!rows.length) {
+          out.innerHTML = '<span style="font-size:12px;color:#64748b;">No scheduled resource windows found yet.</span>';
+          return;
+        }
+        const trs = rows.slice(0, 40).map((r) => `
+          <tr>
+            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${r.style_code} (${r.po_number})</td>
+            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${badge(r.block_level, r.block_level === 'FIRM_BLOCK' ? 'err' : 'warn')}</td>
+            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${r.valid_from} &rarr; ${r.valid_to}</td>
+            <td style="padding:4px 6px;border-bottom:1px solid #e2e8f0;">${r.resource_type}: <strong>${r.resource_id}</strong></td>
+          </tr>`).join('');
+        out.innerHTML = `
+          <div style="overflow-x:auto;border:1px solid #e2e8f0;border-radius:8px;">
+            <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+              <thead><tr style="background:#f8fafc;">
+                <th style="padding:5px 6px;">Style / PO</th>
+                <th style="padding:5px 6px;">Block</th>
+                <th style="padding:5px 6px;">Window</th>
+                <th style="padding:5px 6px;">Resource</th>
+              </tr></thead>
+              <tbody>${trs}</tbody>
+            </table>
+          </div>`;
+      } catch (err) {
+        out.innerHTML = badge('Network error: ' + err.message, 'err');
+      }
+    });
+  }
+
   // --- Tab 3: Approved vs Proposed Change Diff ---
   const diffBtn = $('v69-diff-btn');
   if (diffBtn) {

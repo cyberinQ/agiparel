@@ -2005,6 +2005,12 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		http.Error(w, dupErr.Error(), http.StatusUnprocessableEntity)
 		return
 	}
+	if action == "manager_review" || action == "approve" {
+		if clashErr := checkTransactionalOBClashesV69(ctx, tx, tenant, targetID, styleCode, req.ValidFrom, req.ValidTo, req.Operations); clashErr != nil {
+			http.Error(w, clashErr.Error(), http.StatusConflict)
+			return
+		}
+	}
 
 	nextStatus := "DRAFT"
 	switch action {

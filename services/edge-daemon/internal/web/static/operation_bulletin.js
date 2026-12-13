@@ -1235,6 +1235,7 @@
   function syncHeaderInputsFromState() {
     const d = state.doc;
     d.fabric = sanitizeFabricLabel(d.fabric || '');
+    window.dispatchEvent(new CustomEvent('agiparel:ob-synced', { detail: d }));
     $('inp-buyer').value = d.buyer || '';
     $('inp-style').value = d.style_code || '';
     $('inp-po').value = d.po_number || '';
@@ -1345,6 +1346,27 @@
     const { operations, summary } = computeBulletin(
       d.operations, d.shift_minutes, d.target_efficiency_pct, d.planned_target_per_day, state.ownedMachines, orderQtyVal
     );
+    const opOrderByOperator = new Map();
+    const shiftHrsV69 = Math.max(1, (Number(d.shift_minutes) || 480) / 60);
+    const targetHrV69 = (Number(d.planned_target_per_day) || 0) / shiftHrsV69;
+    for (const op of operations) {
+      const opId = String(op.operator_id || '').trim().toUpperCase();
+      let order = 1;
+      if (opId) {
+        order = (opOrderByOperator.get(opId) || 0) + 1;
+        opOrderByOperator.set(opId, order);
+      }
+      const decay = order === 1 ? 1.0 : (order === 2 ? 0.9 : 0.8);
+      op.operation_order = order;
+      op.decay_factor = decay;
+      const sam = Number(op.sam) || 0;
+      const eff = (Number(op.operator_efficiency_pct) || Number(d.target_efficiency_pct) || 100) / 100;
+      const share = (Number(op.operator_alloc_pct) || 100) / 100;
+      const capHr = sam > 0 ? (60 / sam) * eff * decay * share : 0;
+      const balPct = targetHrV69 > 0 ? Math.round((capHr / targetHrV69) * 1000) / 10 : 100;
+      op.balance_pct = balPct;
+      op.balance_color = balPct >= 100 ? 'GREEN' : (balPct >= 90 ? 'AMBER' : 'RED');
+    }
     d.operations = operations;
 
     // Status & Stamp

@@ -283,8 +283,13 @@
               <label style="font-size:12px;">Machines (CSV)<input id="v69-clash-mcs" type="text" placeholder="MC-01, MC-02" style="width:100%;"></label>
               <label style="font-size:12px;">Readers (CSV)<input id="v69-clash-rdrs" type="text" placeholder="NFC-1, NFC-2" style="width:100%;"></label>
             </div>
-            <button type="button" id="v69-clash-btn" class="ob-btn primary">Check Clashes &amp; Next Free Slot</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" id="v69-clash-btn" class="ob-btn primary">Check Clashes &amp; Next Free Slot</button>
+              <button type="button" id="v69-cal-btn" class="ob-btn secondary">Load Line Calendar</button>
+              <a id="v69-export-sched" class="ob-btn secondary" href="/api/v1/operation-bulletin/resource-schedule?format=csv" download="ob_resource_schedule.csv" style="text-decoration:none;">Export Resource Schedule CSV</a>
+            </div>
             <div id="v69-clash-out" style="margin-top:8px;"></div>
+            <div id="v69-cal-out" style="margin-top:8px;"></div>
           </div>
 
           <div data-v69-pane="diff" hidden>
