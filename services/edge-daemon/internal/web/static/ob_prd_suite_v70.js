@@ -75,7 +75,7 @@
 
     const wrap = document.createElement('details');
     wrap.id = 'ob-v70-suite';
-    wrap.open = true;
+    wrap.open = false;
     wrap.className = 'no-print';
     wrap.style.cssText = 'margin:12px 0;border:1px solid #cbd5e1;border-radius:10px;background:#ffffff;padding:10px 14px;box-shadow:0 1px 2px rgba(15,23,42,0.04);';
 
@@ -262,12 +262,13 @@
   }
 
   function recalcUnifiedHeader() {
-    const oq = Math.max(0, Number($('inp-order-qty')?.value) || 0);
+    const doc = window.__agiparelOBDoc || {};
+    const oq = Math.max(0, Number($('inp-order-qty')?.value) || Number(doc.order_qty) || 0);
     const allow = Math.max(0, Number($('v70-hdr-cut-allow')?.value) || 0);
     const cutQty = Math.ceil(oq * (1 + allow / 100));
-    const shiftMin = Math.max(60, Number($('inp-shift-min')?.value) || 480);
+    const shiftMin = Math.max(60, Number($('inp-shift-min')?.value) || Number(doc.shift_minutes) || 480);
     const workHrs = shiftMin / 60.0;
-    const rawTgt = Number($('inp-planned-target')?.value) || 0;
+    const rawTgt = Number($('inp-planned-target')?.value) || Number(doc.planned_target_per_day) || 0;
     const tgtDay = rawTgt > 0 ? rawTgt : 500;
     const tgtHr = (tgtDay / workHrs).toFixed(1);
     const startup = Math.max(0, Number($('v70-hdr-startup')?.value) || 0);
@@ -276,6 +277,45 @@
     if ($('v70-hdr-cut-qty')) $('v70-hdr-cut-qty').value = String(cutQty);
     if ($('v70-hdr-tgt-hr')) $('v70-hdr-tgt-hr').value = tgtHr;
     if ($('v70-hdr-total-hrs')) $('v70-hdr-total-hrs').value = String(totalHrs);
+  }
+
+  function applyDocToUnifiedHeader(d) {
+    if (!d || typeof d !== 'object') return;
+    if ($('v70-bul-code')) $('v70-bul-code').value = d.bulletin_code || (d.id ? 'BUL-' + String(d.id).slice(0, 8).toUpperCase() : '');
+    if (d.factory_id && $('v70-factory-sel')) $('v70-factory-sel').value = d.factory_id;
+    if (d.line_id && $('v70-line-sel')) $('v70-line-sel').value = d.line_id;
+    const pSel = $('v70-ptype-sel');
+    if (pSel) {
+      let pt = String(d.product_type || '').trim().toUpperCase();
+      const desc = String(d.description || '').toUpperCase();
+      const opts = Array.from(pSel.options);
+      if (!pt) {
+        if (desc.includes('DENIM') || desc.includes('JEAN')) {
+          const m = opts.find((o) => o.value.toUpperCase().includes('DENIM') || o.value.toUpperCase().includes('JEAN'));
+          pt = m ? m.value : 'DENIM';
+        } else if (desc.includes('TWILL') || desc.includes('CHINO') || desc.includes('PANT') || desc.includes('TROUSER')) {
+          const m = opts.find((o) => /TROUSER|CHINO|PANT/i.test(o.value + ' ' + o.textContent) && !/DENIM/i.test(o.value));
+          pt = m ? m.value : 'TROUSER_TWILL';
+        } else if (desc.includes('JACKET') || desc.includes('COAT')) {
+          const m = opts.find((o) => /JACKET|COAT/i.test(o.value + ' ' + o.textContent));
+          pt = m ? m.value : 'JACKET';
+        } else if (desc.includes('SHIRT') || desc.includes('POLO')) {
+          const m = opts.find((o) => /SHIRT|POLO/i.test(o.value + ' ' + o.textContent));
+          pt = m ? m.value : 'SHIRT';
+        }
+      }
+      if (pt) {
+        if (!opts.some((o) => o.value.toUpperCase() === pt.toUpperCase())) {
+          const opt = document.createElement('option');
+          opt.value = pt;
+          opt.textContent = pt === 'TROUSER_TWILL' ? 'TROUSER_TWILL — Stretch Twill Pant / Trouser' : pt;
+          pSel.appendChild(opt);
+        }
+        pSel.value = pt;
+      }
+    }
+    recalcUnifiedHeader();
+    enforceCapableMachinesAndUniqueReaders();
   }
 
   function bindHeaderAndLifecycle() {
@@ -494,6 +534,7 @@
           $('v70-master-json').value = '';
           await loadMasterKind();
           await hydrateDropdownMasters();
+    if (window.__agiparelOBDoc) applyDocToUnifiedHeader(window.__agiparelOBDoc);
     void loadBulletinList();
         } catch (err) {
           alert(err.message);
@@ -890,31 +931,7 @@
   }
 
   window.addEventListener('agiparel:ob-synced', (ev) => {
-    const d = ev.detail || {};
-    if ($('v70-bul-code')) $('v70-bul-code').value = d.bulletin_code || (d.id ? 'BUL-' + String(d.id).slice(0, 8).toUpperCase() : '');
-    if (d.factory_id && $('v70-factory-sel')) $('v70-factory-sel').value = d.factory_id;
-    if (d.line_id && $('v70-line-sel')) $('v70-line-sel').value = d.line_id;
-    const pSel = $('v70-ptype-sel');
-    if (pSel) {
-      let pt = String(d.product_type || '').trim().toUpperCase();
-      if (!pt) {
-        const desc = String(d.description || '').toUpperCase();
-        if (desc.includes('PANT') || desc.includes('TROUSER') || desc.includes('JEAN')) pt = 'PANT';
-        else if (desc.includes('JACKET') || desc.includes('COAT')) pt = 'JACKET';
-        else if (desc.includes('SHIRT') || desc.includes('POLO')) pt = 'SHIRT';
-      }
-      if (pt) {
-        if (!Array.from(pSel.options).some((o) => o.value.toUpperCase() === pt)) {
-          const opt = document.createElement('option');
-          opt.value = pt;
-          opt.textContent = pt;
-          pSel.appendChild(opt);
-        }
-        pSel.value = pt;
-      }
-    }
-    recalcUnifiedHeader();
-    enforceCapableMachinesAndUniqueReaders();
+    applyDocToUnifiedHeader(ev.detail || window.__agiparelOBDoc || {});
   });
 
   document.addEventListener('DOMContentLoaded', async () => {

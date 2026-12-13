@@ -1242,7 +1242,6 @@
     d.fabric = sanitizeFabricLabel(d.fabric || '');
     window.__agiparelOBDoc = d;
     window.__agiparelOBRender = renderSheet;
-    window.dispatchEvent(new CustomEvent('agiparel:ob-synced', { detail: d }));
     $('inp-buyer').value = d.buyer || '';
     $('inp-style').value = d.style_code || '';
     $('inp-po').value = d.po_number || '';
@@ -1253,7 +1252,7 @@
     $('inp-shift-min').value = d.shift_minutes || 480;
     $('inp-eff-pct').value = d.target_efficiency_pct || 70;
     $('inp-planned-target').value = d.planned_target_per_day || 0;
-    if (Number(d.order_qty) > 0 && $('inp-order-qty') && !Number($('inp-order-qty').value)) {
+    if (Number(d.order_qty) > 0 && $('inp-order-qty')) {
       $('inp-order-qty').value = String(d.order_qty);
     }
     ensureDefaultValidityWindow();
@@ -1261,6 +1260,7 @@
     if ($('inp-valid-to')) $('inp-valid-to').value = toDateTimeLocalValue(d.valid_to);
     $('inp-approval-note').value = d.approval_note || '';
     syncHeaderPrintMirrors();
+    window.dispatchEvent(new CustomEvent('agiparel:ob-synced', { detail: d }));
 
     const locked = isLocked();
     ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric', 'inp-shift-min', 'inp-eff-pct', 'inp-planned-target', 'inp-valid-from', 'inp-valid-to']
@@ -1271,8 +1271,8 @@
     if ($('btn-auto-rfid')) $('btn-auto-rfid').disabled = locked;
     $('btn-import-ch02').disabled = locked;
     $('btn-save-draft').hidden = locked;
-    $('btn-mgr-review').hidden = locked;
-    $('btn-approve').hidden = locked || !state.canApprove;
+    $('btn-mgr-review').hidden = true;
+    $('btn-approve').hidden = true;
     $('btn-new-version').hidden = !locked;
     $('ob-approval-bar').hidden = locked;
 
