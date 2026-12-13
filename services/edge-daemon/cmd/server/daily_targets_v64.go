@@ -219,10 +219,10 @@ func (s *EdgeServer) handleFloorAttendanceV64(w http.ResponseWriter, r *http.Req
 	}
 
 	var req struct {
-		Action         string `json:"action"` // record | mark_all_present | add_worker
-		ShiftDate      string `json:"shift_date"`
-		LineID         string `json:"line_id"`
-		Entries        []struct {
+		Action    string `json:"action"` // record | mark_all_present | add_worker
+		ShiftDate string `json:"shift_date"`
+		LineID    string `json:"line_id"`
+		Entries   []struct {
 			WorkerID          string `json:"worker_id"`
 			Status            string `json:"status"`
 			AssignedLineID    string `json:"assigned_line_id"`
@@ -791,11 +791,11 @@ func (s *EdgeServer) handleFloorDailyPlanV64(w http.ResponseWriter, r *http.Requ
 		OBID                string  `json:"ob_id"`
 		StyleCode           string  `json:"style_code"`
 		PONumber            string  `json:"po_number"`
-		ShiftMinutes           int     `json:"shift_minutes"`
-		TargetEfficiencyPct    float64 `json:"target_efficiency_pct"`
-		ManagerTargetDay       int     `json:"manager_target_day"`
-		Deploy                 bool    `json:"deploy"`
-		Notes                  string  `json:"notes"`
+		ShiftMinutes        int     `json:"shift_minutes"`
+		TargetEfficiencyPct float64 `json:"target_efficiency_pct"`
+		ManagerTargetDay    int     `json:"manager_target_day"`
+		Deploy              bool    `json:"deploy"`
+		Notes               string  `json:"notes"`
 	}
 	if !candidateJSONBody(w, r, 32768, &req) {
 		return
