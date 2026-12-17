@@ -75,12 +75,12 @@ func syncBulletinSAMFromMasterTxV70(ctx context.Context, tx *sql.Tx, tenant, fac
 	for i, op := range ops {
 		c := op
 		if snap, ok := masterMap[strings.ToUpper(strings.TrimSpace(c.OperationID))]; ok {
-			if c.DesiredSAM <= 0 {
-				if c.SAM > 0 {
-					c.DesiredSAM = roundTo2(c.SAM)
-				} else {
-					c.DesiredSAM = snap.des
-				}
+			// PRD p. 16: While DRAFT or resubmitting from RETURNED, follow the Operation Library's
+			// IE-maintained Desired SAM as well as system Best SAM Achieved & Average SAM.
+			if snap.des > 0 {
+				c.DesiredSAM = snap.des
+			} else if c.DesiredSAM <= 0 && c.SAM > 0 {
+				c.DesiredSAM = roundTo2(c.SAM)
 			}
 			c.BestSAMAchieved = snap.best
 			c.AverageSAM = snap.avg
@@ -97,8 +97,10 @@ func syncBulletinSAMFromMasterTxV70(ctx context.Context, tx *sql.Tx, tenant, fac
 			}
 			if c.BestSAMAchieved > 0 {
 				c.PlanningSAM = roundTo2(c.BestSAMAchieved)
+				c.SAM = c.PlanningSAM
 			} else if c.PlanningSAM <= 0 {
 				c.PlanningSAM = roundTo2(c.DesiredSAM)
+				c.SAM = c.PlanningSAM
 			}
 		}
 		out[i] = c
@@ -157,6 +159,10 @@ func (s *EdgeServer) handleOBApprovalInboxV70(w http.ResponseWriter, r *http.Req
 	defer tx.Rollback()
 
 	caller := resolveOBUserPrincipalV70(ctx, tx, r, tenant, "")
+	if caller.IsViewerRestricted() {
+		http.Error(w, "ERR_RBAC_FORBIDDEN: Viewer accounts cannot access the Production Manager Approval Inbox.", http.StatusForbidden)
+		return
+	}
 	factoryID := resolveRequestedFactoryIDV70(r, "")
 	if !caller.HasFactoryAccess(factoryID) {
 		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+factoryID, http.StatusForbidden)
@@ -445,6 +451,10 @@ func (s *EdgeServer) handleOBLineCalendarV70(w http.ResponseWriter, r *http.Requ
 	defer tx.Rollback()
 
 	caller := resolveOBUserPrincipalV70(ctx, tx, r, tenant, "")
+	if caller.IsViewerRestricted() {
+		http.Error(w, "ERR_RBAC_FORBIDDEN: Viewer accounts cannot access the Production Manager Approval Inbox.", http.StatusForbidden)
+		return
+	}
 	factoryID := resolveRequestedFactoryIDV70(r, "")
 	if !caller.HasFactoryAccess(factoryID) {
 		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+factoryID, http.StatusForbidden)
@@ -594,6 +604,10 @@ func (s *EdgeServer) handleOBAbsentOperatorSuggestionsV70(w http.ResponseWriter,
 	defer tx.Rollback()
 
 	caller := resolveOBUserPrincipalV70(ctx, tx, r, tenant, "")
+	if caller.IsViewerRestricted() {
+		http.Error(w, "ERR_RBAC_FORBIDDEN: Viewer accounts cannot access the Production Manager Approval Inbox.", http.StatusForbidden)
+		return
+	}
 	factoryID := resolveRequestedFactoryIDV70(r, "")
 	if !caller.HasFactoryAccess(factoryID) {
 		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+factoryID, http.StatusForbidden)
@@ -762,6 +776,10 @@ func (s *EdgeServer) handleOBOverrunV70(w http.ResponseWriter, r *http.Request) 
 	defer tx.Rollback()
 
 	caller := resolveOBUserPrincipalV70(ctx, tx, r, tenant, "")
+	if caller.IsViewerRestricted() {
+		http.Error(w, "ERR_RBAC_FORBIDDEN: Viewer accounts cannot access the Production Manager Approval Inbox.", http.StatusForbidden)
+		return
+	}
 	factoryID := resolveRequestedFactoryIDV70(r, "")
 	if !caller.HasFactoryAccess(factoryID) {
 		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+factoryID, http.StatusForbidden)
@@ -1146,6 +1164,38 @@ func (s *EdgeServer) handleOBOverrunV70(w http.ResponseWriter, r *http.Request) 
 						}
 					}
 				}
+			} else if opt == "EXTEND_WORKING_HOURS" && req.OvertimeMinsPerDay > 0 {
+				// PRD p. 11: Option 2 — change that line's working hours (add approved daily overtime minutes)
+				_, _ = tx.ExecContext(ctx, `
+					UPDATE public.operation_bulletins_v59
+					SET shift_minutes = COALESCE(shift_minutes, 480) + $3,
+					    working_hours_per_day = ROUND(((COALESCE(shift_minutes, 480) + $3)::numeric / 60.0), 2),
+					    status='APPROVED', approved_by=$4, approved_at=clock_timestamp(), updated_at=clock_timestamp()
+					WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.BulletinID, req.OvertimeMinsPerDay, caller.UserID)
+			} else if opt == "ADD_BOTTLENECK_OPERATORS" && strings.TrimSpace(req.AddOperatorID) != "" {
+				// PRD p. 11: Option 3 — add operator to the bottleneck operation
+				var rawOps []byte
+				if tx.QueryRowContext(ctx, `SELECT COALESCE(operations, '[]'::jsonb) FROM public.operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.BulletinID).Scan(&rawOps) == nil {
+					var opsList []operationBulletinOp
+					if json.Unmarshal(rawOps, &opsList) == nil && len(opsList) > 0 {
+						bnIdx := 0
+						for i := range opsList {
+							if opsList[i].SAM > opsList[bnIdx].SAM {
+								bnIdx = i
+							}
+						}
+						cloneOp := opsList[bnIdx]
+						cloneOp.OperatorID = strings.TrimSpace(req.AddOperatorID)
+						cloneOp.OperationOrder = 1
+						opsList = append(opsList, cloneOp)
+						if newOpsJSON, mErr := json.Marshal(opsList); mErr == nil {
+							_, _ = tx.ExecContext(ctx, `
+								UPDATE public.operation_bulletins_v59
+								SET operations=$3::jsonb, status='APPROVED', approved_by=$4, approved_at=clock_timestamp(), updated_at=clock_timestamp()
+								WHERE tenant_id=$1 AND id=$2::uuid`, tenant, req.BulletinID, string(newOpsJSON), caller.UserID)
+						}
+					}
+				}
 			}
 			appendOBAuditTrailTxV70(ctx, tx, tenant, factoryID, req.BulletinID, "BULLETIN", req.BulletinID, "APPROVE", caller.UserID, caller.Roles,
 				nil, map[string]any{"overrun_fix": opt, "cascaded_downstream_bulletins": cascadedCount}, req.Comment)
@@ -1254,7 +1304,7 @@ func persistBulletinV70ColsTx(
 
 	cutQty := req.PlannedCutQty
 	if cutQty <= 0 && req.OrderQty > 0 {
-		cutQty = int(math.Ceil(float64(req.OrderQty) * (1.0 + math.Max(0, req.CuttingAllowancePct)/100.0)))
+		cutQty = int(math.Ceil(float64(req.OrderQty)*(1.0+math.Max(0, req.CuttingAllowancePct)/100.0) - 1e-9))
 	}
 	workHrs := req.WorkingHoursPerDay
 	if workHrs <= 0 {
@@ -1270,7 +1320,70 @@ func persistBulletinV70ColsTx(
 	totHrs := req.TotalPlannedHours
 	if totHrs <= 0 && cutQty > 0 && req.PlannedTargetPerDay > 0 {
 		prodHrs := (float64(cutQty) / float64(req.PlannedTargetPerDay)) * workHrs
-		totHrs = int(math.Ceil(prodHrs + math.Max(0, req.StartupHours)))
+		totHrs = int(math.Ceil(prodHrs + math.Max(0, req.StartupHours) - 1e-9))
+	}
+
+	calRaw := req.WorkingCalendar
+	if len(calRaw) == 0 {
+		calRaw = req.CalendarPlan
+	}
+	var autoValidTo *time.Time
+	if req.OrderQty > 0 && req.PlannedTargetPerDay > 0 && strings.TrimSpace(req.ValidFrom) != "" {
+		planIn := obLinePlanInputV69{
+			LineID:            lineID,
+			OrderQty:          req.OrderQty,
+			CutAllowancePct:   req.CuttingAllowancePct,
+			TargetPerDay:      req.PlannedTargetPerDay,
+			StartupHours:      req.StartupHours,
+			LineAvailableFrom: strings.TrimSpace(req.ValidFrom),
+			DeliveryDate:      strings.TrimSpace(req.DeliveryDate),
+		}
+		if len(calRaw) > 0 && json.Valid(calRaw) {
+			_ = json.Unmarshal(calRaw, &planIn)
+			planIn.LineID = lineID
+			planIn.OrderQty = req.OrderQty
+			planIn.CutAllowancePct = req.CuttingAllowancePct
+			planIn.TargetPerDay = req.PlannedTargetPerDay
+			planIn.StartupHours = req.StartupHours
+			planIn.LineAvailableFrom = strings.TrimSpace(req.ValidFrom)
+		}
+		if len(planIn.Shifts) == 0 {
+			shiftMins := req.ShiftMinutes
+			if shiftMins <= 0 {
+				shiftMins = 480
+			}
+			startMin := 9 * 60
+			if shiftMins >= 300 {
+				endMin := startMin + shiftMins + 30
+				if endMin > 23*60+59 {
+					endMin = 23*60 + 59
+				}
+				planIn.Shifts = []obTimeWindowV69{{Start: "09:00", End: fmt.Sprintf("%02d:%02d", endMin/60, endMin%60)}}
+				planIn.Breaks = []obTimeWindowV69{{Start: "13:00", End: "13:30"}}
+			} else {
+				endMin := startMin + shiftMins
+				if endMin > 23*60+59 {
+					endMin = 23*60 + 59
+				}
+				planIn.Shifts = []obTimeWindowV69{{Start: "09:00", End: fmt.Sprintf("%02d:%02d", endMin/60, endMin%60)}}
+				planIn.Breaks = nil
+			}
+		}
+		if len(planIn.WeeklyOffDays) == 0 {
+			planIn.WeeklyOffDays = []string{"Sunday"}
+		}
+		if len(planIn.Holidays) == 0 {
+			planIn.Holidays = loadActiveFactoryHolidaysTxV70(ctx, tx, tenant, factoryID)
+		}
+		if planRes, pErr := computeLinePlanV69(planIn); pErr == nil {
+			cutQty = planRes.PlannedCutQty
+			workHrs = planRes.WorkingHoursPerDay
+			tgtHr = planRes.TargetPerHour
+			totHrs = planRes.TotalPlannedHours
+			if planRes.PlannedEnd != "" {
+				autoValidTo = parseOBValidityTimeV67(planRes.PlannedEnd)
+			}
+		}
 	}
 
 	var delivDate any
@@ -1279,13 +1392,11 @@ func persistBulletinV70ColsTx(
 			delivDate = dt.Format("2006-01-02")
 		} else if dt2, err2 := time.Parse("02-01-2006", dStr); err2 == nil {
 			delivDate = dt2.Format("2006-01-02")
+		} else if dt3, err3 := time.Parse("01/02/2006", dStr); err3 == nil {
+			delivDate = dt3.Format("2006-01-02")
 		}
 	}
 
-	calRaw := req.WorkingCalendar
-	if len(calRaw) == 0 {
-		calRaw = req.CalendarPlan
-	}
 	calStr := "{}"
 	if len(calRaw) > 0 && json.Valid(calRaw) {
 		calStr = string(calRaw)
@@ -1331,13 +1442,138 @@ func persistBulletinV70ColsTx(
 		    released_at = CASE WHEN $20 THEN clock_timestamp() ELSE released_at END,
 		    cancel_reason = CASE WHEN $21 <> '' THEN $21 ELSE cancel_reason END,
 		    cancelled_by = CASE WHEN $22 THEN $23 ELSE cancelled_by END,
-		    cancelled_at = CASE WHEN $22 THEN clock_timestamp() ELSE cancelled_at END
+		    cancelled_at = CASE WHEN $22 THEN clock_timestamp() ELSE cancelled_at END,
+		    valid_to = COALESCE($24::timestamptz, valid_to)
 		WHERE tenant_id = $1 AND id = $2::uuid`,
 		tenant, targetID, bCode, factoryID, lineID, strings.ToUpper(strings.TrimSpace(req.ProductTypeID)),
 		roundTo2(req.CuttingAllowancePct), cutQty, tgtHr, roundTo2(req.StartupHours), workHrs, totHrs,
 		delivDate, calStr, lpStr, strings.TrimSpace(req.ReviewComment), parentUUID,
-		propBy, setProposedNow, setReleasedNow, strings.TrimSpace(req.CancelReason), setCancelledNow, actor,
+		propBy, setProposedNow, setReleasedNow, strings.TrimSpace(req.CancelReason), setCancelledNow, actor, autoValidTo,
 	)
+}
+
+// validateOBResourcesTxV71 validates Q1 (Operation Library rule) and Q3 (only active/working
+// operators, capable working machines, and IN_SERVICE readers) before submit/propose_change/approve.
+func validateOBResourcesTxV71(ctx context.Context, tx *sql.Tx, tenant, factoryID string, ops []operationBulletinOp) error {
+	if tx == nil || len(ops) == 0 {
+		return nil
+	}
+	fid := normalizeFactoryIDV70(factoryID)
+	if _, spErr := tx.ExecContext(ctx, "SAVEPOINT sp_val_ob_res_v71"); spErr != nil {
+		return nil
+	}
+	rollbackSavepoint := func() {
+		_, _ = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT sp_val_ob_res_v71")
+		_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+	}
+
+	// Q1: Operation Library check (enforced when this factory/tenant has active library operations)
+	libActive := map[string]bool{}
+	libCaps := map[string][]string{}
+	libRows, libErr := tx.QueryContext(ctx, `
+		SELECT UPPER(op_code), array_to_string(COALESCE(capable_machine_types, ARRAY[machine_type]::text[]), ',')
+		FROM public.ob_master_operations_v61
+		WHERE tenant_id=$1 AND COALESCE(factory_id, 'FAC-01')=$2 AND active=true`, tenant, fid)
+	if libErr != nil {
+		rollbackSavepoint()
+		return nil
+	}
+	for libRows.Next() {
+		var code, capsRaw string
+		if libRows.Scan(&code, &capsRaw) == nil && code != "" {
+			libActive[code] = true
+			for _, part := range strings.Split(capsRaw, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					libCaps[code] = append(libCaps[code], canonicalMachineClassForIECode(p))
+				}
+			}
+		}
+	}
+	_ = libRows.Close()
+
+	if len(libActive) > 0 {
+		for _, op := range ops {
+			code := strings.ToUpper(strings.TrimSpace(op.OperationID))
+			if code != "" && !libActive[code] {
+				_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+				return fmt.Errorf("ERR_OP_NOT_IN_LIBRARY: %s must be added to the Operation Library first", code)
+			}
+		}
+	}
+
+	// Q3: Active operator, working & capable machine, and IN_SERVICE reader checks
+	for _, op := range ops {
+		optrID := strings.ToUpper(strings.TrimSpace(op.OperatorID))
+		if optrID != "" {
+			var active bool
+			var st string
+			if err := tx.QueryRowContext(ctx, `
+				SELECT active, UPPER(COALESCE(status, 'ACTIVE'))
+				FROM public.workers
+				WHERE tenant_id=$1 AND UPPER(id)=$2`, tenant, optrID).Scan(&active, &st); err == nil {
+				if !active || st != "ACTIVE" {
+					_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+					return fmt.Errorf("ERR_RESOURCE_INACTIVE: operator %s is %s (active=%v) and cannot be assigned", optrID, st, active)
+				}
+			}
+		}
+
+		mcID := strings.ToUpper(strings.TrimSpace(op.MachineID))
+		if mcID == "" {
+			mcID = strings.ToUpper(strings.TrimSpace(op.WorkstationID))
+		}
+		if mcID != "" {
+			var active bool
+			var st, mcType string
+			if err := tx.QueryRowContext(ctx, `
+				SELECT active, UPPER(COALESCE(status, 'WORKING')), COALESCE(machine_type, '')
+				FROM public.machine_roster
+				WHERE tenant_id=$1 AND UPPER(id)=$2`, tenant, mcID).Scan(&active, &st, &mcType); err == nil {
+				if !active || (st != "WORKING" && st != "ACTIVE" && st != "OPERATIONAL") {
+					_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+					return fmt.Errorf("ERR_MACHINE_UNAVAILABLE: machine %s is %s (active=%v) and cannot be assigned", mcID, st, active)
+				}
+				mcCanon := canonicalMachineClassForIECode(mcType)
+				opCode := strings.ToUpper(strings.TrimSpace(op.OperationID))
+				if mcCanon != "" {
+					allowed := false
+					if caps := libCaps[opCode]; len(caps) > 0 {
+						for _, c := range caps {
+							if c == mcCanon {
+								allowed = true
+								break
+							}
+						}
+					} else if op.MachineType != "" {
+						allowed = canonicalMachineClassForIECode(op.MachineType) == mcCanon
+					} else {
+						allowed = true
+					}
+					if !allowed {
+						_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+						return fmt.Errorf("ERR_MACHINE_TYPE_MISMATCH: machine %s (%s) cannot perform operation %s (%s)", mcID, mcType, opCode, op.MachineType)
+					}
+				}
+			}
+		}
+
+		rdrID := strings.ToUpper(strings.TrimSpace(op.ReaderID))
+		if rdrID != "" {
+			var st string
+			if err := tx.QueryRowContext(ctx, `
+				SELECT UPPER(COALESCE(status, 'IN_SERVICE'))
+				FROM public.rfid_readers_v67
+				WHERE tenant_id=$1 AND UPPER(reader_id)=$2`, tenant, rdrID).Scan(&st); err == nil {
+				if st != "IN_SERVICE" {
+					_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+					return fmt.Errorf("ERR_READER_OUT_OF_SERVICE: reader %s is %s and cannot be assigned", rdrID, st)
+				}
+			}
+		}
+	}
+
+	_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
+	return nil
 }
 
 func listAllOBVersionsFilteredV70(

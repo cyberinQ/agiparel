@@ -100,17 +100,21 @@ func updatePersistentSAMAndEfficiencyTxV70(
 		minSteady = 60.0
 	}
 
-	var curBest, curAvg, desSAM float64
+	var curBest, curAvg, desSAM, prevTotalMin float64
 	var priorSamples int
+	var prevTotalPcs int64
 	var mt string
 	_ = tx.QueryRowContext(ctx, `
 		SELECT COALESCE(best_sam_achieved, 0)::double precision,
 		       COALESCE(average_sam, 0)::double precision,
 		       COALESCE(desired_sam, base_sam)::double precision,
 		       COALESCE(sam_sample_count, 0),
+		       COALESCE(total_actual_minutes, 0)::double precision,
+		       COALESCE(total_actual_pieces, 0),
 		       COALESCE(machine_type, 'SNLS')
 		FROM public.ob_master_operations_v61
-		WHERE tenant_id=$1 AND UPPER(op_code)=$2`, tenant, opCode).Scan(&curBest, &curAvg, &desSAM, &priorSamples, &mt)
+		WHERE tenant_id=$1 AND COALESCE(factory_id, 'FAC-01')=$2 AND UPPER(op_code)=$3`,
+		tenant, fid, opCode).Scan(&curBest, &curAvg, &desSAM, &priorSamples, &prevTotalMin, &prevTotalPcs, &mt)
 
 	if frozenBulletinSAM <= 0 {
 		if curBest > 0 {
@@ -138,6 +142,13 @@ func updatePersistentSAMAndEfficiencyTxV70(
 		return fb, err
 	}
 
+	// PRD p. 16: Average SAM = total actual minutes / total actual pieces across recorded factory production
+	newTotalMin := prevTotalMin + netWorkedMinutes
+	newTotalPcs := prevTotalPcs + int64(pieces)
+	if newTotalPcs > 0 && newTotalMin > 0 {
+		fb.UpdatedAverageSAM = roundTo2(newTotalMin / float64(newTotalPcs))
+	}
+
 	// 1. Update Operation Master (average_sam & best_sam_achieved ONLY; desired_sam untouched!)
 	if opCode != "" {
 		_ = execWithSavepointV70(ctx, tx, "sp_upd_master_sam_v70", `
@@ -148,8 +159,8 @@ func updatePersistentSAMAndEfficiencyTxV70(
 			    total_actual_minutes = COALESCE(total_actual_minutes, 0) + $5,
 			    total_actual_pieces = COALESCE(total_actual_pieces, 0) + $6,
 			    updated_at = clock_timestamp()
-			WHERE tenant_id = $1 AND UPPER(op_code) = $2`,
-			tenant, opCode, fb.UpdatedAverageSAM, fb.UpdatedBestSAM, netWorkedMinutes, pieces)
+			WHERE tenant_id = $1 AND COALESCE(factory_id, 'FAC-01') = $7 AND UPPER(op_code) = $2`,
+			tenant, opCode, fb.UpdatedAverageSAM, fb.UpdatedBestSAM, netWorkedMinutes, pieces, fid)
 	}
 
 	// 2. Update Operator Efficiency History & Summary using frozen bulletin SAM
@@ -412,41 +423,49 @@ func (s *EdgeServer) handleOBReaderEventsV70(w http.ResponseWriter, r *http.Requ
 			if optrID == "" {
 				optrID = nonEmptyOr(cardID, "UNKNOWN_CARD")
 			}
+			sessionTS := serverNow
+			if strings.TrimSpace(ev.ReaderTimestamp) != "" && !readerTS.IsZero() {
+				sessionTS = readerTS
+			}
 			if cAct == "START" {
 				// Close any dangling open session on this reader/operator first
 				_, _ = tx.ExecContext(ctx, `
 					UPDATE public.ob_operator_work_sessions_v70
 					SET status='CLOSED', ended_at=$4, updated_at=clock_timestamp()
 					WHERE tenant_id=$1 AND factory_id=$2 AND UPPER(operator_id)=$3 AND status='OPEN'`,
-					tenant, fid, optrID, serverNow)
+					tenant, fid, optrID, sessionTS)
 				_, _ = tx.ExecContext(ctx, `
 					INSERT INTO public.ob_operator_work_sessions_v70 (
 						tenant_id, factory_id, operator_id, operator_card_id, reader_id, workstation_id,
 						bulletin_id, line_id, operation_id, started_at, status
 					) VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8, $9, $10, 'OPEN')`,
-					tenant, fid, optrID, cardID, rdrID, wsID, bulUUID, lineID, opnID, serverNow)
+					tenant, fid, optrID, cardID, rdrID, wsID, bulUUID, lineID, opnID, sessionTS)
 			} else {
-				var sessID string
+				var sessID, sessBulID string
 				var startedAt time.Time
 				var pcsCred int
 				if tx.QueryRowContext(ctx, `
-					SELECT id::text, started_at, pieces_credited
+					SELECT id::text, COALESCE(bulletin_id::text, ''), started_at, pieces_credited
 					FROM public.ob_operator_work_sessions_v70
 					WHERE tenant_id=$1 AND factory_id=$2 AND UPPER(operator_id)=$3 AND status='OPEN'
-					ORDER BY started_at DESC LIMIT 1`, tenant, fid, optrID).Scan(&sessID, &startedAt, &pcsCred) == nil {
-					grossMins := math.Max(1.0, serverNow.Sub(startedAt).Minutes())
-					extDT := queryExternalApprovedDowntimeMinsTxV70(ctx, tx, tenant, fid, optrID, lineID, startedAt, serverNow)
-					netMins := math.Max(0.5, roundTo2(grossMins-extDT))
+					ORDER BY started_at DESC LIMIT 1`, tenant, fid, optrID).Scan(&sessID, &sessBulID, &startedAt, &pcsCred) == nil {
+					grossMins := math.Max(1.0, sessionTS.Sub(startedAt).Minutes())
+					breakMins := computeScheduledBreakOverlapMinsTxV71(ctx, tx, tenant, sessBulID, startedAt, sessionTS)
+					extDT := queryExternalApprovedDowntimeMinsTxV70(ctx, tx, tenant, fid, optrID, lineID, startedAt, sessionTS)
+					netMins := math.Max(0.5, roundTo2(grossMins-breakMins-extDT))
 					_, _ = tx.ExecContext(ctx, `
 						UPDATE public.ob_operator_work_sessions_v70
-						SET ended_at=$3, external_downtime_minutes=$4, net_worked_minutes=$5, status='CLOSED', updated_at=clock_timestamp()
-						WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sessID, serverNow, extDT, netMins)
+						SET ended_at=$3, break_minutes=$4, external_downtime_minutes=$5, net_worked_minutes=$6, status='CLOSED', updated_at=clock_timestamp()
+						WHERE tenant_id=$1 AND id=$2::uuid`, tenant, sessID, sessionTS, breakMins, extDT, netMins)
 					frozenSAM := 0.0
 					if matchedOp != nil {
 						frozenSAM = nonZeroFloatV70(matchedOp.PlanningSAM, matchedOp.SAM)
 					}
+					if frozenSAM <= 0 && sessBulID != "" && opnID != "" {
+						frozenSAM = lookupFrozenBulletinOpSAMTxV71(ctx, tx, tenant, sessBulID, opnID)
+					}
 					if pcsCred > 0 && opnID != "" {
-						_, _ = updatePersistentSAMAndEfficiencyTxV70(ctx, tx, tenant, fid, bulID, opnID, optrID, pcsCred, netMins, frozenSAM)
+						_, _ = updatePersistentSAMAndEfficiencyTxV70(ctx, tx, tenant, fid, nonEmptyOr(bulID, sessBulID), opnID, optrID, pcsCred, netMins, frozenSAM)
 					}
 				}
 			}
@@ -490,12 +509,13 @@ func (s *EdgeServer) handleOBReaderEventsV70(w http.ResponseWriter, r *http.Requ
 			continue
 		}
 
-		// 4. Repeat-Tap Guard: same (tag_id, operation_id) is NEVER double credited!
+		// 4. Repeat-Tap Guard: same (bulletin_id, tag_id, operation_id) is NEVER double credited,
+		// while allowing reissued NFC tags to be scanned on future bulletins/bundles!
 		var priorEventID string
 		if tx.QueryRowContext(ctx, `
 			SELECT event_id FROM public.ob_reader_events_v70
-			WHERE tenant_id=$1 AND tag_id=$2 AND operation_id=$3 AND event_kind IN ('PIECE_SCAN', 'JOIN_SCAN')
-			LIMIT 1`, tenant, tagID, opnID).Scan(&priorEventID) == nil {
+			WHERE tenant_id=$1 AND bulletin_id=$2::uuid AND tag_id=$3 AND operation_id=$4 AND event_kind IN ('PIECE_SCAN', 'JOIN_SCAN')
+			LIMIT 1`, tenant, bulUUID, tagID, opnID).Scan(&priorEventID) == nil {
 			reason := fmt.Sprintf("Repeat tap of tag %s at operation %s ignored (already credited by %s)", tagID, opnID, priorEventID)
 			_, _ = tx.ExecContext(ctx, `
 				INSERT INTO public.ob_reader_events_v70 (
@@ -623,7 +643,7 @@ func (s *EdgeServer) handleOBReaderEventsV70(w http.ResponseWriter, r *http.Requ
 				var famJoinCount int
 				_ = tx.QueryRowContext(ctx, `
 					SELECT COUNT(*) FROM public.rfid_tag_lifecycle_v56
-					WHERE tenant_id=$1 AND UPPER(bundle_family_id)=UPPER($2) AND tag_type='NFC'
+					WHERE tenant_id=$1 AND UPPER(bundle_family_id)=UPPER($2) AND tag_type IN ('NFC', 'NFC_BUNDLE')
 					  AND jsonb_array_length(COALESCE(completed_operations, '[]'::jsonb)) > 0`,
 					tenant, tagFam).Scan(&famJoinCount)
 				if famJoinCount == 0 {
@@ -1011,10 +1031,23 @@ func (s *EdgeServer) handleOBCheckerInspectV70(w http.ResponseWriter, r *http.Re
 	if eval.CountMismatch {
 		createOBNotificationTxV70(ctx, tx, tenant, factoryID, OBRoleIE, "", "COUNT_MISMATCH", "CRITICAL", req.BulletinID,
 			fmt.Sprintf("Checker Count Mismatch on %s (%s)", lid, opnID), eval.AlertMessage)
+		createOBNotificationTxV70(ctx, tx, tenant, factoryID, OBRoleViewer, "", "COUNT_MISMATCH", "CRITICAL", req.BulletinID,
+			fmt.Sprintf("Checker Count Mismatch on %s (%s)", lid, opnID), eval.AlertMessage)
 	}
 
 	var altID string
 	if req.DefectsFound > 0 {
+		if optrID == "" && tagID != "" && opnID != "" {
+			// Trace responsible sewing operator from credited reader events for (tag_id, operation_id)
+			var tracedOp string
+			if tx.QueryRowContext(ctx, `
+				SELECT operator_id FROM public.ob_reader_events_v70
+				WHERE tenant_id=$1 AND tag_id=$2 AND operation_id=$3 AND event_kind IN ('PIECE_SCAN', 'JOIN_SCAN')
+				  AND COALESCE(operator_id, '') <> ''
+				ORDER BY server_timestamp DESC LIMIT 1`, tenant, tagID, opnID).Scan(&tracedOp) == nil && strings.TrimSpace(tracedOp) != "" {
+				optrID = strings.TrimSpace(tracedOp)
+			}
+		}
 		if optrID == "" {
 			optrID = "UNASSIGNED_OP"
 		}
@@ -1514,4 +1547,84 @@ func (s *EdgeServer) handleOBLiveProductionV70(w http.ResponseWriter, r *http.Re
 		"below_target_ops_count": belowTargetCount,
 		"operations":             liveOps,
 	})
+}
+
+func computeScheduledBreakOverlapMinsV71(breaks []obTimeWindowV69, start, end time.Time) float64 {
+	if len(breaks) == 0 || !end.After(start) {
+		return 0
+	}
+	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, start.Location())
+	endDay := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, end.Location())
+	total := 0.0
+	for !day.After(endDay) {
+		for _, br := range breaks {
+			bStartMin, err1 := parseHHMMV69(br.Start)
+			bEndMin, err2 := parseHHMMV69(br.End)
+			if err1 != nil || err2 != nil || bEndMin <= bStartMin {
+				continue
+			}
+			bStart := day.Add(time.Duration(bStartMin) * time.Minute)
+			bEnd := day.Add(time.Duration(bEndMin) * time.Minute)
+			if start.Before(bEnd) && bStart.Before(end) {
+				ovStart := start
+				if bStart.After(ovStart) {
+					ovStart = bStart
+				}
+				ovEnd := end
+				if bEnd.Before(ovEnd) {
+					ovEnd = bEnd
+				}
+				if ovEnd.After(ovStart) {
+					total += ovEnd.Sub(ovStart).Minutes()
+				}
+			}
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return roundTo2(total)
+}
+
+func computeScheduledBreakOverlapMinsTxV71(ctx context.Context, tx *sql.Tx, tenant, bulletinID string, start, end time.Time) float64 {
+	if tx == nil || !cutDraftUUID.MatchString(strings.TrimSpace(bulletinID)) || !end.After(start) {
+		return 0
+	}
+	var calRaw []byte
+	if _, spErr := tx.ExecContext(ctx, "SAVEPOINT sp_brk_ov_v71"); spErr == nil {
+		_ = tx.QueryRowContext(ctx, `
+			SELECT COALESCE(working_calendar, '{}'::jsonb)
+			FROM public.operation_bulletins_v59
+			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, bulletinID).Scan(&calRaw)
+		_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_brk_ov_v71")
+	}
+	if len(calRaw) == 0 {
+		return 0
+	}
+	var cal obLinePlanInputV69
+	if json.Unmarshal(calRaw, &cal) != nil || len(cal.Breaks) == 0 {
+		return 0
+	}
+	return computeScheduledBreakOverlapMinsV71(cal.Breaks, start, end)
+}
+
+func lookupFrozenBulletinOpSAMTxV71(ctx context.Context, tx *sql.Tx, tenant, bulletinID, operationID string) float64 {
+	if tx == nil || !cutDraftUUID.MatchString(strings.TrimSpace(bulletinID)) || strings.TrimSpace(operationID) == "" {
+		return 0
+	}
+	var opsRaw []byte
+	if _, spErr := tx.ExecContext(ctx, "SAVEPOINT sp_frz_sam_v71"); spErr == nil {
+		_ = tx.QueryRowContext(ctx, `
+			SELECT COALESCE(operations, '[]'::jsonb)
+			FROM public.operation_bulletins_v59
+			WHERE tenant_id=$1 AND id=$2::uuid`, tenant, bulletinID).Scan(&opsRaw)
+		_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_frz_sam_v71")
+	}
+	var ops []operationBulletinOp
+	if json.Unmarshal(opsRaw, &ops) == nil {
+		for _, op := range ops {
+			if strings.EqualFold(strings.TrimSpace(op.OperationID), strings.TrimSpace(operationID)) {
+				return nonZeroFloatV70(op.PlanningSAM, op.SAM)
+			}
+		}
+	}
+	return 0
 }

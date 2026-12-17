@@ -392,7 +392,7 @@ func LoadControlTowerBoard(ctx context.Context, tx *sql.Tx, tenant, intakeID str
 
 	// SOP-2 §10.3 System Alerts (all 8 mandatory conditions)
 	var overdueSchedules, lowLineStock, plyVariances, blockedIssues, reconDiffs, sewingChanges, rejectedRolls, tagMismatches int
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*)::int FROM cut_sop2_schedule_versions_v46 WHERE tenant_id=$1 AND COALESCE(plan_date, factory_date) < CURRENT_DATE AND status = 'PROPOSED'`, tenant).Scan(&overdueSchedules)
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*)::int FROM cut_sop2_schedule_versions_v46 WHERE tenant_id=$1 AND COALESCE(plan_date, factory_date) < CURRENT_DATE AND status IN ('PROPOSED', 'FROZEN')`, tenant).Scan(&overdueSchedules)
 	if overdueSchedules > 0 {
 		out.Alerts = append(out.Alerts, fmt.Sprintf("CUT_MISSED_CUT_READY_DATE:%d", overdueSchedules))
 	}

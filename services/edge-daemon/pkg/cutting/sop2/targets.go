@@ -596,7 +596,15 @@ func RecalculateColourBlockOnActualPlies(
 			for k := range m.Ratios {
 				rKeys = append(rKeys, k)
 			}
-			sort.Strings(rKeys)
+			sort.Slice(rKeys, func(i, j int) bool {
+				szI := strings.TrimPrefix(rKeys[i], colour+"|")
+				szJ := strings.TrimPrefix(rKeys[j], colour+"|")
+				ri, rj := sizeRankSOP2(szI), sizeRankSOP2(szJ)
+				if ri != rj {
+					return ri < rj
+				}
+				return szI < szJ
+			})
 			for _, k := range rKeys {
 				sz := strings.TrimPrefix(k, colour+"|")
 				for r := int64(0); r < m.Ratios[k]; r++ {
@@ -620,4 +628,46 @@ func RecalculateColourBlockOnActualPlies(
 		return nil, nil, err
 	}
 	return updated, allocs, nil
+}
+
+// sizeRankSOP2 orders garment sizes smallest-left to largest-right (§4.2 & §7.2).
+func sizeRankSOP2(sz string) int {
+	u := strings.ToUpper(strings.TrimSpace(sz))
+	switch u {
+	case "XXXS", "3XS":
+		return 1
+	case "XXS", "2XS":
+		return 2
+	case "XS":
+		return 3
+	case "S":
+		return 4
+	case "M":
+		return 5
+	case "L":
+		return 6
+	case "XL":
+		return 7
+	case "XXL", "2XL":
+		return 8
+	case "XXXL", "3XL":
+		return 9
+	case "4XL":
+		return 10
+	case "5XL":
+		return 11
+	}
+	// Numeric sizes (e.g. 28, 30, 32, 8, 10, 12)
+	val := 0
+	digits := 0
+	for i := 0; i < len(u); i++ {
+		if u[i] >= '0' && u[i] <= '9' {
+			val = val*10 + int(u[i]-'0')
+			digits++
+		}
+	}
+	if digits > 0 {
+		return 100 + val
+	}
+	return 10000
 }

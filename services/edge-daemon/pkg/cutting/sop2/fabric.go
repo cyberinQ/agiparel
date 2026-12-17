@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -27,7 +28,8 @@ type Roll struct {
 	Relaxed      bool      `json:"relaxed"`
 	RelaxReadyAt time.Time `json:"relax_ready_at,omitempty"`
 	Opened       bool      `json:"opened,omitempty"`
-	NonShell     bool      `json:"non_shell,omitempty"` // Lining/interlining/pocketing exempt from mandatory 100% block (§3)
+	NonShell     bool      `json:"non_shell,omitempty"`     // Lining/interlining/pocketing exempt from mandatory 100% block (§3)
+	ZeroDefects  bool      `json:"zero_defects,omitempty"`  // §6.1: Roll with 0 defects at inspection may end with 0 end bit
 }
 
 type Inspection struct {
@@ -67,7 +69,7 @@ func ScoreDefectPoints(d Defect) (int64, error) {
 	if d.Type == "" || d.AtMM < 0 || d.SizeMM < 0 {
 		return 0, errors.New("DEFECT_MAP_INVALID")
 	}
-	if d.Type == "HOLE" {
+	if strings.EqualFold(strings.TrimSpace(d.Type), "HOLE") {
 		return 4, nil
 	}
 	inches := float64(d.SizeMM) / mmPerInch
@@ -314,7 +316,11 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 		if !roll.Relaxed && (roll.RelaxReadyAt.IsZero() || now.Before(roll.RelaxReadyAt)) {
 			return
 		}
-		if roll.LengthMM <= in.ReserveMM {
+		effReserve := in.ReserveMM
+		if roll.ZeroDefects {
+			effReserve = 0
+		}
+		if roll.LengthMM < effReserve || (effReserve > 0 && roll.LengthMM <= effReserve) {
 			return
 		}
 		addOpen := 0
@@ -326,14 +332,14 @@ func AllocateRolls(in RollAllocationRequest) (RollAllocationResult, error) {
 			if remaining[j] == 0 || lay.PlantID != roll.PlantID || lay.FabricSKU != roll.FabricSKU || !shadeOK || roll.WidthMM < lay.WidthMM {
 				continue
 			}
-			maxPlies := (roll.LengthMM - in.ReserveMM) / lay.MarkerMM
+			maxPlies := (roll.LengthMM - effReserve) / lay.MarkerMM
 			if maxPlies > remaining[j] {
 				maxPlies = remaining[j]
 			}
 			for p := maxPlies; p >= 1; p-- {
-				rem := roll.LengthMM - in.ReserveMM - p*lay.MarkerMM
+				rem := roll.LengthMM - effReserve - p*lay.MarkerMM
 				remaining[j] -= p
-				entry := RollAssignment{RollID: roll.ID, LayID: lay.ID, Plies: p, FabricMM: p * lay.MarkerMM, ReservedMM: in.ReserveMM, EndBitMM: rem}
+				entry := RollAssignment{RollID: roll.ID, LayID: lay.ID, Plies: p, FabricMM: p * lay.MarkerMM, ReservedMM: effReserve, EndBitMM: rem}
 				walk(i+1, waste+rem, openedUsed+addOpen, append(assign, entry))
 				remaining[j] += p
 				if out.SearchTruncated {
@@ -402,12 +408,13 @@ type RecutRequest struct {
 	RecutPanelNumber    string `json:"recut_panel_number"`
 	OriginalShade       string `json:"original_shade"`
 	ReserveShade        string `json:"reserve_shade"`
-	ReserveAvailableMM  int64  `json:"reserve_available_mm"`
-	NeededMM            int64  `json:"needed_mm"`
+	ReserveAvailableMM         int64  `json:"reserve_available_mm"`
+	NeededMM                   int64  `json:"needed_mm"`
+	ZeroDefectEyeMatchApproved bool   `json:"zero_defect_eye_match_approved,omitempty"`
 }
 
 func ValidateRecut(v RecutRequest) error {
-	if v.OriginalRollID == "" || v.OriginalRollID != v.ReserveRollID {
+	if v.OriginalRollID == "" || (!v.ZeroDefectEyeMatchApproved && v.OriginalRollID != v.ReserveRollID) {
 		return errors.New("RECUT_REQUIRES_ORIGINAL_ROLL_RESERVE")
 	}
 	if v.OriginalPanelNumber == "" || v.OriginalPanelNumber != v.RecutPanelNumber {

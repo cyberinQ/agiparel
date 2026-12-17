@@ -718,7 +718,29 @@ func (s *EdgeServer) handleOBOperationsMasterV70(ctx context.Context, tx *sql.Tx
 			active = *req.Active
 		}
 		if r.Method == http.MethodPatch && strings.TrimSpace(req.OpName) == "" {
-			_, _ = tx.ExecContext(ctx, `UPDATE public.ob_master_operations_v61 SET active=$3, updated_by=$4, updated_at=clock_timestamp() WHERE tenant_id=$1 AND op_code=$2`, tenant, code, active, caller.UserID)
+			var desPatchPtr *float64
+			if req.DesiredSAM != nil && *req.DesiredSAM >= 0 {
+				v := roundTo2(*req.DesiredSAM)
+				desPatchPtr = &v
+			} else if req.BaseSAM != nil && *req.BaseSAM >= 0 {
+				v := roundTo2(*req.BaseSAM)
+				desPatchPtr = &v
+			}
+			if desPatchPtr != nil {
+				if req.Active != nil {
+					_, _ = tx.ExecContext(ctx, `
+						UPDATE public.ob_master_operations_v61
+						SET base_sam=$3, desired_sam=$3, active=$4, updated_by=$5, updated_at=clock_timestamp()
+						WHERE tenant_id=$1 AND op_code=$2`, tenant, code, *desPatchPtr, *req.Active, caller.UserID)
+				} else {
+					_, _ = tx.ExecContext(ctx, `
+						UPDATE public.ob_master_operations_v61
+						SET base_sam=$3, desired_sam=$3, updated_by=$4, updated_at=clock_timestamp()
+						WHERE tenant_id=$1 AND op_code=$2`, tenant, code, *desPatchPtr, caller.UserID)
+				}
+			} else {
+				_, _ = tx.ExecContext(ctx, `UPDATE public.ob_master_operations_v61 SET active=$3, updated_by=$4, updated_at=clock_timestamp() WHERE tenant_id=$1 AND op_code=$2`, tenant, code, active, caller.UserID)
+			}
 		} else {
 			nm := strings.TrimSpace(req.OpName)
 			if nm == "" {
@@ -744,7 +766,8 @@ func (s *EdgeServer) handleOBOperationsMasterV70(ctx context.Context, tx *sql.Tx
 					fams = []string{"ALL"}
 				}
 			}
-			des := 0.50
+			hasExplicitSAM := (req.DesiredSAM != nil && *req.DesiredSAM >= 0) || (req.BaseSAM != nil && *req.BaseSAM >= 0)
+			des := 0.0
 			if req.DesiredSAM != nil && *req.DesiredSAM >= 0 {
 				des = roundTo2(*req.DesiredSAM)
 			} else if req.BaseSAM != nil && *req.BaseSAM >= 0 {
@@ -794,8 +817,8 @@ func (s *EdgeServer) handleOBOperationsMasterV70(ctx context.Context, tx *sql.Tx
 					section_stage = EXCLUDED.section_stage,
 					machine_type = EXCLUDED.machine_type,
 					capable_machine_types = EXCLUDED.capable_machine_types,
-					base_sam = EXCLUDED.base_sam,
-					desired_sam = EXCLUDED.desired_sam,
+					base_sam = CASE WHEN $18 THEN EXCLUDED.base_sam ELSE ob_master_operations_v61.base_sam END,
+					desired_sam = CASE WHEN $18 THEN EXCLUDED.desired_sam ELSE ob_master_operations_v61.desired_sam END,
 					tracking_mode = EXCLUDED.tracking_mode,
 					rfid_role = EXCLUDED.rfid_role,
 					join_input_part_a = EXCLUDED.join_input_part_a,
@@ -806,7 +829,7 @@ func (s *EdgeServer) handleOBOperationsMasterV70(ctx context.Context, tx *sql.Tx
 				tenant, factoryID, code, nm, strings.ToUpper(strings.TrimSpace(req.ProductTypeID)),
 				pgTextArrayLiteral(fams), sec, stg, mt, pgTextArrayLiteral(caps),
 				des, tMode, rfidRole, strings.TrimSpace(req.JoinInputPartA), strings.TrimSpace(req.JoinInputPartB),
-				active, caller.UserID)
+				active, caller.UserID, hasExplicitSAM)
 			if err != nil {
 				http.Error(w, "Failed to save operation master: "+err.Error(), http.StatusServiceUnavailable)
 				return
@@ -1465,6 +1488,22 @@ func (s *EdgeServer) handleOBTagsMasterV70(ctx context.Context, tx *sql.Tx, w ht
 					qty = 1
 				} else {
 					qty = 20
+				}
+			}
+			// PRD p. 15: Preserve earlier NFC tag mappings in history before reissuing/remapping
+			var prevPO, prevStyle, prevBundle, prevPart, prevLine string
+			if tx.QueryRowContext(ctx, `
+				SELECT COALESCE(po_number,''), COALESCE(style_code,''), COALESCE(bundle_number,''), COALESCE(part_code,''), COALESCE(line_id,'')
+				FROM public.rfid_tag_lifecycle_v56
+				WHERE tenant_id=$1 AND epc_hex=$2`, tenant, tid).Scan(&prevPO, &prevStyle, &prevBundle, &prevPart, &prevLine) == nil {
+				if prevPO != "" || prevStyle != "" || prevBundle != "" {
+					_, _ = tx.ExecContext(ctx, `
+						INSERT INTO public.rfid_movement_events_v60 (
+							tenant_id, epc_hex, event_type, zone, note, actor_id
+						) VALUES ($1, $2, 'REASSIGN', $3, $4, $5)`,
+						tenant, tid, prevLine,
+						fmt.Sprintf("Prior mapping archived before reissue: PO=%s Style=%s Bundle=%s Part=%s", prevPO, prevStyle, prevBundle, prevPart),
+						caller.UserID)
 				}
 			}
 			// If reissuing a REUSABLE NFC tag to a new bundle, reset completed_operations=[]

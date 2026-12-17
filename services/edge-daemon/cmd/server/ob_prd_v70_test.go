@@ -4,6 +4,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 )
@@ -75,5 +76,187 @@ func TestXLSXRoundTripV70(t *testing.T) {
 	}
 	if len(rows) != 2 || len(rows[1]) != 3 || rows[1][0] != "LINE-01" || rows[1][2] != "36" {
 		t.Fatalf("unexpected parsed XLSX rows: %+v", rows)
+	}
+}
+
+func TestSAMConsistencyAndMultiOpDedupV71(t *testing.T) {
+	// 1. PlanningSAM prefers BestSAMAchieved when > 0, else DesiredSAM; SAM tracks PlanningSAM.
+	// 2. Multi-operator assignment (3 operators sharing same OperationID) counts SAM once (0.80)
+	//    while counting all 3 workstations (3.00 W/S).
+	ops := []operationBulletinOp{
+		{
+			Section:         "Front Section",
+			OperationID:     "FR-OP-10",
+			Description:     "Attach Pocket",
+			MachineType:     "SNLS",
+			DesiredSAM:      1.00,
+			BestSAMAchieved: 0.80,
+			AverageSAM:      0.92,
+			OperatorID:      "EMP-01",
+			NoOfWS:          1.0,
+		},
+		{
+			Section:         "Front Section",
+			OperationID:     "FR-OP-10",
+			Description:     "Attach Pocket",
+			MachineType:     "SNLS",
+			DesiredSAM:      1.00,
+			BestSAMAchieved: 0.80,
+			AverageSAM:      0.92,
+			OperatorID:      "EMP-02",
+			NoOfWS:          1.0,
+		},
+		{
+			Section:         "Front Section",
+			OperationID:     "FR-OP-10",
+			Description:     "Attach Pocket",
+			MachineType:     "SNLS",
+			DesiredSAM:      1.00,
+			BestSAMAchieved: 0.80,
+			AverageSAM:      0.92,
+			OperatorID:      "EMP-03",
+			NoOfWS:          1.0,
+		},
+	}
+	computed, sum := computeOperationBulletin(ops, 480, 100, 0, nil)
+	if len(computed) != 3 {
+		t.Fatalf("expected 3 operation rows, got %d", len(computed))
+	}
+	for i, c := range computed {
+		if math.Abs(c.PlanningSAM-0.80) > 0.001 || math.Abs(c.SAM-0.80) > 0.001 {
+			t.Fatalf("row %d PlanningSAM=%.2f SAM=%.2f, want 0.80", i, c.PlanningSAM, c.SAM)
+		}
+	}
+	if math.Abs(sum.TotalSAM-0.80) > 0.001 {
+		t.Fatalf("TotalSAM = %.2f, want 0.80 (multi-operator split must not triple-count SAM)", sum.TotalSAM)
+	}
+	if math.Abs(sum.TotalWSTotal-3.00) > 0.001 {
+		t.Fatalf("TotalWSTotal = %.2f, want 3.00", sum.TotalWSTotal)
+	}
+}
+
+func TestEnrichOBBalanceMetricsWorkedExampleV71(t *testing.T) {
+	// PRD p. 9 worked example:
+	// PlanningSAM = 0.80, Target/Day = 1200, WorkingHrs = 8.0 -> TargetHr = 150.0, TheoreticalOps = 2.0
+	// Op-A: Primary (100% share, 85% eff) -> 63.75 pcs/hr
+	// Op-B: Primary (100% share, 80% eff) -> 60.00 pcs/hr
+	// Op-C: 2nd op (90% decay * 90% avg = 81% eff, 40% share) -> 24.30 pcs/hr
+	// Total = 148.05 pcs/hr -> Balance = 98.7% (AMBER)
+	// Also test unassigned row (OperatorID == "") -> AssignedCapHr = 0, BalancePct = 0.0, RED.
+	ops := []operationBulletinOp{
+		{OperationID: "OP-C-PRIMARY", PlanningSAM: 0.80, SAM: 0.80, OperatorID: "OP-C", OperatorEffPct: 90, OperatorAlloc: 0.60, MachineType: "SNLS"},
+		{OperationID: "OP-10", PlanningSAM: 0.80, SAM: 0.80, OperatorID: "OP-A", OperatorEffPct: 85, OperatorAlloc: 1.00, MachineType: "SNLS"},
+		{OperationID: "OP-10", PlanningSAM: 0.80, SAM: 0.80, OperatorID: "OP-B", OperatorEffPct: 80, OperatorAlloc: 1.00, MachineType: "SNLS"},
+		{OperationID: "OP-10", PlanningSAM: 0.80, SAM: 0.80, OperatorID: "OP-C", OperatorEffPct: 90, OperatorAlloc: 0.40, MachineType: "SNLS"},
+		{OperationID: "OP-UNASSIGNED", PlanningSAM: 0.80, SAM: 0.80, OperatorID: "", MachineType: "SNLS"},
+	}
+	res := enrichOBBalanceMetricsV71(ops, 1200, 8.0, 90.0, 80.0, 100.0, 90.0, 75.0)
+	if math.Abs(res[1].TargetHr-150.0) > 0.01 {
+		t.Fatalf("TargetHr = %.2f, want 150.00", res[1].TargetHr)
+	}
+	if math.Abs(res[1].TheoreticalOps-2.0) > 0.01 {
+		t.Fatalf("TheoreticalOps = %.2f, want 2.00", res[1].TheoreticalOps)
+	}
+	if math.Abs(res[1].AssignedCapHr-148.05) > 0.01 {
+		t.Fatalf("AssignedCapHr = %.2f, want 148.05", res[1].AssignedCapHr)
+	}
+	if math.Abs(res[1].BalancePct-98.7) > 0.1 || res[1].BalanceColor != "AMBER" {
+		t.Fatalf("Balance = %.1f%% (%s), want 98.7%% (AMBER)", res[1].BalancePct, res[1].BalanceColor)
+	}
+	if res[3].OperationOrder != 2 {
+		t.Fatalf("OP-C OperationOrder = %d, want 2", res[3].OperationOrder)
+	}
+	if res[4].AssignedCapHr != 0 || res[4].BalancePct != 0 || res[4].BalanceColor != "RED" {
+		t.Fatalf("unassigned row must yield 0 cap / 0%% / RED, got %+v", res[4])
+	}
+}
+
+func TestComputeBreakOverlapMinsV71(t *testing.T) {
+	breaks := []obTimeWindowV69{{Start: "13:00", End: "13:30"}}
+	s1 := time.Date(2027, 5, 5, 9, 0, 0, 0, time.UTC)
+	e1 := time.Date(2027, 5, 5, 17, 30, 0, 0, time.UTC)
+	if got := computeScheduledBreakOverlapMinsV71(breaks, s1, e1); math.Abs(got-30.0) > 0.01 {
+		t.Fatalf("full-day shift break overlap = %.2f, want 30.00", got)
+	}
+	s2 := time.Date(2027, 5, 5, 9, 0, 0, 0, time.UTC)
+	e2 := time.Date(2027, 5, 5, 12, 0, 0, 0, time.UTC)
+	if got := computeScheduledBreakOverlapMinsV71(breaks, s2, e2); got != 0 {
+		t.Fatalf("morning-only session break overlap = %.2f, want 0", got)
+	}
+}
+
+func TestMultiShiftPlannedEndV71(t *testing.T) {
+	base := obLinePlanInputV69{
+		LineID:            "LINE-A",
+		OrderQty:          16800,
+		CutAllowancePct:   2,
+		TargetPerDay:      1200,
+		StartupHours:      17,
+		LineAvailableFrom: "2027-05-05T10:00",
+		Shifts:            []obTimeWindowV69{{Start: "09:00", End: "17:30"}},
+		Breaks:            []obTimeWindowV69{{Start: "13:00", End: "13:30"}},
+		WeeklyOffDays:     []string{"Sunday"},
+	}
+	res1, err := computeLinePlanV69(base)
+	if err != nil {
+		t.Fatalf("single shift plan failed: %v", err)
+	}
+	if res1.TotalPlannedHours != 132 || res1.PlannedEnd != "2027-05-24T14:30" {
+		t.Fatalf("unexpected single shift baseline: hrs=%d end=%s", res1.TotalPlannedHours, res1.PlannedEnd)
+	}
+
+	dbl := base
+	dbl.ShiftsPerDay = 2
+	res2, err := computeLinePlanV69(dbl)
+	if err != nil {
+		t.Fatalf("double shift plan failed: %v", err)
+	}
+	if res2.TotalPlannedHours != 132 {
+		t.Fatalf("TotalPlannedHours changed under 2x shift: got %d, want 132", res2.TotalPlannedHours)
+	}
+	if res2.PlannedEnd >= res1.PlannedEnd {
+		t.Fatalf("expected 2x shift PlannedEnd (%s) earlier than 1x (%s)", res2.PlannedEnd, res1.PlannedEnd)
+	}
+
+	rng := base
+	rng.ShiftOverrides = []obShiftRangeOverrideV71{{FromDate: "2027-05-10", ToDate: "2027-05-15", ShiftsPerDay: 3}}
+	res3, err := computeLinePlanV69(rng)
+	if err != nil {
+		t.Fatalf("range override plan failed: %v", err)
+	}
+	if res3.TotalPlannedHours != 132 {
+		t.Fatalf("TotalPlannedHours changed under range override: got %d, want 132", res3.TotalPlannedHours)
+	}
+	if res3.PlannedEnd >= res1.PlannedEnd {
+		t.Fatalf("expected range override PlannedEnd (%s) earlier than 1x (%s)", res3.PlannedEnd, res1.PlannedEnd)
+	}
+}
+
+func TestNormalizeOBV69MetaJSON(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      json.RawMessage
+		prefix   byte
+		fallback string
+		want     string
+	}{
+		{"empty_obj", nil, '{', "{}", "{}"},
+		{"whitespace_obj", json.RawMessage("   \n\t "), '{', "{}", "{}"},
+		{"null_obj", json.RawMessage("null"), '{', "{}", "{}"},
+		{"invalid_json_obj", json.RawMessage("{bad"), '{', "{}", "{}"},
+		{"wrong_type_arr_for_obj", json.RawMessage(`["a"]`), '{', "{}", "{}"},
+		{"valid_obj", json.RawMessage(`  {"shifts_per_day":2} `), '{', "{}", `{"shifts_per_day":2}`},
+		{"empty_arr", json.RawMessage(""), '[', "[]", "[]"},
+		{"null_arr", json.RawMessage("null"), '[', "[]", "[]"},
+		{"invalid_json_arr", json.RawMessage("[bad"), '[', "[]", "[]"},
+		{"wrong_type_obj_for_arr", json.RawMessage(`{"a":1}`), '[', "[]", "[]"},
+		{"valid_arr", json.RawMessage(` [{"line_id":"LINE-01"}] `), '[', "[]", `[{"line_id":"LINE-01"}]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeOBV69MetaJSON(tc.raw, tc.prefix, tc.fallback); got != tc.want {
+				t.Fatalf("normalizeOBV69MetaJSON(%q, %q) = %q, want %q", string(tc.raw), tc.prefix, got, tc.want)
+			}
+		})
 	}
 }

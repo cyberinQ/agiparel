@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"sort"
@@ -140,6 +141,9 @@ type operationBulletinOp struct {
 	AverageSAM            float64  `json:"average_sam,omitempty"`
 	PlanningSAM           float64  `json:"planning_sam,omitempty"`
 	OperationOrder        int      `json:"operation_order,omitempty"`
+	TheoreticalOps        float64  `json:"theoretical_ops,omitempty"`
+	AssignedCapHr         float64  `json:"assigned_cap_hr,omitempty"`
+	TargetHr              float64  `json:"target_hr,omitempty"`
 	BalancePct            float64  `json:"balance_pct,omitempty"`
 	BalanceColor          string   `json:"balance_color,omitempty"`
 	GapReason             string   `json:"gap_reason,omitempty"`
@@ -683,6 +687,7 @@ func computeOperationBulletin(
 
 	cleaned := make([]operationBulletinOp, 0, len(staged))
 	secCounts := map[string]int{}
+	seenSAMOp := map[string]bool{}
 	var totalSAM, machineSAM, manualSAM float64
 	var machineWS, helperWS, pressWS, checkerWS, totalWS float64
 
@@ -731,7 +736,28 @@ func computeOperationBulletin(
 		if op.SAM < 0 || math.IsNaN(op.SAM) || math.IsInf(op.SAM, 0) {
 			op.SAM = 0
 		}
-		op.SAM = roundTo2(op.SAM)
+		if op.BestSAMAchieved > 0 {
+			op.BestSAMAchieved = roundTo2(op.BestSAMAchieved)
+		}
+		if op.AverageSAM > 0 {
+			op.AverageSAM = roundTo2(op.AverageSAM)
+		}
+		if op.DesiredSAM <= 0 && op.SAM > 0 {
+			op.DesiredSAM = roundTo2(op.SAM)
+		} else if op.DesiredSAM > 0 {
+			op.DesiredSAM = roundTo2(op.DesiredSAM)
+		}
+		if op.PlanningSAM <= 0 {
+			if op.BestSAMAchieved > 0 {
+				op.PlanningSAM = op.BestSAMAchieved
+			} else if op.DesiredSAM > 0 {
+				op.PlanningSAM = op.DesiredSAM
+			} else {
+				op.PlanningSAM = roundTo2(op.SAM)
+			}
+		}
+		op.PlanningSAM = roundTo2(op.PlanningSAM)
+		op.SAM = op.PlanningSAM
 		if op.NoOfWS <= 0 || math.IsNaN(op.NoOfWS) || math.IsInf(op.NoOfWS, 0) {
 			op.NoOfWS = 1.0
 		}
@@ -759,29 +785,42 @@ func computeOperationBulletin(
 		op.Notes = strings.TrimSpace(op.Notes)
 		op.IsBottleneck = false
 
-		if !op.IsSharedDecoupled {
+		opSAMKey := strings.ToUpper(strings.TrimSpace(op.OperationID))
+		countOpSAM := !op.IsSharedDecoupled && (opSAMKey == "" || !seenSAMOp[opSAMKey])
+		if countOpSAM {
+			if opSAMKey != "" {
+				seenSAMOp[opSAMKey] = true
+			}
 			totalSAM += op.SAM
 		}
 		totalWS += op.NoOfWS
 		switch op.MachineType {
 		case "HELPER":
-			if !op.IsSharedDecoupled {
+			if countOpSAM {
 				manualSAM += op.SAM
+			}
+			if !op.IsSharedDecoupled {
 				helperWS += op.NoOfWS
 			}
 		case "I-TABLE":
-			if !op.IsSharedDecoupled {
+			if countOpSAM {
 				manualSAM += op.SAM
+			}
+			if !op.IsSharedDecoupled {
 				pressWS += op.NoOfWS
 			}
 		case "CHECKER":
-			if !op.IsSharedDecoupled {
+			if countOpSAM {
 				manualSAM += op.SAM
+			}
+			if !op.IsSharedDecoupled {
 				checkerWS += op.NoOfWS
 			}
 		default:
-			if !op.IsSharedDecoupled {
+			if countOpSAM {
 				machineSAM += op.SAM
+			}
+			if !op.IsSharedDecoupled {
 				machineWS += op.NoOfWS
 			}
 		}
@@ -853,6 +892,7 @@ func computeOperationBulletin(
 
 	sectionOrder := []string{}
 	sectionMap := map[string]*obSectionSummaryRow{}
+	seenSummarySAMOp := map[string]bool{}
 
 	for i := range cleaned {
 		op := &cleaned[i]
@@ -908,8 +948,16 @@ func computeOperationBulletin(
 			op.TargetPerDay = *op.TargetPerDayOverride
 		}
 
+		opSumKey := strings.ToUpper(strings.TrimSpace(op.OperationID))
+		countSummarySAM := !op.IsSharedDecoupled && (opSumKey == "" || !seenSummarySAMOp[opSumKey])
+		if countSummarySAM && opSumKey != "" {
+			seenSummarySAMOp[opSumKey] = true
+		}
+
 		machWSMap[op.MachineType] += op.NoOfWS
-		machSAMMap[op.MachineType] += op.SAM
+		if countSummarySAM {
+			machSAMMap[op.MachineType] += op.SAM
+		}
 		if !isManualMachineType(op.MachineType) && !stdMachLookup[op.MachineType] {
 			extraMachSet[op.MachineType] = true
 		}
@@ -920,14 +968,16 @@ func computeOperationBulletin(
 			sectionMap[op.Section] = sr
 			sectionOrder = append(sectionOrder, op.Section)
 		}
-		sr.OpCount++
-		sr.TotalSAM += op.SAM
-		sr.TotalWS += op.NoOfWS
-		if isManualMachineType(op.MachineType) {
-			sr.ManualSAM += op.SAM
-		} else {
-			sr.MachineSAM += op.SAM
+		if countSummarySAM {
+			sr.OpCount++
+			sr.TotalSAM += op.SAM
+			if isManualMachineType(op.MachineType) {
+				sr.ManualSAM += op.SAM
+			} else {
+				sr.MachineSAM += op.SAM
+			}
 		}
+		sr.TotalWS += op.NoOfWS
 	}
 
 	bottleneckOpID := ""
@@ -1094,6 +1144,166 @@ func computeOperationBulletin(
 		SectionSummary:        secSummary,
 	}
 	return cleaned, summary
+}
+
+func loadOBIESettingsForFactoryTxV71(ctx context.Context, tx *sql.Tx, tenant, factoryID string) (secondOp, thirdOp, greenMin, amberMin, defaultEff float64) {
+	secondOp, thirdOp, greenMin, amberMin, defaultEff = 90.0, 80.0, 100.0, 90.0, 75.0
+	if tx == nil {
+		return
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT sp_ie_cfg_v71"); err == nil {
+		var s2, s3, gMin, aMin, dEff float64
+		if tx.QueryRowContext(ctx, `
+			SELECT COALESCE(second_op_pct, 90.0)::double precision,
+			       COALESCE(third_op_pct, 80.0)::double precision,
+			       COALESCE(green_min_pct, 100.0)::double precision,
+			       COALESCE(amber_min_pct, 90.0)::double precision,
+			       COALESCE(default_eff_pct, 75.0)::double precision
+			FROM public.ob_ie_settings_v70
+			WHERE tenant_id=$1 AND factory_id=$2`,
+			tenant, normalizeFactoryIDV70(factoryID)).Scan(&s2, &s3, &gMin, &aMin, &dEff) == nil {
+			if s2 > 0 {
+				secondOp = s2
+			}
+			if s3 > 0 {
+				thirdOp = s3
+			}
+			if gMin > 0 {
+				greenMin = gMin
+			}
+			if aMin > 0 {
+				amberMin = aMin
+			}
+			if dEff > 0 {
+				defaultEff = dEff
+			}
+			_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_ie_cfg_v71")
+		} else {
+			_, _ = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT sp_ie_cfg_v71")
+			_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_ie_cfg_v71")
+		}
+	}
+	return
+}
+
+// enrichOBBalanceMetricsV71 computes PRD pp. 8-9 Q2 metrics per operation (theoretical_ops,
+// assigned_cap_hr, target_hr, operation_order, balance_pct, balance_color) consistently on backend.
+func enrichOBBalanceMetricsV71(
+	ops []operationBulletinOp,
+	plannedTargetPerDay int,
+	workingHoursPerDay float64,
+	secondOpPct, thirdOpPct, greenMinPct, amberMinPct, defaultEffPct float64,
+) []operationBulletinOp {
+	if len(ops) == 0 {
+		return ops
+	}
+	if secondOpPct <= 0 {
+		secondOpPct = 90.0
+	}
+	if thirdOpPct <= 0 {
+		thirdOpPct = 80.0
+	}
+	if greenMinPct <= 0 {
+		greenMinPct = 100.0
+	}
+	if amberMinPct <= 0 {
+		amberMinPct = 90.0
+	}
+	if defaultEffPct <= 0 {
+		defaultEffPct = 75.0
+	}
+	targetHr := 0.0
+	if plannedTargetPerDay > 0 && workingHoursPerDay > 0 {
+		targetHr = float64(plannedTargetPerDay) / workingHoursPerDay
+	}
+
+	out := make([]operationBulletinOp, len(ops))
+	copy(out, ops)
+
+	opOrderByOperator := map[string]int{}
+	capByOpKey := map[string]float64{}
+
+	for i := range out {
+		op := &out[i]
+		optrKey := strings.ToUpper(strings.TrimSpace(op.OperatorID))
+		order := 1
+		if optrKey != "" {
+			opOrderByOperator[optrKey]++
+			order = opOrderByOperator[optrKey]
+		}
+		op.OperationOrder = order
+
+		decay := 1.0
+		if order == 2 {
+			decay = secondOpPct / 100.0
+		} else if order >= 3 {
+			decay = thirdOpPct / 100.0
+		}
+
+		eff := op.OperatorEffPct
+		if eff <= 0 {
+			eff = defaultEffPct
+		}
+		share := op.OperatorAlloc
+		if share <= 0 || share > 1.0 {
+			share = 1.0
+		}
+		planSAM := op.PlanningSAM
+		if planSAM <= 0 {
+			planSAM = op.SAM
+		}
+
+		rowCap := 0.0
+		if optrKey != "" && planSAM > 0 {
+			rowCap = (60.0 / planSAM) * (eff / 100.0) * decay * share
+		}
+		opKey := strings.ToUpper(strings.TrimSpace(op.OperationID))
+		if opKey == "" {
+			opKey = fmt.Sprintf("ROW_%d", i)
+		}
+		capByOpKey[opKey] += rowCap
+	}
+
+	for i := range out {
+		op := &out[i]
+		planSAM := op.PlanningSAM
+		if planSAM <= 0 {
+			planSAM = op.SAM
+		}
+		isChecker := strings.EqualFold(strings.TrimSpace(op.MachineType), "CHECKER") || planSAM <= 0
+		if isChecker {
+			op.TargetHr = roundTo2(targetHr)
+			op.TheoreticalOps = 0
+			op.AssignedCapHr = 0
+			op.BalancePct = 0
+			op.BalanceColor = ""
+			continue
+		}
+		opKey := strings.ToUpper(strings.TrimSpace(op.OperationID))
+		if opKey == "" {
+			opKey = fmt.Sprintf("ROW_%d", i)
+		}
+		op.TargetHr = roundTo2(targetHr)
+		op.AssignedCapHr = roundTo2(capByOpKey[opKey])
+		if targetHr > 0 {
+			op.TheoreticalOps = roundTo2((targetHr * planSAM) / 60.0)
+			bal := roundTo1((op.AssignedCapHr / targetHr) * 100.0)
+			op.BalancePct = bal
+			switch {
+			case bal >= greenMinPct:
+				op.BalanceColor = "GREEN"
+			case bal >= amberMinPct:
+				op.BalanceColor = "AMBER"
+			default:
+				op.BalanceColor = "RED"
+			}
+		} else {
+			op.TheoreticalOps = 0
+			op.BalancePct = 0
+			op.BalanceColor = ""
+		}
+	}
+	return out
 }
 
 // autoAssignOBRFID applies generic stage-driven RFID tracking modes and sequential
@@ -1918,11 +2128,13 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	if action == "" {
 		action = "save_draft"
 	}
-	if req.ActorID != "" && !canApprove {
-		// Prevent editor from spoofing actor identity
+	// Prevent spoofing actor identity via JSON body when authenticated header/session is present.
+	// Only fall back to req.ActorID when no authenticated X-OB-User header was provided.
+	if strings.TrimSpace(r.Header.Get("X-OB-User")) != "" {
 		req.ActorID = actor
-	}
-	if strings.TrimSpace(req.ActorID) != "" {
+	} else if req.ActorID != "" && !canApprove {
+		req.ActorID = actor
+	} else if strings.TrimSpace(req.ActorID) != "" {
 		actor = strings.TrimSpace(req.ActorID)
 		principal = resolveOBUserPrincipalV70(ctx, tx, r, tenant, actor)
 		canApprove = principal.CanApproveBulletin(r)
@@ -2053,6 +2265,12 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	req.Fabric = sanitizeFabricLabel(req.Fabric)
 
 	ops, summary := computeOperationBulletin(req.Operations, req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay, owned)
+	workHrsDay := req.WorkingHoursPerDay
+	if workHrsDay <= 0 {
+		workHrsDay = float64(req.ShiftMinutes) / 60.0
+	}
+	s2, s3, gMin, aMin, dEff := loadOBIESettingsForFactoryTxV71(ctx, tx, tenant, resolveRequestedFactoryIDV70(r, req.FactoryID))
+	ops = enrichOBBalanceMetricsV71(ops, req.PlannedTargetPerDay, workHrsDay, s2, s3, gMin, aMin, dEff)
 	opsJSON, _ := json.Marshal(ops)
 	sumJSON, _ := json.Marshal(summary)
 
@@ -2126,19 +2344,21 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		}
 	}
 
-	// PRD SAM Sync/Freeze Lifecycle (p. 16): refresh Best SAM & Avg SAM while DRAFT or resubmitting from RETURNED; freeze once SUBMITTED/APPROVED
-	if targetStatus == "" || targetStatus == "DRAFT" || targetStatus == "RETURNED" || action == "propose_change" {
+	// PRD SAM Sync/Freeze Lifecycle (p. 16): refresh Best SAM & Avg SAM while DRAFT or resubmitting from RETURNED;
+	// keep frozen SAMs intact when proposing a floor change (e.g. operator swap) on an APPROVED bulletin.
+	if targetStatus == "" || targetStatus == "DRAFT" || targetStatus == "RETURNED" {
 		req.Operations = syncBulletinSAMFromMasterTxV70(ctx, tx, tenant, saveFactoryID, req.Operations)
 		ops, summary = computeOperationBulletin(req.Operations, req.ShiftMinutes, req.TargetEfficiencyPct, req.PlannedTargetPerDay, owned)
+		ops = enrichOBBalanceMetricsV71(ops, req.PlannedTargetPerDay, workHrsDay, s2, s3, gMin, aMin, dEff)
 		opsJSON, _ = json.Marshal(ops)
 		sumJSON, _ = json.Marshal(summary)
 	}
 
-	if dupErr := validateUniqueOBOperationIDs(req.Operations); dupErr != nil {
+	if dupErr := validateUniqueOBOperationIDs(ops); dupErr != nil {
 		http.Error(w, dupErr.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	if rdrErr := validateIntraBulletinReaderUniquenessV70(req.Operations); rdrErr != nil {
+	if rdrErr := validateIntraBulletinReaderUniquenessV70(ops); rdrErr != nil {
 		http.Error(w, rdrErr.Error(), http.StatusUnprocessableEntity)
 		return
 	}
@@ -2146,8 +2366,52 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	if saveLineID == "" {
 		saveLineID = "LINE-01"
 	}
+	if action == "submit" || action == "propose_change" || action == "approve" {
+		if resErr := validateOBResourcesTxV71(ctx, tx, tenant, saveFactoryID, ops); resErr != nil {
+			http.Error(w, resErr.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+	}
+	if action == "submit" || action == "propose_change" {
+		// PRD p. 5: Check that every operation reaches its target, has at least one machine,
+		// and every assigned operator has a reader; allow submission if IE provides a gap_reason on that row.
+		var gapMissing []string
+		for _, op := range ops {
+			if strings.TrimSpace(op.GapReason) != "" {
+				continue
+			}
+			isManual := strings.EqualFold(strings.TrimSpace(op.MachineType), "HELPER") ||
+				strings.EqualFold(strings.TrimSpace(op.MachineType), "CHECKER") ||
+				strings.EqualFold(strings.TrimSpace(op.MachineType), "I-TABLE") ||
+				strings.EqualFold(strings.TrimSpace(op.MachineType), "MANUAL")
+			if op.TargetHr > 0 && op.BalancePct < 100.0 {
+				gapMissing = append(gapMissing, fmt.Sprintf("%s (below target %.1f%%)", op.OperationID, op.BalancePct))
+			} else if !isManual && strings.TrimSpace(op.MachineID) == "" && strings.TrimSpace(op.WorkstationID) == "" && strings.TrimSpace(op.OperatorID) != "" {
+				gapMissing = append(gapMissing, fmt.Sprintf("%s (missing machine)", op.OperationID))
+			} else if strings.TrimSpace(op.OperatorID) != "" && strings.TrimSpace(op.ReaderID) == "" {
+				gapMissing = append(gapMissing, fmt.Sprintf("%s (operator %s missing reader)", op.OperationID, op.OperatorID))
+			}
+		}
+		if len(gapMissing) > 0 {
+			http.Error(w, "ERR_GAP_REASON_REQUIRED: Provide a gap_reason on operations with target, machine, or reader gaps before submitting: "+strings.Join(gapMissing, "; "), http.StatusUnprocessableEntity)
+			return
+		}
+	}
 	if action == "submit" || action == "manager_review" || action == "approve" || action == "propose_change" {
-		if clashErr := checkTransactionalOBClashesV70(ctx, tx, tenant, saveFactoryID, targetID, styleCode, poNumber, saveLineID, req.ValidFrom, req.ValidTo, req.Operations, req.LinePlans); clashErr != nil {
+		checkValidFrom := strings.TrimSpace(req.ValidFrom)
+		checkValidTo := strings.TrimSpace(req.ValidTo)
+		if (checkValidFrom == "" || checkValidTo == "") && targetID != "" {
+			var dbVF, dbVT sql.NullTime
+			if err := tx.QueryRowContext(ctx, `SELECT valid_from, valid_to FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, targetID).Scan(&dbVF, &dbVT); err == nil {
+				if checkValidFrom == "" && dbVF.Valid {
+					checkValidFrom = dbVF.Time.UTC().Format(time.RFC3339)
+				}
+				if checkValidTo == "" && dbVT.Valid {
+					checkValidTo = dbVT.Time.UTC().Format(time.RFC3339)
+				}
+			}
+		}
+		if clashErr := checkTransactionalOBClashesV70(ctx, tx, tenant, saveFactoryID, targetID, styleCode, poNumber, saveLineID, checkValidFrom, checkValidTo, req.Operations, req.LinePlans); clashErr != nil {
 			http.Error(w, clashErr.Error(), http.StatusConflict)
 			return
 		}
@@ -2164,7 +2428,12 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 			http.Error(w, "ERR_COMMENT_REQUIRED: Production Manager must provide a rejection comment when returning a bulletin to IE.", http.StatusBadRequest)
 			return
 		}
-		nextStatus = "RETURNED"
+		// PRD p. 12: Rejecting a CHANGE_FOR_APPROVAL releases ONLY its provisional holds and leaves the old approved plan untouched.
+		if targetStatus == "CHANGE_FOR_APPROVAL" {
+			nextStatus = "CHANGE_REJECTED"
+		} else {
+			nextStatus = "RETURNED"
+		}
 	case "approve":
 		nextStatus = "APPROVED"
 	case "propose_change":
@@ -2347,6 +2616,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	}
 	if strings.TrimSpace(req.ReviewComment) != "" || len(calMeta) > 0 || len(req.LinePlans) > 0 {
 		if metaErr := upsertOBV69MetaTx(ctx, tx, tenant, targetID, req.ReviewComment, calMeta, req.LinePlans); metaErr != nil {
+			log.Printf("ob v69 meta persist failed (bulletin=%s): %v", targetID, metaErr)
 			http.Error(w, "Failed to persist v69 metadata", http.StatusServiceUnavailable)
 			return
 		}

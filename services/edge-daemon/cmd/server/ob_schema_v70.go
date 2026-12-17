@@ -200,10 +200,10 @@ func ensureOBSchemaAndSeedV70(ctx context.Context, tx *sql.Tx, tenant string) {
 			id uuid PRIMARY KEY DEFAULT public.uuid_generate_v4(),
 			tenant_id varchar(64) NOT NULL,
 			factory_id varchar(64) NOT NULL DEFAULT 'FAC-01',
-			second_op_pct numeric(5,2) NOT NULL DEFAULT 85.00,
-			third_op_pct numeric(5,2) NOT NULL DEFAULT 75.00,
-			green_min_pct numeric(5,2) NOT NULL DEFAULT 85.00,
-			amber_min_pct numeric(5,2) NOT NULL DEFAULT 60.00,
+			second_op_pct numeric(5,2) NOT NULL DEFAULT 90.00,
+			third_op_pct numeric(5,2) NOT NULL DEFAULT 80.00,
+			green_min_pct numeric(5,2) NOT NULL DEFAULT 100.00,
+			amber_min_pct numeric(5,2) NOT NULL DEFAULT 90.00,
 			default_eff_pct numeric(5,2) NOT NULL DEFAULT 75.00,
 			min_steady_sam_minutes numeric(6,2) NOT NULL DEFAULT 60.00,
 			weekly_off_days integer[] NOT NULL DEFAULT ARRAY[0]::integer[],
@@ -242,40 +242,8 @@ func ensureOBSchemaAndSeedV70(ctx context.Context, tx *sql.Tx, tenant string) {
 			tenant, u.id, u.username, u.display, pgTextArrayLiteral(u.roles))
 	}
 
-	// 3. Seed Starter Sewing Lines
-	seedLines := []struct {
-		id, name string
-		ws       int
-	}{
-		{"LINE-01", "Sewing Line 01 (Trousers / Woven)", 42},
-		{"LINE-02", "Sewing Line 02 (Shirts / Tops)", 38},
-		{"LINE-03", "Sewing Line 03 (Denim / Heavy)", 45},
-		{"LINE-04", "Sewing Line 04 (Knits / Fast-Track)", 32},
-	}
-	for i, ln := range seedLines {
-		_ = execWithSavepointV70(ctx, tx, fmt.Sprintf("sp_ob_v70_ln_%d", i), `
-			INSERT INTO public.ob_lines_v70 (tenant_id, factory_id, line_id, name, workstation_count, default_working_hours, active)
-			VALUES ($1, 'FAC-01', $2, $3, $4, 8.00, true)
-			ON CONFLICT (tenant_id, factory_id, line_id) DO NOTHING`,
-			tenant, ln.id, ln.name, ln.ws)
-	}
-
-	// 4. Seed Product Types
-	seedProducts := []struct{ id, name string }{
-		{"TROUSER_TAILORED", "Tailored Trouser / Chino"},
-		{"DENIM_5POCKET", "5-Pocket Denim Jean"},
-		{"WOVEN_SHIRT", "Woven Dress / Casual Shirt"},
-		{"KNIT_TOP", "Knit T-Shirt / Polo"},
-		{"OUTERWEAR_JACKET", "Outerwear / Jacket"},
-		{"DRESS_SKIRT", "Dress / Skirt"},
-	}
-	for i, pt := range seedProducts {
-		_ = execWithSavepointV70(ctx, tx, fmt.Sprintf("sp_ob_v70_pt_%d", i), `
-			INSERT INTO public.ob_product_types_v70 (tenant_id, factory_id, product_type_id, name, active)
-			VALUES ($1, 'FAC-01', $2, $3, true)
-			ON CONFLICT (tenant_id, factory_id, product_type_id) DO NOTHING`,
-			tenant, pt.id, pt.name)
-	}
+	// 3 & 4. Sewing Lines (ob_lines_v70) and Product Types (ob_product_types_v70) are IE-maintained
+	// master data (PRD p. 3) and must NOT be auto-seeded with hardcoded demo values.
 
 	// 5. Seed Garment Sections
 	for i, sec := range standardOBSections {
@@ -307,7 +275,7 @@ func ensureOBSchemaAndSeedV70(ctx context.Context, tx *sql.Tx, tenant string) {
 	_ = execWithSavepointV70(ctx, tx, "sp_ob_v70_ieset", `
 		INSERT INTO public.ob_ie_settings_v70 (
 			tenant_id, factory_id, second_op_pct, third_op_pct, green_min_pct, amber_min_pct, default_eff_pct, min_steady_sam_minutes
-		) VALUES ($1, 'FAC-01', 85.00, 75.00, 85.00, 60.00, 75.00, 60.00)
+		) VALUES ($1, 'FAC-01', 90.00, 80.00, 100.00, 90.00, 75.00, 60.00)
 		ON CONFLICT (tenant_id, factory_id) DO NOTHING`, tenant)
 
 	// 8. Seed Standard Garment Fault Types

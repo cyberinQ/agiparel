@@ -20,8 +20,12 @@ type obV69MetaRecord struct {
 }
 
 func ensureOBV69MetaTable(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS operation_bulletin_v69_meta (
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('public.operation_bulletin_v69_meta') IS NOT NULL`).Scan(&exists); err == nil && exists {
+		return nil
+	}
+	return execWithSavepointV70(ctx, tx, "sp_ensure_ob_v69_meta", `
+		CREATE TABLE IF NOT EXISTS public.operation_bulletin_v69_meta (
 			tenant_id      TEXT NOT NULL,
 			bulletin_id    UUID NOT NULL,
 			review_comment TEXT NOT NULL DEFAULT '',
@@ -30,7 +34,15 @@ func ensureOBV69MetaTable(ctx context.Context, tx *sql.Tx) error {
 			updated_at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 			PRIMARY KEY (tenant_id, bulletin_id)
 		)`)
-	return err
+}
+
+// normalizeOBV69MetaJSON ensures calendar_plan is a JSON object and line_plans is a JSON array.
+func normalizeOBV69MetaJSON(raw json.RawMessage, expectedPrefix byte, fallback string) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || !json.Valid([]byte(s)) || s[0] != expectedPrefix {
+		return fallback
+	}
+	return s
 }
 
 func upsertOBV69MetaTx(ctx context.Context, tx *sql.Tx, tenant, bulletinID, reviewComment string, calPlan, linePlans json.RawMessage) error {
@@ -40,25 +52,18 @@ func upsertOBV69MetaTx(ctx context.Context, tx *sql.Tx, tenant, bulletinID, revi
 	if err := ensureOBV69MetaTable(ctx, tx); err != nil {
 		return err
 	}
-	calStr := "{}"
-	if len(calPlan) > 0 && json.Valid(calPlan) {
-		calStr = string(calPlan)
-	}
-	lpStr := "[]"
-	if len(linePlans) > 0 && json.Valid(linePlans) {
-		lpStr = string(linePlans)
-	}
-	_, err := tx.ExecContext(ctx, `
-		INSERT INTO operation_bulletin_v69_meta (tenant_id, bulletin_id, review_comment, calendar_plan, line_plans, updated_at)
+	calStr := normalizeOBV69MetaJSON(calPlan, '{', "{}")
+	lpStr := normalizeOBV69MetaJSON(linePlans, '[', "[]")
+	return execWithSavepointV70(ctx, tx, "sp_upsert_ob_v69_meta", `
+		INSERT INTO public.operation_bulletin_v69_meta (tenant_id, bulletin_id, review_comment, calendar_plan, line_plans, updated_at)
 		VALUES ($1, $2::uuid, $3, $4::jsonb, $5::jsonb, clock_timestamp())
 		ON CONFLICT (tenant_id, bulletin_id) DO UPDATE SET
-			review_comment = CASE WHEN EXCLUDED.review_comment <> '' THEN EXCLUDED.review_comment ELSE operation_bulletin_v69_meta.review_comment END,
-			calendar_plan  = CASE WHEN EXCLUDED.calendar_plan <> '{}'::jsonb THEN EXCLUDED.calendar_plan ELSE operation_bulletin_v69_meta.calendar_plan END,
-			line_plans     = CASE WHEN EXCLUDED.line_plans <> '[]'::jsonb THEN EXCLUDED.line_plans ELSE operation_bulletin_v69_meta.line_plans END,
+			review_comment = CASE WHEN EXCLUDED.review_comment <> '' THEN EXCLUDED.review_comment ELSE public.operation_bulletin_v69_meta.review_comment END,
+			calendar_plan  = CASE WHEN EXCLUDED.calendar_plan <> '{}'::jsonb THEN EXCLUDED.calendar_plan ELSE public.operation_bulletin_v69_meta.calendar_plan END,
+			line_plans     = CASE WHEN EXCLUDED.line_plans <> '[]'::jsonb THEN EXCLUDED.line_plans ELSE public.operation_bulletin_v69_meta.line_plans END,
 			updated_at     = clock_timestamp()`,
 		tenant, bulletinID, strings.TrimSpace(reviewComment), calStr, lpStr,
 	)
-	return err
 }
 
 func (s *EdgeServer) handleOBV69Meta(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +98,7 @@ func (s *EdgeServer) handleOBV69Meta(w http.ResponseWriter, r *http.Request) {
 		var upd time.Time
 		qErr := tx.QueryRowContext(ctx, `
 			SELECT review_comment, calendar_plan, line_plans, updated_at
-			FROM operation_bulletin_v69_meta
+			FROM public.operation_bulletin_v69_meta
 			WHERE tenant_id=$1 AND bulletin_id=$2::uuid`, tenant, id).Scan(
 			&rec.ReviewComment, &calRaw, &lpRaw, &upd,
 		)

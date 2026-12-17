@@ -99,7 +99,8 @@ func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, er
 
 	sort.Slice(needs, func(i, j int) bool {
 		a, b := needs[i], needs[j]
-		aShort, bShort := a.LineStock < a.MinimumStock, b.LineStock < b.MinimumStock
+		aShort := a.LineStock < a.MinimumStock || (a.LineStock-a.NeedPieces) < a.MinimumStock
+		bShort := b.LineStock < b.MinimumStock || (b.LineStock-b.NeedPieces) < b.MinimumStock
 		if aShort != bShort {
 			return aShort
 		}
@@ -156,42 +157,53 @@ func SuggestDailyCut(needs []SewingNeed, days []CapacityDay) (ScheduleResult, er
 		ready := start.AddDate(0, 0, -n.LeadDays).Format("2006-01-02")
 		colour := skuColour(n.SKU)
 
-		for i, d := range days {
-			if desired == 0 || d.Date > ready {
-				continue
+		// First pass: schedule on or before CutReadyDate; second pass: spill overdue/short-capacity cuts onto later days (§5.2)
+		for pass := 0; pass < 2 && desired > 0; pass++ {
+			for i, d := range days {
+				if desired == 0 {
+					break
+				}
+				if pass == 0 && d.Date > ready {
+					continue
+				}
+				if pass == 1 && d.Date <= ready {
+					continue
+				}
+				slotKey := n.IntakeID + "\x00" + d.Date + "\x00" + n.LineID
+				if activeColour, exists := linePOColourByDay[slotKey]; exists && activeColour != colour {
+					continue
+				}
+				pieces := available[i]
+				if pieces > desired {
+					pieces = desired
+				}
+				if pieces <= 0 {
+					continue
+				}
+				linePOColourByDay[slotKey] = colour
+				priority := "NORMAL"
+				if n.LineStock < n.MinimumStock || (n.LineStock-n.NeedPieces) < n.MinimumStock {
+					priority = "LINE_AT_RISK"
+				} else if d.Date > ready {
+					priority = "OVERDUE_SPILLOVER"
+				} else if d.Date == ready {
+					priority = "DUE_TODAY"
+				}
+				out.Proposed = append(out.Proposed, ScheduledCut{
+					NeedID:       n.ID,
+					IntakeID:     n.IntakeID,
+					SKU:          n.SKU,
+					LineID:       n.LineID,
+					Date:         d.Date,
+					CutReadyDate: ready,
+					TableID:      d.TableID,
+					Pieces:       pieces,
+					Minutes:      pieces * n.MinutesPerPiece,
+					Priority:     priority,
+				})
+				available[i] -= pieces
+				desired -= pieces
 			}
-			slotKey := n.IntakeID + "\x00" + d.Date + "\x00" + n.LineID
-			if activeColour, exists := linePOColourByDay[slotKey]; exists && activeColour != colour {
-				continue
-			}
-			pieces := available[i]
-			if pieces > desired {
-				pieces = desired
-			}
-			if pieces <= 0 {
-				continue
-			}
-			linePOColourByDay[slotKey] = colour
-			priority := "NORMAL"
-			if n.LineStock < n.MinimumStock {
-				priority = "LINE_AT_RISK"
-			} else if d.Date == ready {
-				priority = "DUE_TODAY"
-			}
-			out.Proposed = append(out.Proposed, ScheduledCut{
-				NeedID:       n.ID,
-				IntakeID:     n.IntakeID,
-				SKU:          n.SKU,
-				LineID:       n.LineID,
-				Date:         d.Date,
-				CutReadyDate: ready,
-				TableID:      d.TableID,
-				Pieces:       pieces,
-				Minutes:      pieces * n.MinutesPerPiece,
-				Priority:     priority,
-			})
-			available[i] -= pieces
-			desired -= pieces
 		}
 		if desired > 0 {
 			out.Shortages[n.ID] = desired

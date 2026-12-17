@@ -214,7 +214,7 @@ func (s *EdgeServer) handleSOP2StyleSettings(w http.ResponseWriter, r *http.Requ
 	in.ActorNote = actor
 
 	lastVer := cutting.MaxStyleSettingsVersion(ctx, tx, tenant, in.StyleCode)
-	if lastVer > 0 && !cutDraftUUID.MatchString(in.ChangeRequestID) {
+	if lastVer > 0 && (!cutDraftUUID.MatchString(in.ChangeRequestID) || !cutting.IsChangeRequestApproved(ctx, tx, tenant, in.ChangeRequestID)) {
 		docJSON(w, 409, map[string]string{"error": "FROZEN_STYLE_LEAD_TIME_REQUIRES_APPROVED_CHANGE_REQUEST"})
 		return
 	}
@@ -298,7 +298,7 @@ func (s *EdgeServer) handleSOP2CutPlans(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	lastPlanVer := cutting.MaxCutPlanVersion(ctx, tx, tenant, in.IntakeID)
-	if lastPlanVer > 0 && !cutDraftUUID.MatchString(in.ChangeRequestID) {
+	if lastPlanVer > 0 && (!cutDraftUUID.MatchString(in.ChangeRequestID) || !cutting.IsChangeRequestApproved(ctx, tx, tenant, in.ChangeRequestID)) {
 		docJSON(w, 409, map[string]string{"error": "FROZEN_CUT_PLAN_CHANGE_REQUIRES_APPROVED_CHANGE_REQUEST"})
 		return
 	}
@@ -508,7 +508,7 @@ func (s *EdgeServer) handleSOP2NFCPool(w http.ResponseWriter, r *http.Request) {
 	in.ActorNote = actor
 
 	if latestStatus, found := cutting.LatestNFCCardStatus(ctx, tx, tenant, in.NFCUID); found &&
-		(latestStatus == "FAULTY" || (in.Action == "LINK" && latestStatus != "AVAILABLE" && latestStatus != "RETURNED_TO_CUTTING")) {
+		(latestStatus == "FAULTY" || ((in.Action == "LINK" || in.Action == "REPLACE_FAULTY") && latestStatus != "AVAILABLE" && latestStatus != "RETURNED_TO_CUTTING")) {
 		docJSON(w, 409, map[string]string{"error": "NFC_CARD_NOT_AVAILABLE_OR_FAULTY:" + latestStatus})
 		return
 	}
@@ -1012,6 +1012,17 @@ func (s *EdgeServer) handleSOP2ChangeRequests(w http.ResponseWriter, r *http.Req
 		required, err := cutting.LoadChangeRequestRoles(ctx, tx, tenant, in.ChangeRequestID)
 		if err != nil {
 			docJSON(w, 404, map[string]string{"error": "CHANGE_REQUEST_NOT_FOUND"})
+			return
+		}
+		roleAllowed := false
+		for _, rRole := range required {
+			if strings.EqualFold(strings.TrimSpace(rRole), strings.TrimSpace(in.ApproverRole)) {
+				roleAllowed = true
+				break
+			}
+		}
+		if !roleAllowed {
+			docJSON(w, 403, map[string]string{"error": "APPROVER_ROLE_NOT_IN_AFFECTED_DEPARTMENTS"})
 			return
 		}
 		proofID := sop2Hash(map[string]any{"cr": in.ChangeRequestID, "role": in.ApproverRole, "actor": in.ActorNote})

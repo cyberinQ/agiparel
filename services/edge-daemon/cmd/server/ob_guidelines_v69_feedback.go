@@ -318,6 +318,8 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 	}
 	defer tx.Rollback()
 
+	caller := resolveOBUserPrincipalV70(ctx, tx, r, tenant, "")
+
 	var styleCode, poNumber, status, buyer string
 	var versionNo, shiftMin, plannedTarget, orderQty int
 	var targetEff float64
@@ -338,6 +340,14 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 	}
 	v70Rec := operationBulletinRecord{ID: id}
 	enrichBulletinV70ColsTx(ctx, tx, tenant, &v70Rec)
+	if !caller.HasFactoryAccess(v70Rec.FactoryID) {
+		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to this bulletin's factory.", http.StatusForbidden)
+		return
+	}
+	if caller.IsViewerRestricted() && status != "APPROVED" && status != "IN_PRODUCTION" && status != "COMPLETED" {
+		http.Error(w, "ERR_VIEWER_APPROVED_ONLY: Viewers can only export approved or active bulletins.", http.StatusForbidden)
+		return
+	}
 	var prepBy, appBy string
 	var appAt sql.NullTime
 	_ = tx.QueryRowContext(ctx, `SELECT prepared_by, approved_by, approved_at FROM operation_bulletins_v59 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, id).Scan(&prepBy, &appBy, &appAt)
@@ -362,7 +372,7 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 		{"Valid From (DD-MM-YYYY HH:MM)", formatOBDateDDMMYYYYV69(vf), "Valid To (DD-MM-YYYY HH:MM)", formatOBDateDDMMYYYYV69(vt), "Start-up Hrs", fmt.Sprintf("%.1f", v70Rec.StartupHours), "Work Hrs/Day", fmt.Sprintf("%.2f", v70Rec.WorkingHoursPerDay), "Total Planned Hrs", fmt.Sprintf("%d", v70Rec.TotalPlannedHours), "Delivery Date", delivDisp},
 		{"Prepared By", prepBy, "Approved By", appBy, "Approved At", formatOBDateDDMMYYYYV69(appAtPtr), "Target Eff %", fmt.Sprintf("%.1f", targetEff), "Working Calendar", string(v70Rec.WorkingCalendar), "Multi-Line Sub-Plans", string(v70Rec.LinePlans)},
 		{},
-		{"S.No", "Section", "Operation ID", "Description", "Machine Type", "Desired SAM", "Best SAM", "Avg SAM", "Planning SAM", "Operator ID", "Operator Eff %", "Workstation/Machine", "Reader ID", "Op Order", "Balance %", "Balance Tier", "Gap Reason"},
+		{"S.No", "Section", "Operation ID", "Description", "Machine Type", "Desired SAM", "Best SAM", "Avg SAM", "Planning SAM", "Theo Ops", "Target/Hr", "Operator ID", "Op Order", "Time Share %", "Operator Eff %", "Assigned Cap/Hr", "Workstation/Machine", "Reader ID", "Balance %", "Balance Tier", "Gap Reason"},
 	}
 	for _, op := range ops {
 		des := op.DesiredSAM
@@ -381,6 +391,14 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 		if mc == "" {
 			mc = op.WorkstationID
 		}
+		sharePct := op.OperatorAlloc * 100.0
+		if sharePct <= 0 || sharePct > 100.0 {
+			if op.OperatorID != "" {
+				sharePct = 100.0
+			} else {
+				sharePct = 0.0
+			}
+		}
 		rows = append(rows, []string{
 			fmt.Sprintf("%d", op.SlNo),
 			op.Section,
@@ -391,11 +409,15 @@ func (s *EdgeServer) handleOBExportXLSXV69(w http.ResponseWriter, r *http.Reques
 			fmt.Sprintf("%.2f", op.BestSAMAchieved),
 			fmt.Sprintf("%.2f", op.AverageSAM),
 			fmt.Sprintf("%.2f", plan),
+			fmt.Sprintf("%.2f", op.TheoreticalOps),
+			fmt.Sprintf("%.2f", op.TargetHr),
 			op.OperatorID,
+			fmt.Sprintf("%d", op.OperationOrder),
+			fmt.Sprintf("%.1f", sharePct),
 			fmt.Sprintf("%.1f", op.OperatorEffPct),
+			fmt.Sprintf("%.2f", op.AssignedCapHr),
 			mc,
 			op.ReaderID,
-			fmt.Sprintf("%d", op.OperationOrder),
 			fmt.Sprintf("%.1f", op.BalancePct),
 			op.BalanceColor,
 			op.GapReason,

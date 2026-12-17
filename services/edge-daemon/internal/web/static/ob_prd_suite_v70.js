@@ -261,32 +261,388 @@
     bindLiveShopfloorAndAdmin();
   }
 
+  function normalizeISODate(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const mdy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (mdy) {
+      return `${mdy[3]}-${mdy[1].padStart(2, '0')}-${mdy[2].padStart(2, '0')}`;
+    }
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+    return '';
+  }
+
+  function buildDaySegmentsForShiftCount(shiftMin, shiftCount) {
+    const count = Math.max(1, Math.min(3, parseInt(shiftCount, 10) || 1));
+    const sMin = Math.max(60, Math.min(1440, Number(shiftMin) || 480));
+    if (count === 1) {
+      return sMin >= 300
+        ? [[540, 780], [810, Math.min(1440, 810 + (sMin - 240))]]
+        : [[540, Math.min(1440, 540 + sMin)]];
+    }
+    if (count === 2) {
+      const start = 360 + 2 * sMin <= 1440 ? 360 : 0;
+      const e1 = Math.min(1440, start + sMin);
+      const e2 = Math.min(1440, start + 2 * sMin);
+      const segs = [];
+      if (e1 > start) segs.push([start, e1]);
+      if (e2 > e1) segs.push([e1, e2]);
+      return segs;
+    }
+    const segs = [];
+    for (let i = 0; i < 3; i++) {
+      const s = i * sMin;
+      const e = Math.min(1440, (i + 1) * sMin);
+      if (s >= 1440) break;
+      if (e > s) segs.push([s, e]);
+    }
+    return segs;
+  }
+
+  function computePlannedEndLocal(startLocalIso, totalPlannedHours, shiftMin, weeklyOffList, holidaysList, baseShiftsPerDay, shiftOverrides) {
+    const m = String(startLocalIso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    if (!m || !(totalPlannedHours > 0)) return '';
+    const yr = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10) - 1;
+    const dy = parseInt(m[3], 10);
+    const hh = parseInt(m[4], 10);
+    const mm = parseInt(m[5], 10);
+
+    const sMin = Math.max(60, Math.min(1440, Number(shiftMin) || 480));
+    const baseCount = Math.max(1, Math.min(3, parseInt(baseShiftsPerDay, 10) || 1));
+    const overrides = Array.isArray(shiftOverrides) ? shiftOverrides : [];
+
+    const offSet = new Set((weeklyOffList || ['Sunday']).map((s) => String(s || '').trim().toLowerCase()).filter(Boolean));
+    const holSet = new Set((holidaysList || []).map((s) => normalizeISODate(s)).filter(Boolean));
+    const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const pad = (n) => String(n).padStart(2, '0');
+
+    let remMins = Math.round(totalPlannedHours * 60);
+    const curDay = new Date(yr, mo, dy, 0, 0, 0, 0);
+    const startMinOfDay = hh * 60 + mm;
+
+    for (let step = 0; step < 730 && remMins > 0; step++) {
+      const dKey = `${curDay.getFullYear()}-${pad(curDay.getMonth() + 1)}-${pad(curDay.getDate())}`;
+      const wdName = weekdays[curDay.getDay()];
+      if (!offSet.has(wdName) && !holSet.has(dKey)) {
+        let dayCount = baseCount;
+        for (const ov of overrides) {
+          const f = normalizeISODate(ov && ov.from_date);
+          const t = normalizeISODate(ov && ov.to_date);
+          const sc = parseInt(ov && ov.shifts_per_day, 10) || 0;
+          if (f && t && dKey >= f && dKey <= t && sc >= 1 && sc <= 3) {
+            dayCount = sc;
+          }
+        }
+        const segments = buildDaySegmentsForShiftCount(sMin, dayCount);
+        for (const [segStart, segEnd] of segments) {
+          let a = segStart;
+          const b = segEnd;
+          if (step === 0) {
+            if (b <= startMinOfDay) continue;
+            if (a < startMinOfDay) a = startMinOfDay;
+          }
+          const avail = b - a;
+          if (avail <= 0) continue;
+          if (remMins <= avail) {
+            const endMin = a + remMins;
+            return `${dKey}T${pad(Math.floor(endMin / 60))}:${pad(endMin % 60)}`;
+          }
+          remMins -= avail;
+        }
+      }
+      curDay.setDate(curDay.getDate() + 1);
+    }
+    return '';
+  }
+
+  function parseWorkingCalendarObj(raw) {
+    if (!raw) return {};
+    if (typeof raw === 'string') {
+      try {
+        const p = JSON.parse(raw);
+        return (p && typeof p === 'object') ? p : {};
+      } catch {
+        return {};
+      }
+    }
+    return (typeof raw === 'object') ? raw : {};
+  }
+
+  function getShiftOverrides() {
+    if (!Array.isArray(window.__agiparelShiftOverrides)) {
+      window.__agiparelShiftOverrides = [];
+    }
+    return window.__agiparelShiftOverrides;
+  }
+
+  window.__agiparelGetWorkingCalendar = () => {
+    const doc = window.__agiparelOBDoc || {};
+    const existing = parseWorkingCalendarObj(doc.working_calendar);
+    const weeklyOff = String($('v69-weekly-off')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const holidays = String($('v69-holidays')?.value || '').split(',').map((s) => normalizeISODate(s)).filter(Boolean);
+    return {
+      ...existing,
+      shifts_per_day: Math.max(1, Math.min(3, parseInt($('v70-shifts-per-day')?.value, 10) || 1)),
+      shift_overrides: getShiftOverrides().map((ov) => ({
+        from_date: normalizeISODate(ov.from_date),
+        to_date: normalizeISODate(ov.to_date),
+        shifts_per_day: Math.max(1, Math.min(3, parseInt(ov.shifts_per_day, 10) || 2)),
+      })).filter((ov) => ov.from_date && ov.to_date),
+      ...(weeklyOff.length ? { weekly_off_days: weeklyOff } : {}),
+      ...(holidays.length ? { holidays } : {}),
+    };
+  };
+
+  function renderShiftOverrides() {
+    const host = $('v70-shift-overrides-list');
+    if (!host) return;
+    const list = getShiftOverrides();
+    if (!list.length) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    host.hidden = false;
+    host.replaceChildren();
+    list.forEach((ov, idx) => {
+      const row = document.createElement('div');
+      row.className = 'ob-shift-override-row';
+
+      const lblTitle = document.createElement('span');
+      lblTitle.innerHTML = `<strong>Multi-Shift #${idx + 1}:</strong>`;
+      row.appendChild(lblTitle);
+
+      const lblFrom = document.createElement('label');
+      lblFrom.textContent = 'From ';
+      const inpFrom = document.createElement('input');
+      inpFrom.type = 'date';
+      inpFrom.value = normalizeISODate(ov.from_date);
+      inpFrom.addEventListener('change', () => {
+        ov.from_date = normalizeISODate(inpFrom.value);
+        recalcUnifiedHeader();
+      });
+      lblFrom.appendChild(inpFrom);
+      row.appendChild(lblFrom);
+
+      const lblTo = document.createElement('label');
+      lblTo.textContent = 'To ';
+      const inpTo = document.createElement('input');
+      inpTo.type = 'date';
+      inpTo.value = normalizeISODate(ov.to_date);
+      inpTo.addEventListener('change', () => {
+        ov.to_date = normalizeISODate(inpTo.value);
+        recalcUnifiedHeader();
+      });
+      lblTo.appendChild(inpTo);
+      row.appendChild(lblTo);
+
+      const lblCnt = document.createElement('label');
+      lblCnt.textContent = 'Shifts ';
+      const sel = document.createElement('select');
+      [
+        { v: '2', t: '2 Shifts (Double)' },
+        { v: '3', t: '3 Shifts (Triple)' },
+        { v: '1', t: '1 Shift (Single)' },
+      ].forEach((optDef) => {
+        const opt = document.createElement('option');
+        opt.value = optDef.v;
+        opt.textContent = optDef.t;
+        if (String(ov.shifts_per_day || 2) === optDef.v) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', () => {
+        ov.shifts_per_day = parseInt(sel.value, 10) || 2;
+        recalcUnifiedHeader();
+      });
+      lblCnt.appendChild(sel);
+      row.appendChild(lblCnt);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'ob-btn secondary ob-btn-sm';
+      rmBtn.textContent = '× Remove';
+      rmBtn.addEventListener('click', () => {
+        list.splice(idx, 1);
+        renderShiftOverrides();
+        recalcUnifiedHeader();
+      });
+      row.appendChild(rmBtn);
+
+      host.appendChild(row);
+    });
+  }
+
+  function updateDeliveryRedFlag(plannedEnd) {
+    const flagEl = $('ob-delivery-flag');
+    const vtEl = $('inp-valid-to');
+    const doc = window.__agiparelOBDoc || {};
+    const endFull = String(plannedEnd || vtEl?.value || doc.valid_to || '').trim();
+    const endISO = normalizeISODate(endFull);
+    const delivISO = normalizeISODate($('v70-hdr-delivery')?.value || doc.delivery_date || '');
+
+    if (!flagEl) return;
+    if (!endISO || !delivISO) {
+      flagEl.hidden = true;
+      flagEl.className = 'ob-delivery-flag';
+      flagEl.textContent = '';
+      if (vtEl) vtEl.classList.remove('ob-input-late');
+      return;
+    }
+
+    const endDay = new Date(endISO + 'T00:00:00');
+    const delivDay = new Date(delivISO + 'T00:00:00');
+    const diffDays = Math.round((endDay.getTime() - delivDay.getTime()) / 86400000);
+    const endDisp = endFull.replace('T', ' ').slice(0, 16);
+
+    flagEl.hidden = false;
+    if (diffDays > 0) {
+      flagEl.className = 'ob-delivery-flag is-late';
+      flagEl.innerHTML = `<span>🚩 <strong>RED FLAG — LATE DELIVERY:</strong> Planned End (<strong>${esc(endDisp)}</strong>) passes Delivery Date (<strong>${esc(delivISO)}</strong>) by <strong>${diffDays} day(s)</strong>. Move Line Available From earlier, schedule 2×/3× Shifts/Day for selected weeks, or adjust Shift (min).</span>`;
+      if (vtEl) vtEl.classList.add('ob-input-late');
+    } else {
+      flagEl.className = 'ob-delivery-flag is-ok';
+      const buf = diffDays < 0 ? `${Math.abs(diffDays)} day(s) buffer` : 'exact delivery day';
+      flagEl.innerHTML = `<span>✓ <strong>On Schedule:</strong> Planned End (<strong>${esc(endDisp)}</strong>) meets Delivery Date (<strong>${esc(delivISO)}</strong>) — ${buf}.</span>`;
+      if (vtEl) vtEl.classList.remove('ob-input-late');
+    }
+  }
+
   function recalcUnifiedHeader() {
     const doc = window.__agiparelOBDoc || {};
     const oq = Math.max(0, Number($('inp-order-qty')?.value) || Number(doc.order_qty) || 0);
-    const allow = Math.max(0, Number($('v70-hdr-cut-allow')?.value) || 0);
-    const cutQty = Math.ceil(oq * (1 + allow / 100));
+    const rawAllow = $('v70-hdr-cut-allow')?.value;
+    const allow = Math.max(0, rawAllow !== '' && rawAllow != null ? (Number(rawAllow) || 0) : (Number(doc.cutting_allowance_pct) || 0));
+    const cutQty = oq > 0 ? Math.ceil(oq * (1 + allow / 100) - 1e-9) : 0;
     const shiftMin = Math.max(60, Number($('inp-shift-min')?.value) || Number(doc.shift_minutes) || 480);
     const workHrs = shiftMin / 60.0;
     const rawTgt = Number($('inp-planned-target')?.value) || Number(doc.planned_target_per_day) || 0;
-    const tgtDay = rawTgt > 0 ? rawTgt : 500;
-    const tgtHr = (tgtDay / workHrs).toFixed(1);
-    const startup = Math.max(0, Number($('v70-hdr-startup')?.value) || 0);
-    const totalHrs = cutQty > 0 ? Math.ceil((cutQty / tgtDay) * workHrs + startup) : 0;
+    const tgtDay = rawTgt > 0 ? rawTgt : 0;
+    const tgtHr = tgtDay > 0 ? (tgtDay / workHrs).toFixed(1) : '—';
+    const rawStartup = $('v70-hdr-startup')?.value;
+    const startup = Math.max(0, rawStartup !== '' && rawStartup != null ? (Number(rawStartup) || 0) : (Number(doc.startup_hours) || 0));
+    const totalHrs = (cutQty > 0 && tgtDay > 0) ? Math.ceil((cutQty / tgtDay) * workHrs + startup - 1e-9) : 0;
 
-    if ($('v70-hdr-cut-qty')) $('v70-hdr-cut-qty').value = String(cutQty);
+    if ($('v70-hdr-cut-qty')) $('v70-hdr-cut-qty').value = cutQty > 0 ? String(cutQty) : '';
     if ($('v70-hdr-tgt-hr')) $('v70-hdr-tgt-hr').value = tgtHr;
-    if ($('v70-hdr-total-hrs')) $('v70-hdr-total-hrs').value = String(totalHrs);
+    if ($('v70-hdr-total-hrs')) $('v70-hdr-total-hrs').value = totalHrs > 0 ? String(totalHrs) : '—';
+
+    doc.cutting_allowance_pct = allow;
+    doc.startup_hours = startup;
+
+    const baseShiftsPerDay = Math.max(1, Math.min(3, parseInt($('v70-shifts-per-day')?.value, 10) || 1));
+    const shiftOverrides = getShiftOverrides();
+    const shiftsValEl = $('ob-shifts-needed-val');
+    if (shiftsValEl) {
+      if (totalHrs > 0) {
+        const shiftsExact = totalHrs / workHrs;
+        const shiftsCeil = Math.ceil(shiftsExact - 1e-9);
+        const shiftMinDisp = Math.round(shiftMin);
+        const modeNotes = [];
+        if (baseShiftsPerDay > 1) modeNotes.push(`default ${baseShiftsPerDay}× shifts/day`);
+        if (shiftOverrides.length > 0) modeNotes.push(`${shiftOverrides.length} multi-shift override period(s)`);
+        const extra = modeNotes.length ? ` · Schedule: ${modeNotes.join(', ')}` : '';
+        shiftsValEl.textContent = `${shiftsExact.toFixed(1)} shifts (${shiftsCeil} full shifts) of ${shiftMinDisp} min each · ${totalHrs} total hrs${extra}`;
+      } else {
+        shiftsValEl.textContent = 'Enter Order Qty & Target / Day to calculate shifts needed';
+      }
+    }
+
+    const vfEl = $('inp-valid-from');
+    const vtEl = $('inp-valid-to');
+    let plannedEnd = '';
+    if (totalHrs > 0 && vfEl && vfEl.value && vtEl) {
+      const weeklyOffs = String($('v69-weekly-off')?.value || 'Sunday').split(',').map((s) => s.trim()).filter(Boolean);
+      const holidays = String($('v69-holidays')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+      plannedEnd = computePlannedEndLocal(vfEl.value, totalHrs, shiftMin, weeklyOffs, holidays, baseShiftsPerDay, shiftOverrides);
+      if (plannedEnd) {
+        vtEl.value = plannedEnd;
+        doc.valid_to = plannedEnd;
+        if (typeof window.__agiparelUpdateValidity === 'function') {
+          window.__agiparelUpdateValidity();
+        }
+      }
+    }
+    doc.working_calendar = window.__agiparelGetWorkingCalendar();
+    updateDeliveryRedFlag(plannedEnd);
+  }
+
+  function syncBulletinHeaderTitle(d) {
+    const doc = (d && typeof d === 'object') ? d : (window.__agiparelOBDoc || {});
+    const sp = new URLSearchParams(window.location.search);
+    const bulCode = String(
+      doc.bulletin_code ||
+      $('v70-bul-code')?.value ||
+      (doc.id ? 'BUL-' + String(doc.id).slice(0, 8).toUpperCase() : 'New Draft')
+    ).trim();
+    const poNum = String(
+      doc.po_number ||
+      $('inp-po')?.value ||
+      sp.get('po') ||
+      sp.get('return_po') ||
+      '—'
+    ).trim() || '—';
+    const buyer = String(doc.buyer || $('inp-buyer')?.value || sp.get('buyer') || '').trim();
+    const style = String(doc.style_code || $('inp-style')?.value || sp.get('style') || '').trim();
+    const desc = String(doc.description || $('inp-desc')?.value || sp.get('desc') || '').trim();
+    const fullName = [buyer, style, desc].filter(Boolean).join(' · ');
+
+    if ($('ob-title-bul-id')) $('ob-title-bul-id').textContent = bulCode;
+    if ($('ob-title-po')) $('ob-title-po').textContent = poNum;
+    const fullEl = $('ob-title-po-full');
+    if (fullEl) {
+      fullEl.textContent = fullName;
+      fullEl.hidden = !fullName;
+    }
   }
 
   function applyDocToUnifiedHeader(d) {
     if (!d || typeof d !== 'object') return;
     if ($('v70-bul-code')) $('v70-bul-code').value = d.bulletin_code || (d.id ? 'BUL-' + String(d.id).slice(0, 8).toUpperCase() : '');
+    if ($('v70-hdr-cut-allow')) {
+      $('v70-hdr-cut-allow').value = d.cutting_allowance_pct != null ? String(d.cutting_allowance_pct) : '0';
+    }
+    if ($('v70-hdr-startup')) {
+      $('v70-hdr-startup').value = d.startup_hours != null ? String(d.startup_hours) : '0';
+    }
+    const delivEl = $('v70-hdr-delivery');
+    if (delivEl) {
+      const sp = new URLSearchParams(window.location.search);
+      const delivISO = normalizeISODate(d.delivery_date || sp.get('ship_date') || '');
+      delivEl.value = delivISO;
+      if (delivISO && !d.delivery_date) d.delivery_date = delivISO;
+      if ($('pr-delivery')) $('pr-delivery').textContent = delivISO;
+    }
+    const wc = parseWorkingCalendarObj(d.working_calendar);
+    if ($('v70-shifts-per-day')) {
+      const spd = Math.max(1, Math.min(3, parseInt(wc.shifts_per_day, 10) || 1));
+      $('v70-shifts-per-day').value = String(spd);
+    }
+    window.__agiparelShiftOverrides = Array.isArray(wc.shift_overrides)
+      ? wc.shift_overrides.map((ov) => ({
+          from_date: normalizeISODate(ov.from_date),
+          to_date: normalizeISODate(ov.to_date),
+          shifts_per_day: Math.max(1, Math.min(3, parseInt(ov.shifts_per_day, 10) || 2)),
+        })).filter((ov) => ov.from_date && ov.to_date)
+      : [];
+    renderShiftOverrides();
+    if (Array.isArray(wc.weekly_off_days) && wc.weekly_off_days.length && $('v69-weekly-off')) {
+      $('v69-weekly-off').value = wc.weekly_off_days.join(', ');
+    }
+    if (Array.isArray(wc.holidays) && wc.holidays.length && $('v69-holidays') && !$('v69-holidays').value) {
+      $('v69-holidays').value = wc.holidays.join(',');
+    }
+    syncBulletinHeaderTitle(d);
     if (d.factory_id && $('v70-factory-sel')) $('v70-factory-sel').value = d.factory_id;
     if (d.line_id && $('v70-line-sel')) $('v70-line-sel').value = d.line_id;
     const pSel = $('v70-ptype-sel');
     if (pSel) {
-      let pt = String(d.product_type || '').trim().toUpperCase();
+      let pt = String(d.product_type_id || d.product_type || '').trim().toUpperCase();
       const desc = String(d.description || '').toUpperCase();
       const opts = Array.from(pSel.options);
       if (!pt) {
@@ -322,11 +678,60 @@
   }
 
   function bindHeaderAndLifecycle() {
-    ['inp-order-qty', 'v70-hdr-cut-allow', 'inp-planned-target', 'inp-shift-min', 'v70-hdr-startup'].forEach((id) => {
+    ['inp-order-qty', 'v70-hdr-cut-allow', 'inp-planned-target', 'inp-shift-min', 'v70-hdr-startup', 'inp-valid-from', 'v69-holidays', 'v69-weekly-off', 'v70-shifts-per-day'].forEach((id) => {
       const el = $(id);
-      if (el) el.addEventListener('input', recalcUnifiedHeader);
+      if (el) {
+        el.addEventListener('input', recalcUnifiedHeader);
+        el.addEventListener('change', recalcUnifiedHeader);
+      }
     });
+    const addOvBtn = $('v70-btn-add-shift-override');
+    if (addOvBtn && !addOvBtn.dataset.ovWired) {
+      addOvBtn.dataset.ovWired = '1';
+      addOvBtn.addEventListener('click', () => {
+        const list = getShiftOverrides();
+        const vf = normalizeISODate($('inp-valid-from')?.value || '') || new Date().toISOString().slice(0, 10);
+        const startDt = new Date(vf + 'T00:00:00');
+        const endDt = new Date(startDt.getTime() + 6 * 86400000);
+        const pad = (n) => String(n).padStart(2, '0');
+        const toIso = `${endDt.getFullYear()}-${pad(endDt.getMonth() + 1)}-${pad(endDt.getDate())}`;
+        list.push({ from_date: vf, to_date: toIso, shifts_per_day: 2 });
+        renderShiftOverrides();
+        recalcUnifiedHeader();
+      });
+    }
+    const delivInp = $('v70-hdr-delivery');
+    if (delivInp && !delivInp.dataset.delivWired) {
+      delivInp.dataset.delivWired = '1';
+      const onDelivChange = () => {
+        const iso = normalizeISODate(delivInp.value);
+        if (window.__agiparelOBDoc) window.__agiparelOBDoc.delivery_date = iso;
+        if ($('pr-delivery')) $('pr-delivery').textContent = iso;
+        recalcUnifiedHeader();
+      };
+      delivInp.addEventListener('input', onDelivChange);
+      delivInp.addEventListener('change', onDelivChange);
+    }
+    ['inp-po', 'inp-buyer', 'inp-style', 'inp-desc'].forEach((id) => {
+      const el = $(id);
+      if (el && !el.dataset.titleWired) {
+        el.dataset.titleWired = '1';
+        ['input', 'change'].forEach((ev) => {
+          el.addEventListener(ev, () => syncBulletinHeaderTitle(window.__agiparelOBDoc || {}));
+        });
+      }
+    });
+    const utilMenu = $('ob-utility-menu');
+    if (utilMenu && !utilMenu.dataset.outsideWired) {
+      utilMenu.dataset.outsideWired = '1';
+      document.addEventListener('click', (ev) => {
+        if (utilMenu.open && !utilMenu.contains(ev.target)) {
+          utilMenu.open = false;
+        }
+      });
+    }
     recalcUnifiedHeader();
+    syncBulletinHeaderTitle(window.__agiparelOBDoc || {});
 
     const pullHolBtn = $('v70-btn-pull-holidays');
     if (pullHolBtn) {
@@ -335,6 +740,7 @@
           const res = await apiJSON('/api/v1/ob/masters/holidays');
           const dates = (res.items || []).filter((h) => h.active !== false).map((h) => h.holiday_date).filter(Boolean);
           if ($('v69-holidays')) $('v69-holidays').value = dates.join(',');
+          recalcUnifiedHeader();
           if ($('v70-hdr-status')) $('v70-hdr-status').innerHTML = pill(`Pulled ${dates.length} factory holiday(s)`, 'ok');
         } catch (err) {
           if ($('v70-hdr-status')) $('v70-hdr-status').innerHTML = pill(err.message, 'err');
@@ -345,7 +751,7 @@
     const nextSlotBtn = $('v70-btn-next-slot');
     if (nextSlotBtn) {
       nextSlotBtn.addEventListener('click', async () => {
-        const lid = ($('v70-line-sel')?.value || $('v70-cal-line')?.value || 'LINE-01').trim();
+        const lid = ($('v70-line-sel')?.value || $('v70-cal-line')?.value || '').trim();
         try {
           const cal = await apiJSON('/api/v1/ob/line-calendar?line_id=' + encodeURIComponent(lid));
           const slot = cal.first_free_by_line && cal.first_free_by_line[lid];
@@ -379,7 +785,7 @@
             body: JSON.stringify({
               ...doc,
               factory_id: $('v70-factory-sel')?.value || sessionState.factory_id || 'FAC-01',
-              line_id: $('v70-line-sel')?.value || 'LINE-01',
+              line_id: $('v70-line-sel')?.value || '',
               product_type: $('v70-ptype-sel')?.value || '',
               order_qty: Number($('inp-order-qty')?.value) || doc.order_qty || 0,
               planned_target_per_day: Number($('inp-planned-target')?.value) || doc.planned_target_per_day || 0,
@@ -397,31 +803,335 @@
   }
 
   async function hydrateDropdownMasters() {
-    const loadSel = async (kind, selId, codeKey, nameKey, fallbackVal) => {
+    const isActionVal = (v) => v === '__ADD_LINE__' || v === '__REMOVE_LINE__' || v === '__ADD_PTYPE__' || v === '__REMOVE_PTYPE__';
+    const currentFactory = () => ($('v70-factory-sel')?.value || sessionState.factory_id || 'FAC-01').trim();
+
+    const loadSel = async (kind, selId, codeKey, nameKey, emptyLabel) => {
       const el = $(selId);
       if (!el) return;
       try {
-        const res = await apiJSON('/api/v1/ob/masters/' + kind);
+        const res = await apiJSON('/api/v1/ob/masters/' + kind + '?factory_id=' + encodeURIComponent(currentFactory()));
         const items = (res.items || []).filter((x) => x.active !== false);
-        if (!items.length && fallbackVal) {
-          el.innerHTML = `<option value="${esc(fallbackVal)}">${esc(fallbackVal)}</option>`;
+        if (!items.length) {
+          el.innerHTML = `<option value="">${esc(emptyLabel)}</option>`;
           return;
         }
         el.innerHTML = items.map((it) => {
-          const c = it[codeKey] || it.code || it.id || fallbackVal;
+          const c = it[codeKey] || it.code || it.id || '';
           const n = it[nameKey] || it.name || c;
           return `<option value="${esc(c)}">${esc(c)} — ${esc(n)}</option>`;
         }).join('');
       } catch {
-        if (fallbackVal) el.innerHTML = `<option value="${esc(fallbackVal)}">${esc(fallbackVal)}</option>`;
+        el.innerHTML = `<option value="">${esc(emptyLabel)}</option>`;
       }
     };
+
+    const rebuildLineDropdown = async (preferredVal) => {
+      const el = $('v70-line-sel');
+      if (!el) return;
+      const curSelected = preferredVal !== undefined ? preferredVal : (isActionVal(el.value) ? (el.dataset.prevVal || '') : el.value);
+      let items = [];
+      try {
+        const res = await apiJSON('/api/v1/ob/masters/lines?factory_id=' + encodeURIComponent(currentFactory()));
+        items = (res.items || []).filter((x) => x.active !== false);
+      } catch {}
+      el.innerHTML = '';
+      if (!items.length) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '— Select or add a Line —';
+        el.appendChild(emptyOpt);
+      } else {
+        items.forEach((it) => {
+          const c = (it.line_id || it.code || it.id || '').trim();
+          const n = (it.name || c).trim();
+          const o = document.createElement('option');
+          o.value = c;
+          o.dataset.source = 'manual';
+          o.textContent = `${c} — ${n}`;
+          el.appendChild(o);
+        });
+      }
+      const actGrp = document.createElement('optgroup');
+      actGrp.label = 'Actions';
+      const addOpt = document.createElement('option');
+      addOpt.value = '__ADD_LINE__';
+      addOpt.textContent = '+ Add Sewing Line…';
+      actGrp.appendChild(addOpt);
+      if (items.length > 0) {
+        const remOpt = document.createElement('option');
+        remOpt.value = '__REMOVE_LINE__';
+        remOpt.textContent = '− Remove selected Line…';
+        actGrp.appendChild(remOpt);
+      }
+      el.appendChild(actGrp);
+
+      const validVals = new Set(Array.from(el.options).filter((o) => o.value && !isActionVal(o.value)).map((o) => o.value));
+      if (curSelected && validVals.has(curSelected)) {
+        el.value = curSelected;
+      } else if (items.length > 0) {
+        el.value = (items[0].line_id || items[0].code || items[0].id || '').trim();
+      } else {
+        el.value = '';
+      }
+      el.dataset.prevVal = el.value;
+    };
+
+    const rebuildProductTypeDropdown = async (preferredVal) => {
+      const el = $('v70-ptype-sel');
+      if (!el) return;
+      const curSelected = preferredVal !== undefined ? preferredVal : (isActionVal(el.value) ? (el.dataset.prevVal || '') : el.value);
+      const sp = new URLSearchParams(window.location.search);
+      const poQ = ($('inp-po')?.value || sp.get('po') || sp.get('return_po') || '').trim();
+      let poItems = [];
+      let manualItems = [];
+      try {
+        const [poRes, mRes] = await Promise.all([
+          apiJSON('/api/v1/ob/po-styles' + (poQ ? '?po=' + encodeURIComponent(poQ) : '')).catch(() => ({ items: [] })),
+          apiJSON('/api/v1/ob/masters/product-types?factory_id=' + encodeURIComponent(currentFactory())).catch(() => ({ items: [] })),
+        ]);
+        poItems = poRes.items || [];
+        manualItems = (mRes.items || []).filter((x) => x.active !== false);
+      } catch {}
+
+      el.innerHTML = '';
+      const seenVals = new Set();
+      let poCount = 0;
+      let manualCount = 0;
+
+      // 1. Auto-extracted PO / Tech-Pack styles first (protected from removal)
+      poItems.forEach((it) => {
+        const val = (it.product_type || it.style_code || '').trim();
+        if (!val || seenVals.has(val)) return;
+        seenVals.add(val);
+        poCount++;
+        const o = document.createElement('option');
+        o.value = val;
+        o.dataset.source = 'po';
+        const qtyTxt = it.ordered_qty > 0 ? ` · ${Number(it.ordered_qty).toLocaleString()} pcs` : '';
+        o.textContent = `${val} — ${it.style_code} (PO ${it.po_number}${qtyTxt}) [PO]`;
+        el.appendChild(o);
+      });
+
+      // 2. Manually added Product Types second (removable if not PO-extracted)
+      manualItems.forEach((it) => {
+        const val = (it.product_type_id || it.code || it.id || '').trim();
+        if (!val || seenVals.has(val)) return;
+        seenVals.add(val);
+        manualCount++;
+        const n = (it.name || val).trim();
+        const o = document.createElement('option');
+        o.value = val;
+        o.dataset.source = 'manual';
+        o.textContent = `${val} — ${n} (Manual)`;
+        el.appendChild(o);
+      });
+
+      if (poCount === 0 && manualCount === 0) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = '— Select or add a Product Type —';
+        el.appendChild(emptyOpt);
+      }
+
+      const actGrp = document.createElement('optgroup');
+      actGrp.label = 'Actions';
+      const addOpt = document.createElement('option');
+      addOpt.value = '__ADD_PTYPE__';
+      addOpt.textContent = '+ Add Product Type…';
+      actGrp.appendChild(addOpt);
+      if (manualCount > 0) {
+        const remOpt = document.createElement('option');
+        remOpt.value = '__REMOVE_PTYPE__';
+        remOpt.textContent = '− Remove a manual Product Type…';
+        actGrp.appendChild(remOpt);
+      }
+      el.appendChild(actGrp);
+
+      if (curSelected && seenVals.has(curSelected)) {
+        el.value = curSelected;
+      } else if (el.options.length > 0 && !isActionVal(el.options[0].value)) {
+        el.value = el.options[0].value;
+      } else {
+        el.value = '';
+      }
+      el.dataset.prevVal = el.value;
+    };
+
     await Promise.all([
-      loadSel('factories', 'v70-factory-sel', 'factory_id', 'name', 'FAC-01'),
-      loadSel('lines', 'v70-line-sel', 'line_id', 'name', 'LINE-01'),
-      loadSel('product-types', 'v70-ptype-sel', 'product_type_id', 'name', 'SHIRT'),
-      loadSel('fault-types', 'v70-chk-fault', 'fault_type_id', 'description', 'SKIPPED_STITCH'),
+      loadSel('factories', 'v70-factory-sel', 'factory_id', 'name', '— No factories configured —'),
+      rebuildLineDropdown(undefined),
+      rebuildProductTypeDropdown(undefined),
+      loadSel('fault-types', 'v70-chk-fault', 'fault_type_id', 'description', '— No fault types configured —'),
     ]);
+
+    const syncStep1Gate = () => {
+      const lVal = ($('v70-line-sel')?.value || '').trim();
+      const pVal = ($('v70-ptype-sel')?.value || '').trim();
+      const hasLine = !!lVal && !isActionVal(lVal);
+      const hasPtype = !!pVal && !isActionVal(pVal);
+      const ready = hasLine && hasPtype;
+      const notice = $('ob-step1-gate-notice');
+      const recipeBand = $('ob-planning-recipe-band');
+      const step2Band = $('ob-step-2');
+      if (notice) notice.hidden = ready;
+      [recipeBand, step2Band].forEach((band) => {
+        if (!band) return;
+        band.style.opacity = ready ? '1' : '0.45';
+        band.style.pointerEvents = ready ? 'auto' : 'none';
+      });
+    };
+
+    const lineSel = $('v70-line-sel');
+    if (lineSel && !lineSel.dataset.ddWired) {
+      lineSel.dataset.ddWired = '1';
+      lineSel.addEventListener('change', async () => {
+        const val = lineSel.value;
+        const prev = lineSel.dataset.prevVal || '';
+        if (val === '__ADD_LINE__') {
+          const lineId = (window.prompt('Enter Line ID (e.g. LINE-14):') || '').trim().toUpperCase();
+          if (!lineId) {
+            lineSel.value = prev;
+            syncStep1Gate();
+            return;
+          }
+          const name = (window.prompt('Enter Line Name (e.g. Trouser Assembly Line 14):', lineId) || lineId).trim();
+          const ws = parseInt(window.prompt('Number of Workstations on this line:', '35') || '35', 10) || 35;
+          try {
+            await apiJSON('/api/v1/ob/masters/lines', {
+              method: 'POST',
+              body: JSON.stringify({
+                factory_id: currentFactory(),
+                line_id: lineId,
+                name,
+                workstation_count: ws,
+                default_working_hours: 8.0,
+                active: true,
+              }),
+            });
+            await rebuildLineDropdown(lineId);
+          } catch (err) {
+            window.alert('Could not add line: ' + (err.message || err));
+            lineSel.value = prev;
+          }
+          syncStep1Gate();
+          return;
+        }
+        if (val === '__REMOVE_LINE__') {
+          const manualLines = Array.from(lineSel.options).filter((o) => o.dataset.source === 'manual').map((o) => o.value);
+          if (!manualLines.length) {
+            lineSel.value = prev;
+            syncStep1Gate();
+            return;
+          }
+          const target = manualLines.includes(prev) ? prev : manualLines[0];
+          if (!window.confirm(`Remove manually added sewing line "${target}" from this dropdown?`)) {
+            lineSel.value = prev;
+            syncStep1Gate();
+            return;
+          }
+          try {
+            await apiJSON('/api/v1/ob/masters/lines?factory_id=' + encodeURIComponent(currentFactory()), {
+              method: 'PATCH',
+              body: JSON.stringify({ factory_id: currentFactory(), line_id: target, active: false }),
+            });
+            await rebuildLineDropdown('');
+          } catch (err) {
+            window.alert('Could not remove line: ' + (err.message || err));
+            lineSel.value = prev;
+          }
+          syncStep1Gate();
+          return;
+        }
+        lineSel.dataset.prevVal = val;
+        syncStep1Gate();
+      });
+    }
+
+    const ptSel = $('v70-ptype-sel');
+    if (ptSel && !ptSel.dataset.ddWired) {
+      ptSel.dataset.ddWired = '1';
+      ptSel.addEventListener('change', async () => {
+        const val = ptSel.value;
+        const prev = ptSel.dataset.prevVal || '';
+        if (val === '__ADD_PTYPE__') {
+          const ptId = (window.prompt('Enter Product Type ID (e.g. TROUSER, SHIRT, JACKET):') || '').trim().toUpperCase().replace(/\s+/g, '_');
+          if (!ptId) {
+            ptSel.value = prev;
+            syncStep1Gate();
+            return;
+          }
+          const name = (window.prompt('Enter Product Type Name (e.g. Tailored Trouser):', ptId) || ptId).trim();
+          try {
+            await apiJSON('/api/v1/ob/masters/product-types', {
+              method: 'POST',
+              body: JSON.stringify({
+                factory_id: currentFactory(),
+                product_type_id: ptId,
+                name,
+                active: true,
+              }),
+            });
+            await rebuildProductTypeDropdown(ptId);
+          } catch (err) {
+            window.alert('Could not add product type: ' + (err.message || err));
+            ptSel.value = prev;
+          }
+          syncStep1Gate();
+          return;
+        }
+        if (val === '__REMOVE_PTYPE__') {
+          const manualOpts = Array.from(ptSel.options).filter((o) => o.dataset.source === 'manual');
+          if (!manualOpts.length) {
+            window.alert('Only manually added product types can be removed. PO-extracted styles cannot be removed.');
+            ptSel.value = prev;
+            syncStep1Gate();
+            return;
+          }
+          const prevOpt = Array.from(ptSel.options).find((o) => o.value === prev);
+          let target = '';
+          if (prevOpt && prevOpt.dataset.source === 'manual') {
+            if (window.confirm(`Remove manually added Product Type "${prev}"?`)) {
+              target = prev;
+            }
+          } else if (manualOpts.length === 1) {
+            const onlyVal = manualOpts[0].value;
+            if (window.confirm(`PO-extracted styles cannot be removed. Remove the manually added Product Type "${onlyVal}"?`)) {
+              target = onlyVal;
+            }
+          } else {
+            const manualIds = manualOpts.map((o) => o.value);
+            const chosen = (window.prompt(`Enter manually added Product Type ID to remove (${manualIds.join(', ')}):`, manualIds[0]) || '').trim().toUpperCase();
+            if (chosen && manualIds.includes(chosen)) {
+              target = chosen;
+            } else if (chosen) {
+              window.alert(`"${chosen}" is not a manually added Product Type (PO-extracted styles cannot be removed).`);
+            }
+          }
+          if (!target) {
+            ptSel.value = prev;
+            syncStep1Gate();
+            return;
+          }
+          try {
+            await apiJSON('/api/v1/ob/masters/product-types?factory_id=' + encodeURIComponent(currentFactory()), {
+              method: 'PATCH',
+              body: JSON.stringify({ factory_id: currentFactory(), product_type_id: target, active: false }),
+            });
+            await rebuildProductTypeDropdown('');
+          } catch (err) {
+            window.alert('Could not remove product type: ' + (err.message || err));
+            ptSel.value = prev;
+          }
+          syncStep1Gate();
+          return;
+        }
+        ptSel.dataset.prevVal = val;
+        syncStep1Gate();
+      });
+    }
+
+    syncStep1Gate();
   }
 
   async function loadBulletinList() {
@@ -847,7 +1557,7 @@
             method: 'POST',
             body: JSON.stringify({
               bulletin_id: doc.id || '',
-              line_id: $('v70-line-sel')?.value || 'LINE-01',
+              line_id: $('v70-line-sel')?.value || '',
               operation_id: ($('v70-chk-op')?.value || '').trim(),
               operator_id: ($('v70-chk-optr')?.value || '').trim(),
               checker_id: sessionState.user_id,

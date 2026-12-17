@@ -57,20 +57,28 @@ type obOpBalanceResultV69 struct {
 	BalanceColor       string  `json:"balance_color"` // GREEN | AMBER | RED
 }
 
+type obShiftRangeOverrideV71 struct {
+	FromDate     string `json:"from_date"`
+	ToDate       string `json:"to_date"`
+	ShiftsPerDay int    `json:"shifts_per_day"`
+}
+
 type obLinePlanInputV69 struct {
-	LineID            string                `json:"line_id"`
-	OrderQty          int                   `json:"order_qty"`
-	CutAllowancePct   float64               `json:"cut_allowance_pct"`
-	TargetPerDay      int                   `json:"target_per_day"`
-	StartupHours      float64               `json:"startup_hours"`
-	LineAvailableFrom string                `json:"line_available_from"` // YYYY-MM-DDTHH:MM or RFC3339
-	DeliveryDate      string                `json:"delivery_date,omitempty"`
-	Shifts            []obTimeWindowV69     `json:"shifts"`
-	Breaks            []obTimeWindowV69     `json:"breaks,omitempty"`
-	WeeklyOffDays     []string              `json:"weekly_off_days,omitempty"` // e.g. ["Sunday"]
-	Holidays          []string              `json:"holidays,omitempty"`        // YYYY-MM-DD
-	DayOverrides      []obDayOverrideV69    `json:"day_overrides,omitempty"`
-	Operations        []obOpBalanceInputV69 `json:"operations,omitempty"`
+	LineID            string                    `json:"line_id"`
+	OrderQty          int                       `json:"order_qty"`
+	CutAllowancePct   float64                   `json:"cut_allowance_pct"`
+	TargetPerDay      int                       `json:"target_per_day"`
+	StartupHours      float64                   `json:"startup_hours"`
+	LineAvailableFrom string                    `json:"line_available_from"` // YYYY-MM-DDTHH:MM or RFC3339
+	DeliveryDate      string                    `json:"delivery_date,omitempty"`
+	Shifts            []obTimeWindowV69         `json:"shifts"`
+	Breaks            []obTimeWindowV69         `json:"breaks,omitempty"`
+	WeeklyOffDays     []string                  `json:"weekly_off_days,omitempty"` // e.g. ["Sunday"]
+	Holidays          []string                  `json:"holidays,omitempty"`        // YYYY-MM-DD
+	DayOverrides      []obDayOverrideV69        `json:"day_overrides,omitempty"`
+	ShiftsPerDay      int                       `json:"shifts_per_day,omitempty"`
+	ShiftOverrides    []obShiftRangeOverrideV71 `json:"shift_overrides,omitempty"`
+	Operations        []obOpBalanceInputV69     `json:"operations,omitempty"`
 }
 
 type obLinePlanResultV69 struct {
@@ -253,6 +261,63 @@ func computeOpBalanceV69(in obOpBalanceInputV69, targetPerHour float64) obOpBala
 	}
 }
 
+func buildMultiShiftDayIntervalsV71(stdMins int, shiftsPerDay int) [][2]int {
+	if stdMins <= 0 {
+		stdMins = 480
+	}
+	if shiftsPerDay <= 1 {
+		if stdMins >= 300 {
+			end2 := 810 + (stdMins - 240)
+			if end2 > 1440 {
+				end2 = 1440
+			}
+			return [][2]int{{540, 780}, {810, end2}}
+		}
+		end := 540 + stdMins
+		if end > 1440 {
+			end = 1440
+		}
+		return [][2]int{{540, end}}
+	}
+	if shiftsPerDay == 2 {
+		start := 360
+		if start+2*stdMins > 1440 {
+			start = 0
+		}
+		end1 := start + stdMins
+		if end1 > 1440 {
+			end1 = 1440
+		}
+		end2 := start + 2*stdMins
+		if end2 > 1440 {
+			end2 = 1440
+		}
+		out := make([][2]int, 0, 2)
+		if end1 > start {
+			out = append(out, [2]int{start, end1})
+		}
+		if end2 > end1 {
+			out = append(out, [2]int{end1, end2})
+		}
+		return out
+	}
+	out := make([][2]int, 0, 3)
+	for i := 0; i < 3; i++ {
+		s := i * stdMins
+		e := (i + 1) * stdMins
+		if s >= 1440 {
+			break
+		}
+		if e > 1440 {
+			e = 1440
+		}
+		if e > s {
+			out = append(out, [2]int{s, e})
+		}
+	}
+	return out
+}
+
 func computeLinePlanV69(in obLinePlanInputV69) (obLinePlanResultV69, error) {
 	if in.OrderQty <= 0 || in.TargetPerDay <= 0 {
 		return obLinePlanResultV69{}, fmt.Errorf("order_qty and target_per_day must be positive")
@@ -266,11 +331,11 @@ func computeLinePlanV69(in obLinePlanInputV69) (obLinePlanResultV69, error) {
 		return obLinePlanResultV69{}, fmt.Errorf("invalid shift/break schedule: %v", err)
 	}
 
-	plannedCut := int(math.Ceil(float64(in.OrderQty) * (1.0 + math.Max(0, in.CutAllowancePct)/100.0)))
+	plannedCut := int(math.Ceil(float64(in.OrderQty)*(1.0+math.Max(0, in.CutAllowancePct)/100.0) - 1e-9))
 	workHrsDay := math.Round((float64(stdMins)/60.0)*100) / 100
 	targetHr := math.Round((float64(in.TargetPerDay)/workHrsDay)*100) / 100
 	prodHrs := (float64(plannedCut) / float64(in.TargetPerDay)) * workHrsDay
-	totalPlannedHrs := int(math.Ceil(prodHrs + math.Max(0, in.StartupHours)))
+	totalPlannedHrs := int(math.Ceil(prodHrs + math.Max(0, in.StartupHours) - 1e-9))
 
 	offWeekdays := map[string]bool{}
 	for _, d := range in.WeeklyOffDays {
@@ -313,6 +378,18 @@ func computeLinePlanV69(in obLinePlanInputV69) (obLinePlanResultV69, error) {
 					br = in.Breaks
 				}
 				dayIntervals, _, _ = computeDayWorkingIntervalsV69(sh, br, ov.OvertimeMins)
+			} else if !hasOv {
+				dayShiftCount := in.ShiftsPerDay
+				for _, sr := range in.ShiftOverrides {
+					f := strings.TrimSpace(sr.FromDate)
+					t := strings.TrimSpace(sr.ToDate)
+					if len(f) >= 10 && len(t) >= 10 && dateKey >= f[:10] && dateKey <= t[:10] && sr.ShiftsPerDay > 0 {
+						dayShiftCount = sr.ShiftsPerDay
+					}
+				}
+				if dayShiftCount >= 2 {
+					dayIntervals = buildMultiShiftDayIntervalsV71(stdMins, dayShiftCount)
+				}
 			}
 			for _, iv := range dayIntervals {
 				sMin, eMin := iv[0], iv[1]
@@ -392,6 +469,8 @@ func blockLevelForStatusV69(status string) string {
 		return "PROVISIONAL_HOLD"
 	case "APPROVED", "IN_PRODUCTION":
 		return "FIRM_BLOCK"
+	case "CHANGE_REJECTED", "COMPLETED", "CANCELLED", "WITHDRAWN", "SUPERSEDED", "DRAFT":
+		return "NONE"
 	default:
 		return "NONE"
 	}

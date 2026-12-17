@@ -1174,23 +1174,28 @@
     const d = state.doc;
     if (!d.valid_from) {
       const now = new Date();
-      now.setHours(8, 0, 0, 0);
+      now.setHours(9, 0, 0, 0);
       d.valid_from = toDateTimeLocalValue(now);
     }
-    if (!d.valid_to) {
-      let end = null;
-      if (shipDateOpt) {
-        const parsed = new Date(shipDateOpt);
-        if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > new Date(d.valid_from).getTime()) {
-          parsed.setHours(17, 0, 0, 0);
-          end = parsed;
+    if (shipDateOpt && !d.delivery_date) {
+      const sd = String(shipDateOpt).trim();
+      const mdy = sd.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (mdy) {
+        d.delivery_date = `${mdy[3]}-${mdy[1].padStart(2, '0')}-${mdy[2].padStart(2, '0')}`;
+      } else if (/^\d{4}-\d{2}-\d{2}/.test(sd)) {
+        d.delivery_date = sd.slice(0, 10);
+      } else {
+        const parsed = new Date(sd);
+        if (!Number.isNaN(parsed.getTime())) {
+          const pad = (n) => String(n).padStart(2, '0');
+          d.delivery_date = `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
         }
       }
-      if (!end) {
-        const start = new Date(d.valid_from);
-        end = new Date((Number.isNaN(start.getTime()) ? Date.now() : start.getTime()) + 14 * 86400000);
-        end.setHours(17, 0, 0, 0);
-      }
+    }
+    if (!d.valid_to && !(Number(d.order_qty) > 0 && Number(d.planned_target_per_day) > 0)) {
+      const start = new Date(d.valid_from);
+      const end = new Date((Number.isNaN(start.getTime()) ? Date.now() : start.getTime()) + 14 * 86400000);
+      end.setHours(17, 30, 0, 0);
       d.valid_to = toDateTimeLocalValue(end);
     }
   }
@@ -1215,7 +1220,7 @@
 
   function syncHeaderPrintMirrors() {
     const pairs = [
-      ['inp-buyer', 'pr-buyer'], ['inp-style', 'pr-style'], ['inp-po', 'pr-po'],
+      ['inp-buyer', 'pr-buyer'], ['inp-style', 'pr-style'], ['inp-po', 'pr-po'], ['v70-hdr-delivery', 'pr-delivery'],
       ['inp-ref', 'pr-ref'], ['inp-size-range', 'pr-size-range'], ['inp-desc', 'pr-desc'], ['inp-fabric', 'pr-fabric']
     ];
     for (const [inpID, prID] of pairs) {
@@ -1242,6 +1247,7 @@
     d.fabric = sanitizeFabricLabel(d.fabric || '');
     window.__agiparelOBDoc = d;
     window.__agiparelOBRender = renderSheet;
+    window.__agiparelUpdateValidity = updateValidityDisplay;
     $('inp-buyer').value = d.buyer || '';
     $('inp-style').value = d.style_code || '';
     $('inp-po').value = d.po_number || '';
@@ -1263,7 +1269,7 @@
     window.dispatchEvent(new CustomEvent('agiparel:ob-synced', { detail: d }));
 
     const locked = isLocked();
-    ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric', 'inp-shift-min', 'inp-eff-pct', 'inp-planned-target', 'inp-valid-from', 'inp-valid-to']
+    ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric', 'inp-shift-min', 'inp-eff-pct', 'inp-planned-target', 'inp-valid-from', 'inp-valid-to', 'v70-hdr-delivery', 'v70-hdr-startup', 'v70-hdr-cut-allow', 'v70-shifts-per-day', 'v70-btn-add-shift-override']
       .forEach((id) => { const el = $(id); if (el) el.disabled = locked; });
 
     $('btn-add-op').disabled = locked;
@@ -1372,7 +1378,10 @@
           if (best > 0) op.best_sam_achieved = best;
           if (avg > 0) op.average_sam = avg;
           const plan = best > 0 ? best : des;
-          if (plan > 0) op.planning_sam = plan;
+          if (plan > 0) {
+            op.planning_sam = plan;
+            op.sam = plan;
+          }
         }
       }
       const opId = String(op.operator_id || '').trim().toUpperCase();
@@ -1389,7 +1398,7 @@
       const share = Number(op.operator_alloc) > 0
         ? Math.min(1, Number(op.operator_alloc))
         : ((Number(op.operator_alloc_pct) || 100) / 100);
-      const rowCapHr = planSam > 0 ? (60 / planSam) * eff * decay * share : 0;
+      const rowCapHr = (opId && planSam > 0) ? (60 / planSam) * eff * decay * share : 0;
       op._row_cap_hr = Math.round(rowCapHr * 100) / 100;
       const opKey = String(op.operation_id || op.description || op.sl_no).trim().toUpperCase();
       capByOpKey.set(opKey, (capByOpKey.get(opKey) || 0) + rowCapHr);
@@ -1720,9 +1729,26 @@
             codeSel.className = 'ob-select-cell';
             codeSel.title = 'Available operations only — auto-populates Description & fixed SAM; or add a new operation saved to PostgreSQL';
             const curCode = String(op.operation_id || '').trim();
-            const availLibOps = (state.masterOperations || []).filter((lib) =>
-              isOperationAvailable(lib, curCode, usedOpIDs)
-            );
+            const selPtype = String(document.getElementById('v70-ptype-sel')?.value || '').trim().toUpperCase();
+            const availLibOps = (state.masterOperations || []).filter((lib) => {
+              if (!isOperationAvailable(lib, curCode, usedOpIDs)) return false;
+              if (!selPtype || (curCode && String(lib.op_code || '').toUpperCase() === curCode.toUpperCase())) return true;
+              const codeU = String(lib.op_code || '').toUpperCase();
+              const gtypes = Array.isArray(lib.garment_types) ? lib.garment_types.map((g) => String(g).toUpperCase()) : [];
+              if (gtypes.length > 0 && !gtypes.includes('ALL')) {
+                if (gtypes.some((g) => selPtype.includes(g) || g.includes(selPtype))) return true;
+                return false;
+              }
+              // Prefix guard when garment_types not set: hide shirt/knit/outerwear ops on trouser/denim bulletins
+              if (selPtype.includes('TROUSER') || selPtype.includes('DENIM') || selPtype.includes('PANT')) {
+                if (codeU.startsWith('SH-') || codeU.startsWith('KN-') || codeU.startsWith('OW-') || codeU === 'PR-FUSE-SH') return false;
+              } else if (selPtype.includes('SHIRT')) {
+                if (codeU.startsWith('KN-') || codeU.startsWith('OW-') || codeU.startsWith('WB-')) return false;
+              } else if (selPtype.includes('KNIT')) {
+                if (codeU.startsWith('SH-') || codeU.startsWith('OW-') || codeU.startsWith('WB-')) return false;
+              }
+              return true;
+            });
             let curCodeIncluded = false;
             for (const lib of availLibOps) {
               const o = document.createElement('option');
@@ -1826,16 +1852,27 @@
             qcChip.textContent = 'QC Gate · Manual Tap';
             descTd.appendChild(qcChip);
           } else if (typeof op.balance_pct === 'number' && op.balance_color) {
+            const tgtHr = Number(op.target_hr || 0);
+            const hasOpAssigned = Boolean(String(op.operator_id || '').trim());
             const bp = document.createElement('span');
-            const bg = op.balance_color === 'GREEN' ? '#dcfce7' : (op.balance_color === 'AMBER' ? '#fef3c7' : '#fee2e2');
-            const fg = op.balance_color === 'GREEN' ? '#166534' : (op.balance_color === 'AMBER' ? '#92400e' : '#991b1b');
-            bp.style.cssText = `display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:${bg};color:${fg};`;
-            bp.textContent = `Bal ${op.balance_pct.toFixed(1)}%`;
-            bp.title = `Combined op capacity: ${Number(op.assigned_cap_hr || 0).toFixed(1)} vs target ${Number(op.target_hr || 0).toFixed(1)} pcs/hr (Green >=100%, Amber 90-99%, Red <90%)`;
+            if (tgtHr <= 0) {
+              bp.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#f1f5f9;color:#475569;';
+              bp.textContent = 'Set Target/Day';
+            } else {
+              const effBal = hasOpAssigned ? op.balance_pct : 0;
+              const effCol = hasOpAssigned ? op.balance_color : 'RED';
+              const bg = effCol === 'GREEN' ? '#dcfce7' : (effCol === 'AMBER' ? '#fef3c7' : '#fee2e2');
+              const fg = effCol === 'GREEN' ? '#166534' : (effCol === 'AMBER' ? '#92400e' : '#991b1b');
+              bp.style.cssText = `display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:${bg};color:${fg};`;
+              bp.textContent = `Bal ${effBal.toFixed(1)}%`;
+              bp.title = `Combined op capacity: ${Number(hasOpAssigned ? op.assigned_cap_hr : 0).toFixed(1)} vs target ${tgtHr.toFixed(1)} pcs/hr (Green >=100%, Amber 90-99%, Red <90%)`;
+            }
             descTd.appendChild(bp);
             const meta = document.createElement('div');
             meta.style.cssText = 'font-size:10px;color:#475569;margin-top:2px;';
-            meta.textContent = `Theo: ${Number(op.theoretical_ops || 0).toFixed(2)} ops · Cap: ${Number(op.assigned_cap_hr || 0).toFixed(1)} / ${Number(op.target_hr || 0).toFixed(1)} pcs/hr` + (op.gap_reason ? ` · Gap: ${op.gap_reason}` : '');
+            meta.textContent = tgtHr > 0
+              ? `Theo: ${Number(op.theoretical_ops || 0).toFixed(2)} ops · Cap: ${Number(hasOpAssigned ? op.assigned_cap_hr : 0).toFixed(1)} / ${tgtHr.toFixed(1)} pcs/hr` + (op.gap_reason ? ` · Gap: ${op.gap_reason}` : '')
+              : 'Enter Target / Day in Step 1 to calculate theoretical operators & balance %';
             descTd.appendChild(meta);
           }
           if (op.operation_order >= 2) {
@@ -1855,18 +1892,81 @@
           }
           tr.appendChild(descTd);
 
-          // 4. SAM (Planning SAM + Desired / Best / Average SAM from library, frozen at submission)
+          // 4. SAM (Planning SAM + Desired [IE editable] / Best / Average SAM from library, frozen at submission)
           const samTd = document.createElement('td');
           samTd.className = 'col-num ob-bold';
           const desSam = Number(op.desired_sam || op.sam) || 0;
           const bestSam = Number(op.best_sam_achieved) || 0;
           const avgSam = Number(op.average_sam) || 0;
           const planSam = Number(op.planning_sam) || (bestSam > 0 ? bestSam : desSam);
-          samTd.innerHTML = `
-            <div style="font-weight:700;font-size:13px;line-height:1.2;">${planSam.toFixed(2)}</div>
-            <div style="font-size:10px;font-weight:500;color:#64748b;line-height:1.25;white-space:nowrap;" title="Desired SAM / Best SAM Achieved / Average SAM">
-              D:${desSam.toFixed(2)} · B:${bestSam > 0 ? bestSam.toFixed(2) : '—'} · A:${avgSam > 0 ? avgSam.toFixed(2) : '—'}
-            </div>`;
+
+          const planDiv = document.createElement('div');
+          planDiv.style.cssText = 'font-weight:700;font-size:13px;line-height:1.2;';
+          planDiv.textContent = planSam.toFixed(2);
+          samTd.appendChild(planDiv);
+
+          const subDiv = document.createElement('div');
+          subDiv.style.cssText = 'font-size:10px;font-weight:500;color:#64748b;line-height:1.25;white-space:nowrap;';
+          subDiv.title = 'Desired SAM (IE-managed) / Best SAM Achieved (system) / Average SAM (system)';
+          if (!locked && op.operation_id) {
+            const desBtn = document.createElement('button');
+            desBtn.type = 'button';
+            desBtn.className = 'no-print';
+            desBtn.style.cssText = 'border:none;border-bottom:1px dashed #64748b;background:transparent;padding:0;font:inherit;color:#0f172a;cursor:pointer;font-weight:600;';
+            desBtn.title = 'IE: Click to edit Desired SAM in Operation Library (Best & Avg SAM are system-calculated)';
+            desBtn.textContent = `D:${desSam.toFixed(2)}`;
+            desBtn.addEventListener('click', async () => {
+              const raw = window.prompt(`IE Desired SAM (min) for ${op.operation_id}:`, desSam.toFixed(2));
+              if (raw === null) return;
+              const parsed = Number(raw);
+              if (!Number.isFinite(parsed) || parsed < 0) {
+                window.alert('Enter a valid non-negative SAM value.');
+                return;
+              }
+              const newVal = Math.round(parsed * 100) / 100;
+              try {
+                const res = await fetch('/api/v1/ob/masters/operations', {
+                  method: 'PATCH',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ op_code: op.operation_id, desired_sam: newVal }),
+                });
+                if (!res.ok) {
+                  throw new Error((await res.text()) || `HTTP ${res.status}`);
+                }
+                const codeU = String(op.operation_id).trim().toUpperCase();
+                for (const lib of state.masterOperations || []) {
+                  if (String(lib.op_code || '').trim().toUpperCase() === codeU) {
+                    lib.desired_sam = newVal;
+                    lib.base_sam = newVal;
+                    lib.planning_sam = Number(lib.best_sam_achieved) > 0 ? Number(lib.best_sam_achieved) : newVal;
+                  }
+                }
+                for (const row of state.doc.operations || []) {
+                  if (String(row.operation_id || '').trim().toUpperCase() === codeU) {
+                    row.desired_sam = newVal;
+                    const rowBest = Number(row.best_sam_achieved) || 0;
+                    const nextPlan = rowBest > 0 ? rowBest : newVal;
+                    row.planning_sam = nextPlan;
+                    row.sam = nextPlan;
+                  }
+                }
+                markDirty();
+                renderSheet();
+              } catch (err) {
+                window.alert('Failed to update Desired SAM: ' + (err.message || err));
+              }
+            });
+            subDiv.appendChild(desBtn);
+            const desPrintSpan = document.createElement('span');
+            desPrintSpan.className = 'ob-print-val';
+            desPrintSpan.textContent = `D:${desSam.toFixed(2)}`;
+            subDiv.appendChild(desPrintSpan);
+          } else {
+            subDiv.appendChild(document.createTextNode(`D:${desSam.toFixed(2)}`));
+          }
+          subDiv.appendChild(document.createTextNode(` · B:${bestSam > 0 ? bestSam.toFixed(2) : '—'} · A:${avgSam > 0 ? avgSam.toFixed(2) : '—'}`));
+          samTd.appendChild(subDiv);
           tr.appendChild(samTd);
 
           // 5. Operator ID (click opens Operator Allocation Worksheet showing AVAILABLE-ONLY operators & multi-pick target reconciliation)
@@ -1941,13 +2041,17 @@
             rdrTd.textContent = op.reader_id || '';
           } else {
             const rSel = document.createElement('select');
+            const hasOpForReader = Boolean(String(op.operator_id || '').trim());
             rSel.className = 'ob-select-cell' + (isRdrOOS ? ' ob-reader-oos' : '');
-            rSel.title = isRdrOOS
-              ? `Reader ${curRdr} is ${curRdrObj.status} — pick an IN_SERVICE reader`
-              : 'Dynamic IN_SERVICE RFID readers per operator';
+            rSel.disabled = !hasOpForReader;
+            rSel.title = !hasOpForReader
+              ? 'Assign an operator first (PRD p. 7: one free reader per assigned operator)'
+              : (isRdrOOS
+                ? `Reader ${curRdr} is ${curRdrObj.status} — pick an IN_SERVICE reader`
+                : 'Dynamic IN_SERVICE RFID readers per operator');
             const blankR = document.createElement('option');
             blankR.value = '';
-            blankR.textContent = 'Auto / None';
+            blankR.textContent = hasOpForReader ? 'Pick Free Reader…' : 'Assign operator first…';
             rSel.appendChild(blankR);
             let rIncluded = !curRdr;
             for (const rr of inServiceReaders) {
@@ -2285,6 +2389,9 @@
       id: newVersion ? '' : (state.doc.id || ''),
       action: action || 'save_draft',
       new_version: !!newVersion,
+      factory_id: ($('v70-factory-sel')?.value || state.doc.factory_id || '').trim(),
+      line_id: ($('v70-line-sel')?.value || state.doc.line_id || '').trim(),
+      product_type_id: ($('v70-ptype-sel')?.value || state.doc.product_type_id || '').trim(),
       style_code: style,
       po_number: $('inp-po').value.trim(),
       buyer: $('inp-buyer').value.trim(),
@@ -2296,6 +2403,10 @@
       target_efficiency_pct: Number($('inp-eff-pct').value) || 100,
       planned_target_per_day: Number($('inp-planned-target').value) || 0,
       order_qty: Number($('inp-order-qty')?.value) || Number(state.doc.order_qty) || 0,
+      cutting_allowance_pct: Number($('v70-hdr-cut-allow')?.value) || 0,
+      startup_hours: Number($('v70-hdr-startup')?.value) || 0,
+      delivery_date: ($('v70-hdr-delivery')?.value || state.doc.delivery_date || '').trim(),
+      working_calendar: (typeof window.__agiparelGetWorkingCalendar === 'function' ? window.__agiparelGetWorkingCalendar() : (state.doc.working_calendar || {})),
       valid_from: $('inp-valid-from')?.value || state.doc.valid_from || '',
       valid_to: $('inp-valid-to')?.value || state.doc.valid_to || '',
       operations: state.doc.operations,
@@ -2619,7 +2730,7 @@
     if ($('btn-publish-floor')) $('btn-publish-floor').addEventListener('click', publishToFloor);
     if ($('btn-refresh-rfid')) $('btn-refresh-rfid').addEventListener('click', loadRFIDMonitor);
     // Mark shared WIP dirty on any edit inside the OB sheet or validity/shift controls
-    ['ob-sheet', 'ob-tools-drawer', 'inp-valid-from', 'inp-valid-to'].forEach((id) => {
+    ['ob-sheet', 'ob-tools-drawer', 'inp-valid-from', 'inp-valid-to', 'v70-hdr-startup', 'v70-hdr-cut-allow', 'v70-hdr-delivery', 'v70-shifts-per-day', 'v70-factory-sel', 'v70-line-sel', 'v70-ptype-sel'].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener('change', () => markDirty());
     });

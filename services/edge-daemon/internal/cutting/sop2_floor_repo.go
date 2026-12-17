@@ -37,13 +37,31 @@ func InsertRollOverride(ctx context.Context, tx *sql.Tx, tenant, inspectionID, r
 func IsRollApprovedForCut(ctx context.Context, tx *sql.Tx, tenant, rollID string) bool {
 	var approved bool
 	_ = tx.QueryRowContext(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM cut_sop2_roll_inspections_v46 i
-			WHERE i.tenant_id=$1 AND i.roll_id=$2
-			  AND (i.decision IN ('PASS','ACCEPTED')
-			       OR EXISTS(SELECT 1 FROM cut_sop2_roll_overrides_v54 o WHERE o.tenant_id=i.tenant_id AND o.inspection_id=i.id))
-		)`, tenant, rollID).Scan(&approved)
+		SELECT (
+			latest.decision IN ('PASS','ACCEPTED')
+			OR EXISTS(
+				SELECT 1 FROM cut_sop2_roll_overrides_v54 o
+				WHERE o.tenant_id=latest.tenant_id AND o.inspection_id=latest.id
+			)
+		)
+		FROM (
+			SELECT id, tenant_id, decision
+			FROM cut_sop2_roll_inspections_v46
+			WHERE tenant_id=$1 AND roll_id=$2
+			ORDER BY created_at DESC
+			LIMIT 1
+		) latest`, tenant, rollID).Scan(&approved)
 	return approved
+}
+
+func IsChangeRequestApproved(ctx context.Context, tx *sql.Tx, tenant, changeRequestID string) bool {
+	var ok bool
+	_ = tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM cut_sop2_change_requests_v46
+			WHERE tenant_id=$1 AND id=$2::uuid AND status='APPROVED'
+		)`, tenant, changeRequestID).Scan(&ok)
+	return ok
 }
 
 func InsertRollAllocation(ctx context.Context, tx *sql.Tx, tenant, intakeID string, cutSeq int, shade string, usableWidth int64, a sop2.RollAssignment, actor string) error {
@@ -56,12 +74,15 @@ func InsertRollAllocation(ctx context.Context, tx *sql.Tx, tenant, intakeID stri
 		a.Plies, a.FabricMM, a.ReservedMM, a.EndBitMM, actor); err != nil {
 		return err
 	}
-	if a.EndBitMM > 0 {
-		_, _ = tx.ExecContext(ctx, `
+	totalRemnantMM := a.ReservedMM + a.EndBitMM
+	if totalRemnantMM > 0 {
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO cut_sop2_remnants_v54(
 				tenant_id, roll_id, shade, remnant_kind, length_mm, disposition, target_cut_seq, recorded_by
 			) VALUES($1,$2,$3,'RESERVE',$4,'HELD_FOR_RECUT',$5,$6)`,
-			tenant, a.RollID, shade, a.EndBitMM, cutSeq, actor)
+			tenant, a.RollID, shade, totalRemnantMM, cutSeq, actor); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -301,15 +322,21 @@ func InsertMarriageEdge(ctx context.Context, tx *sql.Tx, tenant, draftID, left, 
 }
 
 func FindBoundSubBundle(ctx context.Context, tx *sql.Tx, tenant, nfcUID string) (string, error) {
-	var label string
+	var label, status string
 	err := tx.QueryRowContext(ctx, `
-		SELECT sub_bundle_code FROM cut_sop2_nfc_pool_events_v54
-		WHERE tenant_id=$1 AND nfc_uid=$2 AND status='BOUND'
-		ORDER BY created_at DESC LIMIT 1`, tenant, nfcUID).Scan(&label)
+		SELECT sub_bundle_code, status FROM cut_sop2_nfc_pool_events_v54
+		WHERE tenant_id=$1 AND nfc_uid=$2
+		ORDER BY created_at DESC LIMIT 1`, tenant, nfcUID).Scan(&label, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
-	return label, err
+	if err != nil {
+		return "", err
+	}
+	if status != "BOUND" {
+		return "", ErrNotFound
+	}
+	return label, nil
 }
 
 func IsMarriageEdgeConfirmed(ctx context.Context, tx *sql.Tx, tenant, draftID, left, right string) bool {

@@ -349,6 +349,7 @@ func main() {
 	mux.HandleFunc("/api/v1/ob/alterations", server.handleOBAlterationsV70)
 	mux.HandleFunc("/api/v1/ob/dhu", server.handleOBDHUSummaryV70)
 	mux.HandleFunc("/api/v1/ob/live-production", server.handleOBLiveProductionV70)
+	mux.HandleFunc("/api/v1/ob/po-styles", server.handleOBPOStylesV70)
 	mux.HandleFunc("/api/v1/buyer-review/techpack-diff", server.handleTechPackDiffV68)
 	mux.HandleFunc("/operation-bulletin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

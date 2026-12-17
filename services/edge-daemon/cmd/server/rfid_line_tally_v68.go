@@ -101,7 +101,7 @@ func (s *EdgeServer) handleRFIDLineTallyV68(w http.ResponseWriter, r *http.Reque
 
 	evRows, err := tx.QueryContext(ctx, `
 		SELECT COALESCE(NULLIF(TRIM(zone), ''), 'UNASSIGNED') AS z,
-		       COUNT(*) FILTER (WHERE event_type IN ('MAP', 'REASSIGN', 'SCAN_MOVE'))::int AS issued_cnt,
+		       COUNT(*) FILTER (WHERE event_type IN ('MAP', 'REASSIGN'))::int AS issued_cnt,
 		       COUNT(*) FILTER (WHERE event_type IN ('RETURN_UNUSED', 'RECOVER', 'RETIRE'))::int AS returned_cnt
 		FROM rfid_movement_events_v60
 		WHERE tenant_id=$1

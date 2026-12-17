@@ -11,137 +11,169 @@
 </head>
 <body data-ag-phase="ob" data-view-mode="full">
   <main class="ob-workspace">
-    <!-- Minimalistic Top Bar: Navigation, Bulletin Picker & View Toggle (hidden in print) -->
+    <!-- Dark visual decoupler from global top banner -->
+    <hr class="ob-banner-decoupler no-print" aria-hidden="true" />
     <section class="ob-toolbar ob-toolbar-slim no-print" aria-label="Bulletin controls">
-      <div class="ob-toolbar-row ob-toolbar-top">
-        <a id="btn-back-to-order" href="/buyer-review?mode=po&step=4" class="ob-btn secondary ob-back-btn" title="Return to Buyer Order &amp; Tech Pack details">← Back to Order</a>
-        <label class="ob-ctrl ob-ctrl-grow">
-          <span>Saved Bulletin</span>
-          <select id="ob-bulletin-picker">
-            <option value="">New / Current Bulletin…</option>
-          </select>
-        </label>
-        <label class="ob-ctrl">
-          <span>Version</span>
-          <select id="ob-version-picker">
-            <option value="">v1 (New)</option>
-          </select>
-        </label>
-        <div class="ob-ctrl">
-          <span>View</span>
-          <div class="ob-seg" role="group" aria-label="View mode">
-            <button type="button" id="btn-view-full" class="ob-seg-btn active" data-mode="full">Floor RFID</button>
-            <button type="button" id="btn-view-ie" class="ob-seg-btn" data-mode="ie">Standard IE</button>
-          </div>
-        </div>
-        <div class="ob-btn-group ob-push-right">
-          <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Op</button>
-          <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>New Version (vN+1)</button>
-          <button type="button" id="btn-export-xlsx" class="ob-btn secondary" title="Download Operation Bulletin as Excel (.xlsx) workbook">Export Excel (.xlsx)</button>
-          <button type="button" id="btn-print-pdf" class="ob-btn dark">Print / PDF</button>
-        </div>
-      </div>
-
-      <!-- UNIFIED OB PLANNING, SCHEDULE & LIFECYCLE HEADER (Single Source of Truth) -->
+      <!-- UNIFIED OB PLANNING, SCHEDULE & LIFECYCLE HEADER (PRD pp. 5-6: Editable IE Inputs vs Read-Only System Outputs) -->
       <section id="ob-unified-header" class="ob-unified-card ob-validity-hero" aria-label="Unified Operation Bulletin Header">
-        <!-- Band 1: Bulletin Identity, Factory/Line/Product Type & RFID Reader Status -->
-        <div class="ob-uh-band">
-          <div class="ob-uh-group">
-            <label class="ob-uh-field ob-uh-id">
-              <span>Bulletin ID</span>
-              <input id="v70-bul-code" type="text" readonly placeholder="BUL-YYYY-NNNN" />
-            </label>
+        <!-- Title Bar: Back to Order + Bulletin ID <xyz> for PO <so and so> (Full PO Name) + Collapsible Utility Menu -->
+        <div class="ob-page-title-row">
+          <div class="ob-page-title-left">
+            <a id="btn-back-to-order" href="/buyer-review?mode=po&step=4" class="ob-btn secondary ob-back-btn ob-btn-sm" title="Return to Buyer Order &amp; Tech Pack details">← Back to Order</a>
+            <div class="ob-page-title-text">
+              <h1 class="ob-page-title">
+                Bulletin ID <span id="ob-title-bul-id" class="ob-title-token">—</span>
+                for PO <span id="ob-title-po" class="ob-title-token">—</span>
+                <span id="ob-title-po-full" class="ob-title-po-full" hidden></span>
+              </h1>
+            </div>
+          </div>
+          <input id="v70-bul-code" type="hidden" />
+          <details id="ob-utility-menu" class="ob-utility-menu no-print">
+            <summary class="ob-utility-trigger">⋯ Actions</summary>
+            <div class="ob-utility-panel">
+              <div class="ob-utility-row">
+                <label class="ob-ctrl ob-ctrl-grow">
+                  <span>Saved Bulletin</span>
+                  <select id="ob-bulletin-picker">
+                    <option value="">New / Current Bulletin…</option>
+                  </select>
+                </label>
+                <label class="ob-ctrl">
+                  <span>Version</span>
+                  <select id="ob-version-picker">
+                    <option value="">v1 (New)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="ob-utility-row">
+                <div class="ob-ctrl">
+                  <span>View</span>
+                  <div class="ob-seg" role="group" aria-label="View mode">
+                    <button type="button" id="btn-view-full" class="ob-seg-btn active" data-mode="full">Floor RFID</button>
+                    <button type="button" id="btn-view-ie" class="ob-seg-btn" data-mode="ie">Standard IE</button>
+                  </div>
+                </div>
+                <div class="ob-btn-group ob-push-right">
+                  <button type="button" id="btn-add-op" class="ob-btn secondary">+ Add Op</button>
+                  <button type="button" id="btn-new-version" class="ob-btn secondary" hidden>New Version (vN+1)</button>
+                  <button type="button" id="btn-export-xlsx" class="ob-btn secondary" title="Download Operation Bulletin as Excel (.xlsx) workbook">Export Excel (.xlsx)</button>
+                  <button type="button" id="btn-print-pdf" class="ob-btn dark">Print / PDF</button>
+                </div>
+              </div>
+              <div class="ob-utility-row ob-validity-readers">
+                <span id="ob-readers-pill" class="ob-readers-pill">RFID Readers: loading…</span>
+                <button type="button" id="btn-manage-readers" class="ob-btn secondary ob-btn-sm" title="Toggle RFID readers IN SERVICE / OUT OF SERVICE">Manage Readers</button>
+              </div>
+              <div class="ob-utility-row">
+                <button type="button" id="v70-btn-pull-holidays" class="ob-btn secondary ob-btn-sm">Pull Holidays</button>
+                <button type="button" id="btn-auto-balance" class="ob-btn accent ob-btn-sm" title="Balance operators &amp; machines across operations">⚡ Auto-Balance</button>
+                <button type="button" id="btn-auto-rfid" class="ob-btn secondary ob-btn-sm" title="Auto-assign NFC/UHF RFID readers">Auto-RFID</button>
+                <button type="button" id="btn-qc-workbench" class="ob-btn secondary ob-btn-sm" title="In-line QC check &amp; escalation">✓ QC Check</button>
+                <button type="button" id="btn-export-csv" class="ob-btn secondary ob-btn-sm">Export CSV</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Step 1: Factory -> Line -> Product Type Flow -->
+        <div id="ob-step-1" class="ob-uh-band ob-flow-band">
+          <div class="ob-uh-group ob-flow-chain">
             <label class="ob-uh-field ob-uh-sel">
               <span>Factory</span>
               <select id="v70-factory-sel"></select>
             </label>
+            <span class="ob-flow-arrow" aria-hidden="true">→</span>
             <label class="ob-uh-field ob-uh-sel">
-              <span>Primary Line</span>
+              <span>Line</span>
               <select id="v70-line-sel"></select>
             </label>
-            <label class="ob-uh-field ob-uh-sel">
+            <span class="ob-flow-arrow" aria-hidden="true">→</span>
+            <label class="ob-uh-field ob-uh-sel ob-uh-ptype">
               <span>Product Type</span>
               <select id="v70-ptype-sel"></select>
             </label>
           </div>
-          <div class="ob-validity-readers">
-            <span id="ob-readers-pill" class="ob-readers-pill">RFID Readers: loading…</span>
-            <button type="button" id="btn-manage-readers" class="ob-btn secondary ob-btn-sm" title="Toggle RFID readers IN SERVICE / OUT OF SERVICE">Manage Readers</button>
-          </div>
         </div>
 
-        <!-- Band 2: 9-Column Planning Quantities, Shift, Efficiency & Targets -->
-        <div class="ob-uh-band">
+        <!-- Progressive Semi-Planning Gate Notice (shown when Line or Product Type is not yet selected) -->
+        <div id="ob-step1-gate-notice" class="no-print" hidden style="margin:6px 0;padding:8px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span><strong>Step 1 Required:</strong> Select or add a <strong>Line</strong> and <strong>Product Type</strong> from the dropdowns above to unlock line planning inputs (Cut Allow %, Target/Day, Shift, Start-up Hrs) and live delivery scenarios.</span>
+        </div>
+
+        <!-- Step 1 (cont.): Planning Quantities & Targets (System fields clearly marked read-only) -->
+        <div id="ob-planning-recipe-band" class="ob-uh-band">
           <div class="ob-uh-metrics">
             <label class="ob-uh-field">
-              <span>Order Qty</span>
+              <span>Order Qty (pcs)</span>
               <input id="inp-order-qty" type="number" min="0" step="100" placeholder="16800" />
             </label>
             <label class="ob-uh-field">
               <span>Cut Allow %</span>
-              <input id="v70-hdr-cut-allow" type="number" min="0" max="50" step="0.1" value="2.0" />
+              <input id="v70-hdr-cut-allow" type="number" min="0" max="50" step="0.1" placeholder="0" />
             </label>
             <label class="ob-uh-field">
-              <span>Planned Cut</span>
-              <input id="v70-hdr-cut-qty" type="number" readonly />
+              <span>Planned Cut <small style="opacity:.65;">(Auto)</small></span>
+              <input id="v70-hdr-cut-qty" type="number" readonly style="background:#f8fafc;color:#334155;" />
             </label>
             <label class="ob-uh-field">
               <span>Shift (min)</span>
               <input id="inp-shift-min" type="number" min="60" max="1440" step="10" value="480" />
             </label>
             <label class="ob-uh-field">
+              <span>Target / Day (pcs)</span>
+              <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="Enter daily target pcs (e.g. 1200)" />
+            </label>
+            <label class="ob-uh-field">
+              <span>Target / Hr <small style="opacity:.65;">(Auto)</small></span>
+              <input id="v70-hdr-tgt-hr" type="text" readonly style="background:#f8fafc;color:#334155;" />
+            </label>
+            <label class="ob-uh-field">
+              <span>Start-up Hrs</span>
+              <input id="v70-hdr-startup" type="number" min="0" step="0.5" placeholder="0" />
+            </label>
+            <label class="ob-uh-field">
               <span>Line Eff. (%)</span>
               <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
             </label>
             <label class="ob-uh-field">
-              <span>Target / Day</span>
-              <input id="inp-planned-target" type="number" min="0" step="10" value="0" title="0 = Auto-calculated from bottleneck" />
+              <span>Total Planned Hrs <small style="opacity:.65;">(Auto)</small></span>
+              <input id="v70-hdr-total-hrs" type="text" readonly style="background:#f8fafc;color:#334155;" />
             </label>
-            <label class="ob-uh-field">
-              <span>Target / Hr</span>
-              <input id="v70-hdr-tgt-hr" type="text" readonly />
-            </label>
-            <label class="ob-uh-field">
-              <span>Start-up Hrs</span>
-              <input id="v70-hdr-startup" type="number" min="0" step="0.5" value="2" />
-            </label>
-            <label class="ob-uh-field">
-              <span>Planned Hrs</span>
-              <input id="v70-hdr-total-hrs" type="text" readonly />
-            </label>
+          </div>
+          <div id="ob-shifts-needed-bar" class="ob-shifts-needed-bar">
+            <span class="ob-shifts-label">Shifts Needed:</span>
+            <strong id="ob-shifts-needed-val">Enter Order Qty &amp; Target / Day to calculate shifts needed</strong>
           </div>
         </div>
 
-        <!-- Band 3: Schedule Window, Delivery Date & Engineering Tools -->
-        <div class="ob-uh-band">
+        <!-- Step 2: Working Calendar Schedule, Multi-Shift Overrides & Delivery Red Flag -->
+        <div id="ob-step-2" class="ob-uh-band">
           <div class="ob-uh-group">
             <label class="ob-uh-field ob-uh-dt">
-              <span>Line Start / Valid From</span>
+              <span>Line Available From</span>
               <input id="inp-valid-from" type="datetime-local" />
               <span id="pr-valid-from" class="ob-print-val"></span>
             </label>
             <button type="button" id="v70-btn-next-slot" class="ob-btn secondary ob-btn-sm" title="Set start time to the line's next free calendar slot">Next Free Slot</button>
+            <label class="ob-uh-field ob-uh-sel">
+              <span>Shifts / Day</span>
+              <select id="v70-shifts-per-day">
+                <option value="1">1 Shift (Single)</option>
+                <option value="2">2 Shifts (Double)</option>
+                <option value="3">3 Shifts (Triple)</option>
+              </select>
+            </label>
+            <button type="button" id="v70-btn-add-shift-override" class="ob-btn secondary ob-btn-sm" title="Schedule double or triple shifts for specific days/weeks">+ Multi-Shift Period</button>
             <label class="ob-uh-field ob-uh-dt">
-              <span>Planned End / Valid To</span>
-              <input id="inp-valid-to" type="datetime-local" />
+              <span>Planned End <small style="opacity:.65;">(Auto)</small></span>
+              <input id="inp-valid-to" type="datetime-local" readonly style="background:#f8fafc;color:#334155;" title="Auto-calculated from Line Available From + Shifts Needed using the working calendar" />
               <span id="pr-valid-to" class="ob-print-val"></span>
             </label>
-            <div class="ob-uh-dur-box">
-              <span>Window</span>
-              <strong id="ob-validity-duration">—</strong>
-            </div>
-            <label class="ob-uh-field ob-uh-dt">
-              <span>Delivery Date</span>
-              <input id="v70-hdr-delivery" type="datetime-local" />
-            </label>
+            <span id="ob-validity-duration" hidden></span>
           </div>
-          <div class="ob-btn-group" style="flex-wrap:wrap;">
-            <button type="button" id="v70-btn-pull-holidays" class="ob-btn secondary ob-btn-sm">Pull Holidays</button>
-            <button type="button" id="btn-auto-balance" class="ob-btn accent ob-btn-sm" title="Balance operators &amp; machines across operations">⚡ Auto-Balance</button>
-            <button type="button" id="btn-auto-rfid" class="ob-btn secondary ob-btn-sm" title="Auto-assign NFC/UHF RFID readers">Auto-RFID</button>
-            <button type="button" id="btn-qc-workbench" class="ob-btn secondary ob-btn-sm" title="In-line QC check &amp; escalation">✓ QC Check</button>
-            <button type="button" id="btn-export-csv" class="ob-btn secondary ob-btn-sm">Export CSV</button>
-          </div>
+          <div id="v70-shift-overrides-list" class="ob-shift-overrides-list" hidden></div>
+          <div id="ob-delivery-flag" class="ob-delivery-flag" hidden role="alert"></div>
         </div>
 
         <div class="ob-uh-status-row">
@@ -244,6 +276,7 @@
             <tr><th>Buyer</th><td><input id="inp-buyer" class="ob-cell-inp" placeholder="e.g., Buyer Name" /><span id="pr-buyer" class="ob-print-val"></span></td></tr>
             <tr><th>Style #</th><td><input id="inp-style" class="ob-cell-inp ob-bold" placeholder="e.g., STYLE-001" /><span id="pr-style" class="ob-print-val ob-bold"></span></td></tr>
             <tr><th>PO #</th><td><input id="inp-po" class="ob-cell-inp" placeholder="e.g., PO-001" /><span id="pr-po" class="ob-print-val"></span></td></tr>
+            <tr><th>Delivery Date</th><td><input id="v70-hdr-delivery" type="date" class="ob-cell-inp" /><span id="pr-delivery" class="ob-print-val"></span></td></tr>
             <tr><th>Ref / Label #</th><td><input id="inp-ref" class="ob-cell-inp" placeholder="e.g., Brand / Label" /><span id="pr-ref" class="ob-print-val"></span></td></tr>
             <tr><th>Size Range</th><td><input id="inp-size-range" class="ob-cell-inp" placeholder="e.g., S-XXL or 28-44" /><span id="pr-size-range" class="ob-print-val"></span></td></tr>
             <tr><th>Description</th><td><input id="inp-desc" class="ob-cell-inp" placeholder="Garment description" /><span id="pr-desc" class="ob-print-val"></span></td></tr>
@@ -294,19 +327,19 @@
 
           <div data-v69-pane="plan">
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:8px;">
-              <label style="font-size:12px;">Line ID<input id="v69-line-id" type="text" value="LINE-01" style="width:100%;"></label>
-              <label style="font-size:12px;">Order Qty<input id="v69-order-qty" type="number" value="16800" style="width:100%;"></label>
-              <label style="font-size:12px;">Cut Allow %<input id="v69-cut-allow" type="number" step="0.1" value="2" style="width:100%;"></label>
-              <label style="font-size:12px;">Target / Day<input id="v69-target-day" type="number" value="1200" style="width:100%;"></label>
-              <label style="font-size:12px;">Start-up Hrs<input id="v69-startup-hrs" type="number" step="0.5" value="17" style="width:100%;"></label>
+              <label style="font-size:12px;">Line ID<input id="v69-line-id" type="text" placeholder="Line ID" style="width:100%;"></label>
+              <label style="font-size:12px;">Order Qty<input id="v69-order-qty" type="number" placeholder="Order Qty" style="width:100%;"></label>
+              <label style="font-size:12px;">Cut Allow %<input id="v69-cut-allow" type="number" step="0.1" placeholder="0" style="width:100%;"></label>
+              <label style="font-size:12px;">Target / Day<input id="v69-target-day" type="number" placeholder="Target/Day" style="width:100%;"></label>
+              <label style="font-size:12px;">Start-up Hrs<input id="v69-startup-hrs" type="number" step="0.5" placeholder="0" style="width:100%;"></label>
               <label style="font-size:12px;">Shift Start<input id="v69-shift-start" type="time" value="09:00" style="width:100%;"></label>
               <label style="font-size:12px;">Shift End<input id="v69-shift-end" type="time" value="17:30" style="width:100%;"></label>
               <label style="font-size:12px;">Break Start<input id="v69-break-start" type="time" value="13:00" style="width:100%;"></label>
               <label style="font-size:12px;">Break End<input id="v69-break-end" type="time" value="13:30" style="width:100%;"></label>
               <label style="font-size:12px;">Weekly Off<input id="v69-weekly-off" type="text" value="Sunday" style="width:100%;"></label>
               <label style="font-size:12px;">Holidays (CSV)<input id="v69-holidays" type="text" placeholder="YYYY-MM-DD" style="width:100%;"></label>
-              <label style="font-size:12px;">Line Available From<input id="v69-start-dt" type="datetime-local" value="2027-05-05T10:00" style="width:100%;"></label>
-              <label style="font-size:12px;">Delivery Date<input id="v69-delivery-dt" type="date" value="2027-06-10" style="width:100%;"></label>
+              <label style="font-size:12px;">Line Available From<input id="v69-start-dt" type="datetime-local" style="width:100%;"></label>
+              <label style="font-size:12px;">Delivery Date<input id="v69-delivery-dt" type="date" style="width:100%;"></label>
             </div>
             <button type="button" id="v69-calc-btn" class="ob-btn primary">Calculate Planned End-Time</button>
             <div id="v69-plan-out" style="margin-top:8px;"></div>

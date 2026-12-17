@@ -235,6 +235,7 @@
       request_key: newKey(),
       po_min_extra_pcs: Number(poMinRaw),
       po_max_extra_pcs: Number(poMaxRaw),
+      group_by_shade: !!($('sop2-group-shade') && $('sop2-group-shade').checked),
       lines,
       actor_note: $('sop2-actor').value.trim(),
       reason: $('sop2-reason').value.trim()

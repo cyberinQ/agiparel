@@ -130,7 +130,7 @@
     const totalOrdered = () => {
       let sum = 0;
       document.querySelectorAll('#sop2-target-input tr').forEach((tr) => {
-        sum += parseFloat(tr.children[2]?.textContent || '0') || 0;
+        sum += parseFloat(String(tr.children[2]?.textContent || '0').replace(/,/g, '')) || 0;
       });
       return sum;
     };

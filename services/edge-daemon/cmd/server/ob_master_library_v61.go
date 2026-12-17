@@ -33,6 +33,10 @@ type obMasterOperation struct {
 	MachineType       string   `json:"machine_type"`
 	SkillGrade        string   `json:"skill_grade"`
 	BaseSAM           float64  `json:"base_sam"`
+	DesiredSAM        float64  `json:"desired_sam"`
+	BestSAMAchieved   float64  `json:"best_sam_achieved"`
+	AverageSAM        float64  `json:"average_sam"`
+	PlanningSAM       float64  `json:"planning_sam"`
 	FreqSource        string   `json:"freq_source"` // FIXED | BOM_BUTTON | BOM_ZIPPER | BOM_LABEL | SIZE_BELT_LOOP | POCKET_PAIR
 	DefaultFreq       int      `json:"default_freq"`
 	SAMScalesWithFreq bool     `json:"sam_scales_with_freq"`
@@ -786,6 +790,9 @@ func loadTenantMasterOperations(ctx context.Context, tx *sql.Tx, tenant string) 
 			       section_name, section_stage, feature_slot, feature_value,
 			       array_to_string(required_tags, ','), array_to_string(excluded_tags, ','),
 			       machine_type, skill_grade, base_sam::double precision,
+			       COALESCE(desired_sam, base_sam)::double precision,
+			       COALESCE(best_sam_achieved, 0)::double precision,
+			       COALESCE(average_sam, 0)::double precision,
 			       freq_source, default_freq, sam_scales_with_freq, rfid_role, notes, active
 			FROM ob_master_operations_v61
 			WHERE tenant_id=$1
@@ -801,10 +808,20 @@ func loadTenantMasterOperations(ctx context.Context, tx *sql.Tx, tenant string) 
 			if err := rows.Scan(&op.ID, &op.OpCode, &op.OpName, &fams,
 				&op.SectionName, &op.SectionStage, &op.FeatureSlot, &op.FeatureValue,
 				&reqs, &excls, &op.MachineType, &op.SkillGrade, &op.BaseSAM,
+				&op.DesiredSAM, &op.BestSAMAchieved, &op.AverageSAM,
 				&op.FreqSource, &op.DefaultFreq, &op.SAMScalesWithFreq, &op.RFIDRole, &op.Notes, &op.Active); err == nil {
 				op.GarmentFamilies = parseOBMasterTextArray(fams)
 				op.RequiredTags = parseOBMasterTextArray(reqs)
 				op.ExcludedTags = parseOBMasterTextArray(excls)
+				op.BaseSAM = roundTo2(op.BaseSAM)
+				op.DesiredSAM = roundTo2(op.DesiredSAM)
+				op.BestSAMAchieved = roundTo2(op.BestSAMAchieved)
+				op.AverageSAM = roundTo2(op.AverageSAM)
+				if op.BestSAMAchieved > 0 {
+					op.PlanningSAM = op.BestSAMAchieved
+				} else {
+					op.PlanningSAM = op.DesiredSAM
+				}
 				out = append(out, op)
 			}
 		}
@@ -881,6 +898,11 @@ func (s *EdgeServer) handleOBMasterLibraryV61(w http.ResponseWriter, r *http.Req
 	}
 
 	if r.Method == http.MethodPost {
+		caller := resolveOBUserPrincipalV70(ctx, tx, r, tenant, "")
+		if !caller.CanManageIEMasters() {
+			http.Error(w, "ERR_RBAC_IE_REQUIRED: Only Industrial Engineer (IE) accounts can edit the Master Operation Library.", http.StatusForbidden)
+			return
+		}
 		var op obMasterOperation
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&op); err != nil {
 			http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
@@ -918,15 +940,24 @@ func (s *EdgeServer) handleOBMasterLibraryV61(w http.ResponseWriter, r *http.Req
 				op.RFIDRole = "SINGLE_PC"
 			}
 		}
-		actor := resolveOperatorID(r, "dev")
+		desSAM := roundTo2(op.DesiredSAM)
+		if desSAM <= 0 && op.BaseSAM > 0 {
+			desSAM = roundTo2(op.BaseSAM)
+		}
+		op.BaseSAM = desSAM
+		op.DesiredSAM = desSAM
+		actor := caller.UserID
+		if actor == "" {
+			actor = resolveOperatorID(r, "dev")
+		}
 		var savedID string
 		if err := tx.QueryRowContext(ctx, `
 			INSERT INTO ob_master_operations_v61 (
 				tenant_id, op_code, op_name, garment_families,
 				section_name, section_stage, feature_slot, feature_value,
 				required_tags, excluded_tags, machine_type, skill_grade,
-				base_sam, freq_source, default_freq, sam_scales_with_freq, rfid_role, notes, active, updated_by, updated_at
-			) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::text[],$10::text[],$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,clock_timestamp())
+				base_sam, desired_sam, freq_source, default_freq, sam_scales_with_freq, rfid_role, notes, active, updated_by, updated_at
+			) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::text[],$10::text[],$11,$12,$13,$13,$14,$15,$16,$17,$18,$19,$20,clock_timestamp())
 			ON CONFLICT (tenant_id, op_code) DO UPDATE SET
 				op_name=EXCLUDED.op_name,
 				garment_families=EXCLUDED.garment_families,
@@ -939,6 +970,7 @@ func (s *EdgeServer) handleOBMasterLibraryV61(w http.ResponseWriter, r *http.Req
 				machine_type=EXCLUDED.machine_type,
 				skill_grade=EXCLUDED.skill_grade,
 				base_sam=EXCLUDED.base_sam,
+				desired_sam=EXCLUDED.desired_sam,
 				freq_source=EXCLUDED.freq_source,
 				default_freq=EXCLUDED.default_freq,
 				sam_scales_with_freq=EXCLUDED.sam_scales_with_freq,
@@ -951,7 +983,7 @@ func (s *EdgeServer) handleOBMasterLibraryV61(w http.ResponseWriter, r *http.Req
 			tenant, op.OpCode, op.OpName, pgTextArrayLiteral(op.GarmentFamilies),
 			op.SectionName, op.SectionStage, strings.TrimSpace(op.FeatureSlot), strings.TrimSpace(op.FeatureValue),
 			pgTextArrayLiteral(op.RequiredTags), pgTextArrayLiteral(op.ExcludedTags),
-			op.MachineType, op.SkillGrade, roundTo2(op.BaseSAM), strings.ToUpper(op.FreqSource), op.DefaultFreq,
+			op.MachineType, op.SkillGrade, desSAM, strings.ToUpper(op.FreqSource), op.DefaultFreq,
 			op.SAMScalesWithFreq, strings.ToUpper(op.RFIDRole), strings.TrimSpace(op.Notes), op.Active, actor).Scan(&savedID); err != nil {
 			http.Error(w, "Failed to upsert master operation (apply migration 0023)", http.StatusServiceUnavailable)
 			return
