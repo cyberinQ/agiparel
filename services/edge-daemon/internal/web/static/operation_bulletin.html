@@ -132,7 +132,7 @@
               <span>Start-up Hrs</span>
               <input id="v70-hdr-startup" type="number" min="0" step="0.5" placeholder="0" />
             </label>
-            <label class="ob-uh-field">
+            <label class="ob-uh-field" hidden>
               <span>Line Eff. (%)</span>
               <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
             </label>
@@ -147,8 +147,26 @@
           </div>
         </div>
 
-        <!-- Step 2: Working Calendar Schedule, Multi-Shift Overrides & Delivery Red Flag -->
+        <!-- Step 2: Factory Shift, Breaks, Working Calendar Schedule & Delivery Red Flag -->
         <div id="ob-step-2" class="ob-uh-band">
+          <div id="v70-shift-schedule-box" class="ob-shift-schedule-box">
+            <label class="ob-uh-field ob-uh-time">
+              <span>Factory Shift Start</span>
+              <input id="v70-shift-start" type="time" value="09:00" />
+            </label>
+            <div class="ob-breaks-section">
+              <div class="ob-breaks-head">
+                <span>Breaks (Time &amp; Duration)</span>
+                <button type="button" id="v70-btn-add-break" class="ob-btn secondary ob-btn-xs">+ Add Break</button>
+              </div>
+              <div id="v70-breaks-list" class="ob-breaks-list"></div>
+            </div>
+            <label class="ob-uh-field ob-uh-time">
+              <span>Shift End <small style="opacity:.65;">(Auto)</small></span>
+              <input id="v70-shift-end-auto" type="time" readonly style="background:#f8fafc;color:#334155;" title="Auto-calculated from Factory Shift Start + Shift (min) + Breaks" />
+            </label>
+            <span id="v70-shift-span-chip" class="ob-shift-span-chip"></span>
+          </div>
           <div class="ob-uh-group">
             <label class="ob-uh-field ob-uh-dt">
               <span>Line Available From</span>
@@ -165,6 +183,30 @@
               </select>
             </label>
             <button type="button" id="v70-btn-add-shift-override" class="ob-btn secondary ob-btn-sm" title="Schedule double or triple shifts for specific days/weeks">+ Multi-Shift Period</button>
+            <div id="v70-off-days-wrap" class="ob-cal-wrap">
+              <div class="ob-uh-field ob-uh-off-field">
+                <span>Off Days</span>
+                <button type="button" id="v70-btn-off-cal" class="ob-cal-trigger" aria-expanded="false" aria-controls="v70-off-cal-popover" title="Click to open calendar and mark off days">
+                  <span id="v70-off-cal-label">Sun weekly</span>
+                  <span class="ob-cal-caret" aria-hidden="true">▾</span>
+                </button>
+              </div>
+              <div id="v70-off-cal-popover" class="ob-cal-popover" hidden role="dialog" aria-label="Select off days">
+                <div class="ob-cal-pop-head">
+                  <span class="ob-cal-pop-title">Off Days <small>(click date or weekday)</small></span>
+                  <div class="ob-cal-pop-nav">
+                    <button type="button" id="v70-cal-prev" class="ob-cal-nav-btn" title="Previous month">‹</button>
+                    <button type="button" id="v70-cal-next" class="ob-cal-nav-btn" title="Next month">›</button>
+                    <button type="button" id="v70-cal-close" class="ob-btn secondary ob-btn-xs">Done</button>
+                  </div>
+                </div>
+                <div id="v70-off-cal-months" class="ob-cal-months"></div>
+                <div class="ob-cal-pop-foot">
+                  <span id="v70-off-days-summary" class="ob-cal-summary"></span>
+                  <button type="button" id="v70-btn-pull-holidays-inline" class="ob-cal-link-btn" title="Import active holidays from Factory Holiday Master">Pull Holidays</button>
+                </div>
+              </div>
+            </div>
             <label class="ob-uh-field ob-uh-dt">
               <span>Planned End <small style="opacity:.65;">(Auto)</small></span>
               <input id="inp-valid-to" type="datetime-local" readonly style="background:#f8fafc;color:#334155;" title="Auto-calculated from Line Available From + Shifts Needed using the working calendar" />

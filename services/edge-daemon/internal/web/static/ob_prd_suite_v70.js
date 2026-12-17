@@ -277,13 +277,105 @@
     return '';
   }
 
-  function buildDaySegmentsForShiftCount(shiftMin, shiftCount) {
+  const DEFAULT_BREAKS = [
+    { start: '11:00', duration_min: 15 },
+    { start: '13:00', duration_min: 30 },
+  ];
+  const WEEKDAY_DEFS = [
+    { name: 'Sunday', short: 'Sun' },
+    { name: 'Monday', short: 'Mon' },
+    { name: 'Tuesday', short: 'Tue' },
+    { name: 'Wednesday', short: 'Wed' },
+    { name: 'Thursday', short: 'Thu' },
+    { name: 'Friday', short: 'Fri' },
+    { name: 'Saturday', short: 'Sat' },
+  ];
+
+  function parseHHMM(raw) {
+    const m = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  }
+
+  function formatHHMM(mins) {
+    const clamped = Math.max(0, Math.min(1439, Math.round(Number(mins) || 0)));
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(Math.floor(clamped / 60))}:${pad(clamped % 60)}`;
+  }
+
+  function computeSingleShiftSchedule(shiftStartMin, shiftDurationMin, breakDefs) {
+    const startMin = Math.max(0, Math.min(1439, Number.isFinite(shiftStartMin) ? shiftStartMin : 540));
+    const workMins = Math.max(60, Math.min(1440, Number(shiftDurationMin) || 480));
+
+    const rawBreaks = (Array.isArray(breakDefs) ? breakDefs : [])
+      .map((b) => {
+        const s = parseHHMM(b && b.start);
+        const dur = Math.max(0, Math.min(240, parseInt(b && b.duration_min, 10) || 0));
+        if (s === null || dur <= 0) return null;
+        const e = Math.min(1440, s + dur);
+        return e > s ? [s, e] : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => a[0] - b[0]);
+
+    const mergedBreaks = [];
+    for (const [s, e] of rawBreaks) {
+      if (!mergedBreaks.length || s > mergedBreaks[mergedBreaks.length - 1][1]) {
+        mergedBreaks.push([s, e]);
+      } else {
+        mergedBreaks[mergedBreaks.length - 1][1] = Math.max(mergedBreaks[mergedBreaks.length - 1][1], e);
+      }
+    }
+
+    const segments = [];
+    const appliedBreaks = [];
+    let cursor = startMin;
+    let remWork = workMins;
+
+    for (const [bs, be] of mergedBreaks) {
+      if (remWork <= 0) break;
+      if (be <= cursor) continue;
+      if (bs > cursor) {
+        const chunk = Math.min(remWork, bs - cursor);
+        if (chunk > 0) {
+          segments.push([cursor, cursor + chunk]);
+          cursor += chunk;
+          remWork -= chunk;
+        }
+        if (remWork <= 0) break;
+      }
+      if (cursor >= bs && cursor < be) {
+        appliedBreaks.push([cursor, be]);
+        cursor = be;
+      }
+    }
+    if (remWork > 0 && cursor < 1440) {
+      const endSeg = Math.min(1440, cursor + remWork);
+      if (endSeg > cursor) {
+        segments.push([cursor, endSeg]);
+        cursor = endSeg;
+      }
+    }
+
+    const totalBreakMins = appliedBreaks.reduce((acc, [s, e]) => acc + (e - s), 0);
+    return {
+      shiftStartMin: startMin,
+      shiftEndMin: cursor,
+      segments,
+      appliedBreaks,
+      totalBreakMins,
+      workMins,
+    };
+  }
+
+  function buildDaySegmentsForShiftCount(shiftMin, shiftCount, shiftStartMin, breakDefs) {
     const count = Math.max(1, Math.min(3, parseInt(shiftCount, 10) || 1));
     const sMin = Math.max(60, Math.min(1440, Number(shiftMin) || 480));
     if (count === 1) {
-      return sMin >= 300
-        ? [[540, 780], [810, Math.min(1440, 810 + (sMin - 240))]]
-        : [[540, Math.min(1440, 540 + sMin)]];
+      return computeSingleShiftSchedule(shiftStartMin, sMin, breakDefs).segments;
     }
     if (count === 2) {
       const start = 360 + 2 * sMin <= 1440 ? 360 : 0;
@@ -304,7 +396,18 @@
     return segs;
   }
 
-  function computePlannedEndLocal(startLocalIso, totalPlannedHours, shiftMin, weeklyOffList, holidaysList, baseShiftsPerDay, shiftOverrides) {
+  function computePlannedEndLocal(
+    startLocalIso,
+    totalPlannedHours,
+    shiftMin,
+    weeklyOffList,
+    holidaysList,
+    baseShiftsPerDay,
+    shiftOverrides,
+    workOverridesList,
+    shiftStartMin,
+    breakDefs
+  ) {
     const m = String(startLocalIso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
     if (!m || !(totalPlannedHours > 0)) return '';
     const yr = parseInt(m[1], 10);
@@ -317,8 +420,9 @@
     const baseCount = Math.max(1, Math.min(3, parseInt(baseShiftsPerDay, 10) || 1));
     const overrides = Array.isArray(shiftOverrides) ? shiftOverrides : [];
 
-    const offSet = new Set((weeklyOffList || ['Sunday']).map((s) => String(s || '').trim().toLowerCase()).filter(Boolean));
+    const offSet = new Set((weeklyOffList || []).map((s) => String(s || '').trim().toLowerCase()).filter(Boolean));
     const holSet = new Set((holidaysList || []).map((s) => normalizeISODate(s)).filter(Boolean));
+    const workOvSet = new Set((workOverridesList || []).map((s) => normalizeISODate(s)).filter(Boolean));
     const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
     const pad = (n) => String(n).padStart(2, '0');
 
@@ -329,7 +433,8 @@
     for (let step = 0; step < 730 && remMins > 0; step++) {
       const dKey = `${curDay.getFullYear()}-${pad(curDay.getMonth() + 1)}-${pad(curDay.getDate())}`;
       const wdName = weekdays[curDay.getDay()];
-      if (!offSet.has(wdName) && !holSet.has(dKey)) {
+      const isOff = (offSet.has(wdName) && !workOvSet.has(dKey)) || holSet.has(dKey);
+      if (!isOff) {
         let dayCount = baseCount;
         for (const ov of overrides) {
           const f = normalizeISODate(ov && ov.from_date);
@@ -339,7 +444,7 @@
             dayCount = sc;
           }
         }
-        const segments = buildDaySegmentsForShiftCount(sMin, dayCount);
+        const segments = buildDaySegmentsForShiftCount(sMin, dayCount, shiftStartMin, breakDefs);
         for (const [segStart, segEnd] of segments) {
           let a = segStart;
           const b = segEnd;
@@ -381,21 +486,340 @@
     return window.__agiparelShiftOverrides;
   }
 
+  function getBreaks() {
+    if (!Array.isArray(window.__agiparelBreaks)) {
+      window.__agiparelBreaks = DEFAULT_BREAKS.map((b) => ({ ...b }));
+    }
+    return window.__agiparelBreaks;
+  }
+
+  function getWeeklyOffs() {
+    if (!Array.isArray(window.__agiparelWeeklyOffs)) {
+      window.__agiparelWeeklyOffs = ['Sunday'];
+    }
+    return window.__agiparelWeeklyOffs;
+  }
+
+  function getOffDates() {
+    if (!Array.isArray(window.__agiparelOffDates)) {
+      window.__agiparelOffDates = [];
+    }
+    window.__agiparelOffDates = Array.from(new Set(window.__agiparelOffDates.map((d) => normalizeISODate(d)).filter(Boolean))).sort();
+    return window.__agiparelOffDates;
+  }
+
+  function getWorkOverrides() {
+    if (!Array.isArray(window.__agiparelWorkOverrides)) {
+      window.__agiparelWorkOverrides = [];
+    }
+    window.__agiparelWorkOverrides = Array.from(new Set(window.__agiparelWorkOverrides.map((d) => normalizeISODate(d)).filter(Boolean))).sort();
+    return window.__agiparelWorkOverrides;
+  }
+
+  function markOBDirty() {
+    if (typeof window.__agiparelMarkDirty === 'function') {
+      window.__agiparelMarkDirty();
+    }
+  }
+
+  function ordinalLabel(idx) {
+    const n = idx + 1;
+    if (n === 1) return '1st Break';
+    if (n === 2) return '2nd Break';
+    if (n === 3) return '3rd Break';
+    return `${n}th Break`;
+  }
+
+  function renderBreaksList() {
+    const host = $('v70-breaks-list');
+    if (!host) return;
+    const locked = Boolean($('inp-shift-min')?.disabled);
+    const list = getBreaks();
+    host.replaceChildren();
+    if (!list.length) {
+      const empty = document.createElement('span');
+      empty.className = 'ob-off-hint';
+      empty.textContent = 'No breaks scheduled (click + Add Break to add one)';
+      host.appendChild(empty);
+      return;
+    }
+    list.forEach((brk, idx) => {
+      const chip = document.createElement('div');
+      chip.className = 'ob-break-chip';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'ob-break-chip-label';
+      lbl.textContent = ordinalLabel(idx);
+      chip.appendChild(lbl);
+
+      const inpTime = document.createElement('input');
+      inpTime.type = 'time';
+      inpTime.value = parseHHMM(brk.start) !== null ? brk.start : '11:00';
+      inpTime.disabled = locked;
+      inpTime.title = `${ordinalLabel(idx)} start time`;
+      const onTimeChange = () => {
+        brk.start = inpTime.value || '11:00';
+        recalcUnifiedHeader();
+        markOBDirty();
+      };
+      inpTime.addEventListener('change', onTimeChange);
+      inpTime.addEventListener('input', onTimeChange);
+      chip.appendChild(inpTime);
+
+      const inpDur = document.createElement('input');
+      inpDur.type = 'number';
+      inpDur.min = '0';
+      inpDur.max = '240';
+      inpDur.step = '5';
+      inpDur.value = String(Math.max(0, Math.min(240, parseInt(brk.duration_min, 10) || 0)));
+      inpDur.disabled = locked;
+      inpDur.title = `${ordinalLabel(idx)} duration in minutes`;
+      const onDurChange = () => {
+        const val = parseInt(inpDur.value, 10);
+        brk.duration_min = Number.isFinite(val) ? Math.max(0, Math.min(240, val)) : 0;
+        recalcUnifiedHeader();
+        markOBDirty();
+      };
+      inpDur.addEventListener('input', onDurChange);
+      inpDur.addEventListener('change', onDurChange);
+      chip.appendChild(inpDur);
+
+      const unit = document.createElement('span');
+      unit.textContent = 'min';
+      chip.appendChild(unit);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'ob-break-rm';
+      rmBtn.textContent = '×';
+      rmBtn.title = `Remove ${ordinalLabel(idx)}`;
+      rmBtn.disabled = locked;
+      rmBtn.addEventListener('click', () => {
+        list.splice(idx, 1);
+        renderBreaksList();
+        recalcUnifiedHeader();
+        markOBDirty();
+      });
+      chip.appendChild(rmBtn);
+
+      host.appendChild(chip);
+    });
+  }
+
+  let calViewYear = null;
+  let calViewMonth = null;
+  let lastAutoCalAnchor = '';
+
+  function renderOffCalendarMatrix(startISO, endISO) {
+    const monthsHost = $('v70-off-cal-months');
+    const summaryEl = $('v70-off-days-summary');
+    const triggerLbl = $('v70-off-cal-label');
+
+    const sIso = normalizeISODate(startISO) || new Date().toISOString().slice(0, 10);
+    let eIso = normalizeISODate(endISO);
+    const startDt = new Date(sIso + 'T00:00:00');
+    if (!eIso || eIso < sIso) {
+      const fallbackEnd = new Date(startDt.getTime() + 13 * 86400000);
+      const pad = (n) => String(n).padStart(2, '0');
+      eIso = `${fallbackEnd.getFullYear()}-${pad(fallbackEnd.getMonth() + 1)}-${pad(fallbackEnd.getDate())}`;
+    }
+    const endDt = new Date(eIso + 'T00:00:00');
+    const totalSpanDays = Math.max(1, Math.round((endDt.getTime() - startDt.getTime()) / 86400000) + 1);
+
+    const locked = Boolean($('inp-shift-min')?.disabled);
+    const weeklyOffs = getWeeklyOffs();
+    const weeklyOffSet = new Set(weeklyOffs.map((s) => String(s || '').toLowerCase()));
+    const offDates = getOffDates();
+    const offDateSet = new Set(offDates);
+    const workOverrides = getWorkOverrides();
+    const workOvSet = new Set(workOverrides);
+
+    const wdFull = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const wdTwo = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const pad = (n) => String(n).padStart(2, '0');
+
+    let workCount = 0;
+    let offCount = 0;
+    let customOffInWin = 0;
+    let workOvInWin = 0;
+
+    for (let i = 0; i < totalSpanDays; i++) {
+      const cur = new Date(startDt.getTime() + i * 86400000);
+      const dKey = `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())}`;
+      const isWeeklyOff = weeklyOffSet.has(wdFull[cur.getDay()]);
+      const isCustomOff = offDateSet.has(dKey);
+      const isWorkOv = workOvSet.has(dKey);
+      const isOff = (isWeeklyOff && !isWorkOv) || isCustomOff;
+      if (isOff) offCount++;
+      else workCount++;
+      if (isCustomOff) customOffInWin++;
+      if (isWeeklyOff && isWorkOv && !isCustomOff) workOvInWin++;
+    }
+
+    if (triggerLbl) {
+      const wkShortList = WEEKDAY_DEFS.filter((w) => weeklyOffSet.has(w.name.toLowerCase())).map((w) => w.short);
+      const wkStr = wkShortList.length ? wkShortList.join('/') : 'None';
+      const customExtras = [];
+      if (customOffInWin > 0) customExtras.push(`+${customOffInWin}`);
+      if (workOvInWin > 0) customExtras.push(`-${workOvInWin} OT`);
+      const extraStr = customExtras.length ? ` ${customExtras.join(' ')}` : '';
+      triggerLbl.textContent = wkShortList.length
+        ? `${offCount} off · ${wkStr}${extraStr}`
+        : `${offCount} off${extraStr ? ' ·' + extraStr : ''}`;
+    }
+
+    if (!monthsHost) return;
+
+    const anchorKey = `${sIso}|${eIso}`;
+    if (calViewYear === null || calViewMonth === null || lastAutoCalAnchor !== sIso) {
+      calViewYear = startDt.getFullYear();
+      calViewMonth = startDt.getMonth();
+      lastAutoCalAnchor = sIso;
+    }
+    void anchorKey;
+
+    const endYm = endDt.getFullYear() * 12 + endDt.getMonth();
+    const viewYm = calViewYear * 12 + calViewMonth;
+    const monthsToShow = endYm > viewYm ? 2 : 1;
+
+    monthsHost.replaceChildren();
+    for (let mOff = 0; mOff < monthsToShow; mOff++) {
+      const mDate = new Date(calViewYear, calViewMonth + mOff, 1);
+      const yr = mDate.getFullYear();
+      const mo = mDate.getMonth();
+      const firstWd = mDate.getDay();
+      const daysInMo = new Date(yr, mo + 1, 0).getDate();
+
+      const moBox = document.createElement('div');
+      moBox.className = 'ob-cal-month';
+
+      const moTitle = document.createElement('div');
+      moTitle.className = 'ob-cal-month-title';
+      moTitle.textContent = `${monthNames[mo]} ${yr}`;
+      moBox.appendChild(moTitle);
+
+      const matrix = document.createElement('div');
+      matrix.className = 'ob-cal-matrix';
+
+      WEEKDAY_DEFS.forEach((wd, wdIdx) => {
+        const hdr = document.createElement('button');
+        hdr.type = 'button';
+        const isWkOff = weeklyOffSet.has(wd.name.toLowerCase());
+        hdr.className = 'ob-cal-wd' + (isWkOff ? ' is-weekly-off' : '');
+        hdr.textContent = wdTwo[wdIdx];
+        hdr.disabled = locked;
+        hdr.title = `${wd.name}: ${isWkOff ? 'Weekly OFF (click to make working)' : 'Working day (click to set weekly OFF)'}`;
+        hdr.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const cur = getWeeklyOffs();
+          const lower = wd.name.toLowerCase();
+          window.__agiparelWeeklyOffs = cur.some((d) => String(d).toLowerCase() === lower)
+            ? cur.filter((d) => String(d).toLowerCase() !== lower)
+            : [...cur, wd.name];
+          window.__agiparelWeeklyOffConfigured = true;
+          recalcUnifiedHeader();
+          markOBDirty();
+        });
+        matrix.appendChild(hdr);
+      });
+
+      for (let b = 0; b < firstWd; b++) {
+        const blank = document.createElement('span');
+        blank.className = 'ob-cal-blank';
+        blank.setAttribute('aria-hidden', 'true');
+        matrix.appendChild(blank);
+      }
+
+      for (let day = 1; day <= daysInMo; day++) {
+        const dKey = `${yr}-${pad(mo + 1)}-${pad(day)}`;
+        const wdIdx = new Date(yr, mo, day).getDay();
+        const isWeeklyOff = weeklyOffSet.has(wdFull[wdIdx]);
+        const isCustomOff = offDateSet.has(dKey);
+        const isWorkOv = workOvSet.has(dKey);
+        const inWindow = dKey >= sIso && dKey <= eIso;
+
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        let cls = 'ob-cal-cell';
+        if (!inWindow) cls += ' is-out';
+        if (isCustomOff) cls += ' is-off';
+        else if (isWeeklyOff && isWorkOv) cls += ' is-work-override';
+        else if (isWeeklyOff) cls += ' is-weekly-off';
+        if (dKey === sIso || dKey === eIso) cls += ' is-endpoint';
+
+        cell.className = cls;
+        cell.textContent = String(day);
+        cell.disabled = locked;
+        const effectiveOff = (isWeeklyOff && !isWorkOv) || isCustomOff;
+        cell.title = `${dKey} (${WEEKDAY_DEFS[wdIdx].short}): ${effectiveOff ? 'OFF — click to mark working' : 'Working — click to mark OFF'}`;
+
+        cell.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (isCustomOff) {
+            window.__agiparelOffDates = getOffDates().filter((x) => x !== dKey);
+          } else if (isWeeklyOff && !isWorkOv) {
+            window.__agiparelWorkOverrides = [...getWorkOverrides(), dKey];
+          } else if (isWeeklyOff && isWorkOv) {
+            window.__agiparelWorkOverrides = getWorkOverrides().filter((x) => x !== dKey);
+          } else {
+            window.__agiparelOffDates = [...getOffDates(), dKey];
+          }
+          window.__agiparelWeeklyOffConfigured = true;
+          recalcUnifiedHeader();
+          markOBDirty();
+        });
+
+        matrix.appendChild(cell);
+      }
+
+      moBox.appendChild(matrix);
+      monthsHost.appendChild(moBox);
+    }
+
+    if (summaryEl) {
+      summaryEl.innerHTML =
+        `<span><i class="ob-cal-dot dot-off"></i>Off</span>` +
+        `<span><i class="ob-cal-dot dot-ov"></i>Work OT</span>` +
+        `<span><i class="ob-cal-dot dot-end"></i>Start/End</span>` +
+        `<span><strong>${workCount}</strong> work · <strong>${offCount}</strong> off</span>`;
+    }
+  }
+
   window.__agiparelGetWorkingCalendar = () => {
     const doc = window.__agiparelOBDoc || {};
     const existing = parseWorkingCalendarObj(doc.working_calendar);
-    const weeklyOff = String($('v69-weekly-off')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const holidays = String($('v69-holidays')?.value || '').split(',').map((s) => normalizeISODate(s)).filter(Boolean);
+    const shiftMin = Math.max(60, Number($('inp-shift-min')?.value) || Number(doc.shift_minutes) || 480);
+    const shiftStartStr = $('v70-shift-start')?.value || existing.shift_start || '09:00';
+    const shiftStartMin = parseHHMM(shiftStartStr) ?? 540;
+    const breakDefs = getBreaks().map((b) => ({
+      start: parseHHMM(b && b.start) !== null ? b.start : '11:00',
+      duration_min: Math.max(0, Math.min(240, parseInt(b && b.duration_min, 10) || 0)),
+    }));
+    const sched = computeSingleShiftSchedule(shiftStartMin, shiftMin, breakDefs);
+    const shiftEndStr = formatHHMM(sched.shiftEndMin);
+
+    const weeklyOff = getWeeklyOffs();
+    const holidays = getOffDates();
+    const workOverrides = getWorkOverrides();
+
     return {
       ...existing,
+      shift_start: shiftStartStr,
+      shift_end: shiftEndStr,
+      shifts: [{ start: shiftStartStr, end: shiftEndStr }],
+      breaks: sched.appliedBreaks.map(([s, e]) => ({ start: formatHHMM(s), end: formatHHMM(e) })),
+      break_defs: breakDefs,
       shifts_per_day: Math.max(1, Math.min(3, parseInt($('v70-shifts-per-day')?.value, 10) || 1)),
       shift_overrides: getShiftOverrides().map((ov) => ({
         from_date: normalizeISODate(ov.from_date),
         to_date: normalizeISODate(ov.to_date),
         shifts_per_day: Math.max(1, Math.min(3, parseInt(ov.shifts_per_day, 10) || 2)),
       })).filter((ov) => ov.from_date && ov.to_date),
-      ...(weeklyOff.length ? { weekly_off_days: weeklyOff } : {}),
-      ...(holidays.length ? { holidays } : {}),
+      weekly_off_days: weeklyOff,
+      weekly_off_configured: true,
+      holidays,
+      day_overrides: workOverrides.map((d) => ({ date: d, is_off: false })),
     };
   };
 
@@ -535,6 +959,26 @@
     doc.cutting_allowance_pct = allow;
     doc.startup_hours = startup;
 
+    const shiftStartStr = $('v70-shift-start')?.value || '09:00';
+    const shiftStartMin = parseHHMM(shiftStartStr) ?? 540;
+    const breakDefs = getBreaks();
+    const sched = computeSingleShiftSchedule(shiftStartMin, shiftMin, breakDefs);
+    const shiftEndStr = formatHHMM(sched.shiftEndMin);
+
+    if ($('v70-shift-end-auto')) $('v70-shift-end-auto').value = shiftEndStr;
+    const spanChip = $('v70-shift-span-chip');
+    if (spanChip) {
+      const workHrsDisp = (sched.workMins / 60).toFixed(sched.workMins % 60 === 0 ? 0 : 1);
+      spanChip.textContent = `${workHrsDisp}h work + ${sched.totalBreakMins}m breaks`;
+    }
+
+    if ($('v69-shift-start')) $('v69-shift-start').value = shiftStartStr;
+    if ($('v69-shift-end')) $('v69-shift-end').value = shiftEndStr;
+    if ($('v69-break-start')) $('v69-break-start').value = sched.appliedBreaks[0] ? formatHHMM(sched.appliedBreaks[0][0]) : '';
+    if ($('v69-break-end')) $('v69-break-end').value = sched.appliedBreaks[0] ? formatHHMM(sched.appliedBreaks[0][1]) : '';
+    if ($('v69-weekly-off')) $('v69-weekly-off').value = getWeeklyOffs().join(', ');
+    if ($('v69-holidays')) $('v69-holidays').value = getOffDates().join(',');
+
     const baseShiftsPerDay = Math.max(1, Math.min(3, parseInt($('v70-shifts-per-day')?.value, 10) || 1));
     const shiftOverrides = getShiftOverrides();
     const shiftsValEl = $('ob-shifts-needed-val');
@@ -543,7 +987,7 @@
         const shiftsExact = totalHrs / workHrs;
         const shiftsCeil = Math.ceil(shiftsExact - 1e-9);
         const shiftMinDisp = Math.round(shiftMin);
-        const modeNotes = [];
+        const modeNotes = [`${shiftStartStr}–${shiftEndStr}`];
         if (baseShiftsPerDay > 1) modeNotes.push(`default ${baseShiftsPerDay}× shifts/day`);
         if (shiftOverrides.length > 0) modeNotes.push(`${shiftOverrides.length} multi-shift override period(s)`);
         const extra = modeNotes.length ? ` · Schedule: ${modeNotes.join(', ')}` : '';
@@ -557,9 +1001,18 @@
     const vtEl = $('inp-valid-to');
     let plannedEnd = '';
     if (totalHrs > 0 && vfEl && vfEl.value && vtEl) {
-      const weeklyOffs = String($('v69-weekly-off')?.value || 'Sunday').split(',').map((s) => s.trim()).filter(Boolean);
-      const holidays = String($('v69-holidays')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
-      plannedEnd = computePlannedEndLocal(vfEl.value, totalHrs, shiftMin, weeklyOffs, holidays, baseShiftsPerDay, shiftOverrides);
+      plannedEnd = computePlannedEndLocal(
+        vfEl.value,
+        totalHrs,
+        shiftMin,
+        getWeeklyOffs(),
+        getOffDates(),
+        baseShiftsPerDay,
+        shiftOverrides,
+        getWorkOverrides(),
+        shiftStartMin,
+        breakDefs
+      );
       if (plannedEnd) {
         vtEl.value = plannedEnd;
         doc.valid_to = plannedEnd;
@@ -568,6 +1021,7 @@
         }
       }
     }
+    renderOffCalendarMatrix(normalizeISODate(vfEl?.value), normalizeISODate(plannedEnd || vtEl?.value));
     doc.working_calendar = window.__agiparelGetWorkingCalendar();
     updateDeliveryRedFlag(plannedEnd);
   }
@@ -619,6 +1073,39 @@
       if ($('pr-delivery')) $('pr-delivery').textContent = delivISO;
     }
     const wc = parseWorkingCalendarObj(d.working_calendar);
+    const loadedStart = String(wc.shift_start || (Array.isArray(wc.shifts) && wc.shifts[0] && wc.shifts[0].start) || '09:00').trim();
+    if ($('v70-shift-start')) {
+      $('v70-shift-start').value = parseHHMM(loadedStart) !== null ? loadedStart : '09:00';
+    }
+    if (Array.isArray(wc.break_defs)) {
+      window.__agiparelBreaks = wc.break_defs.map((b) => ({
+        start: parseHHMM(b && b.start) !== null ? b.start : '11:00',
+        duration_min: Math.max(0, Math.min(240, parseInt(b && b.duration_min, 10) || 0)),
+      }));
+    } else if (Array.isArray(wc.breaks) && wc.breaks.length) {
+      window.__agiparelBreaks = wc.breaks.map((b) => {
+        const s = parseHHMM(b && b.start);
+        const e = parseHHMM(b && b.end);
+        const dur = (s !== null && e !== null && e > s) ? (e - s) : 30;
+        return { start: s !== null ? formatHHMM(s) : '13:00', duration_min: dur };
+      });
+    } else {
+      window.__agiparelBreaks = DEFAULT_BREAKS.map((b) => ({ ...b }));
+    }
+    if (Array.isArray(wc.weekly_off_days) && (wc.weekly_off_days.length > 0 || wc.weekly_off_configured === true)) {
+      window.__agiparelWeeklyOffs = wc.weekly_off_days.map((s) => String(s || '').trim()).filter(Boolean);
+      window.__agiparelWeeklyOffConfigured = true;
+    } else {
+      window.__agiparelWeeklyOffs = ['Sunday'];
+      window.__agiparelWeeklyOffConfigured = false;
+    }
+    window.__agiparelOffDates = Array.isArray(wc.holidays)
+      ? Array.from(new Set(wc.holidays.map((h) => normalizeISODate(h)).filter(Boolean))).sort()
+      : [];
+    window.__agiparelWorkOverrides = Array.isArray(wc.day_overrides)
+      ? Array.from(new Set(wc.day_overrides.filter((o) => o && o.is_off === false && o.date).map((o) => normalizeISODate(o.date)).filter(Boolean))).sort()
+      : [];
+
     if ($('v70-shifts-per-day')) {
       const spd = Math.max(1, Math.min(3, parseInt(wc.shifts_per_day, 10) || 1));
       $('v70-shifts-per-day').value = String(spd);
@@ -630,13 +1117,8 @@
           shifts_per_day: Math.max(1, Math.min(3, parseInt(ov.shifts_per_day, 10) || 2)),
         })).filter((ov) => ov.from_date && ov.to_date)
       : [];
+    renderBreaksList();
     renderShiftOverrides();
-    if (Array.isArray(wc.weekly_off_days) && wc.weekly_off_days.length && $('v69-weekly-off')) {
-      $('v69-weekly-off').value = wc.weekly_off_days.join(', ');
-    }
-    if (Array.isArray(wc.holidays) && wc.holidays.length && $('v69-holidays') && !$('v69-holidays').value) {
-      $('v69-holidays').value = wc.holidays.join(',');
-    }
     syncBulletinHeaderTitle(d);
     if (d.factory_id && $('v70-factory-sel')) $('v70-factory-sel').value = d.factory_id;
     if (d.line_id && $('v70-line-sel')) $('v70-line-sel').value = d.line_id;
@@ -678,13 +1160,136 @@
   }
 
   function bindHeaderAndLifecycle() {
-    ['inp-order-qty', 'v70-hdr-cut-allow', 'inp-planned-target', 'inp-shift-min', 'v70-hdr-startup', 'inp-valid-from', 'v69-holidays', 'v69-weekly-off', 'v70-shifts-per-day'].forEach((id) => {
+    ['inp-order-qty', 'v70-hdr-cut-allow', 'inp-planned-target', 'inp-shift-min', 'v70-hdr-startup', 'v70-shifts-per-day'].forEach((id) => {
       const el = $(id);
       if (el) {
         el.addEventListener('input', recalcUnifiedHeader);
         el.addEventListener('change', recalcUnifiedHeader);
       }
     });
+    const shiftStartInp = $('v70-shift-start');
+    if (shiftStartInp && !shiftStartInp.dataset.ssWired) {
+      shiftStartInp.dataset.ssWired = '1';
+      const onShiftStartChange = () => {
+        const stStr = parseHHMM(shiftStartInp.value) !== null ? shiftStartInp.value : '09:00';
+        const vfEl = $('inp-valid-from');
+        if (vfEl && vfEl.value) {
+          const dIso = normalizeISODate(vfEl.value);
+          if (dIso) {
+            vfEl.value = `${dIso}T${stStr}`;
+            if (window.__agiparelOBDoc) window.__agiparelOBDoc.valid_from = vfEl.value;
+          }
+        }
+        recalcUnifiedHeader();
+        markOBDirty();
+      };
+      shiftStartInp.addEventListener('input', onShiftStartChange);
+      shiftStartInp.addEventListener('change', onShiftStartChange);
+    }
+    const vfMainInp = $('inp-valid-from');
+    if (vfMainInp && !vfMainInp.dataset.vfSnapWired) {
+      vfMainInp.dataset.vfSnapWired = '1';
+      const onVfChange = () => {
+        const val = String(vfMainInp.value || '').trim();
+        const stStr = $('v70-shift-start')?.value || '09:00';
+        if (/^\d{4}-\d{2}-\d{2}T00:00/.test(val) && stStr !== '00:00') {
+          vfMainInp.value = `${val.slice(0, 10)}T${stStr}`;
+        }
+        if (window.__agiparelOBDoc && vfMainInp.value) {
+          window.__agiparelOBDoc.valid_from = vfMainInp.value;
+        }
+        recalcUnifiedHeader();
+      };
+      vfMainInp.addEventListener('input', onVfChange);
+      vfMainInp.addEventListener('change', onVfChange);
+    }
+    const addBreakBtn = $('v70-btn-add-break');
+    if (addBreakBtn && !addBreakBtn.dataset.brkWired) {
+      addBreakBtn.dataset.brkWired = '1';
+      addBreakBtn.addEventListener('click', () => {
+        const list = getBreaks();
+        let nextStart = '15:30';
+        if (list.length > 0) {
+          const last = list[list.length - 1];
+          const lastStart = parseHHMM(last && last.start);
+          const lastDur = Math.max(0, parseInt(last && last.duration_min, 10) || 0);
+          if (lastStart !== null) {
+            nextStart = formatHHMM(Math.min(23 * 60, lastStart + lastDur + 120));
+          }
+        }
+        list.push({ start: nextStart, duration_min: 15 });
+        renderBreaksList();
+        recalcUnifiedHeader();
+        markOBDirty();
+      });
+    }
+    const offCalBtn = $('v70-btn-off-cal');
+    const offCalPop = $('v70-off-cal-popover');
+    const offCalWrap = $('v70-off-days-wrap');
+    const closeOffCal = () => {
+      if (!offCalPop) return;
+      offCalPop.hidden = true;
+      if (offCalBtn) offCalBtn.setAttribute('aria-expanded', 'false');
+    };
+    if (offCalBtn && offCalPop && !offCalBtn.dataset.calWired) {
+      offCalBtn.dataset.calWired = '1';
+      offCalBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const opening = offCalPop.hidden;
+        offCalPop.hidden = !opening;
+        offCalBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+        if (opening) {
+          const sIso = normalizeISODate($('inp-valid-from')?.value || '') || new Date().toISOString().slice(0, 10);
+          const d = new Date(sIso + 'T00:00:00');
+          calViewYear = d.getFullYear();
+          calViewMonth = d.getMonth();
+          lastAutoCalAnchor = sIso;
+          recalcUnifiedHeader();
+        }
+      });
+      offCalPop.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+      });
+      $('v70-cal-close')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeOffCal();
+      });
+      $('v70-cal-prev')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (calViewYear === null || calViewMonth === null) {
+          const d = new Date();
+          calViewYear = d.getFullYear();
+          calViewMonth = d.getMonth();
+        }
+        const mDate = new Date(calViewYear, calViewMonth - 1, 1);
+        calViewYear = mDate.getFullYear();
+        calViewMonth = mDate.getMonth();
+        recalcUnifiedHeader();
+      });
+      $('v70-cal-next')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (calViewYear === null || calViewMonth === null) {
+          const d = new Date();
+          calViewYear = d.getFullYear();
+          calViewMonth = d.getMonth();
+        }
+        const mDate = new Date(calViewYear, calViewMonth + 1, 1);
+        calViewYear = mDate.getFullYear();
+        calViewMonth = mDate.getMonth();
+        recalcUnifiedHeader();
+      });
+      if (offCalWrap && !offCalWrap.dataset.outsideWired) {
+        offCalWrap.dataset.outsideWired = '1';
+        document.addEventListener('click', (ev) => {
+          if (!offCalPop.hidden && !ev.composedPath().includes(offCalWrap)) {
+            closeOffCal();
+          }
+        });
+        document.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape' && !offCalPop.hidden) closeOffCal();
+        });
+      }
+    }
     const addOvBtn = $('v70-btn-add-shift-override');
     if (addOvBtn && !addOvBtn.dataset.ovWired) {
       addOvBtn.dataset.ovWired = '1';
@@ -730,22 +1335,31 @@
         }
       });
     }
+    renderBreaksList();
     recalcUnifiedHeader();
     syncBulletinHeaderTitle(window.__agiparelOBDoc || {});
 
+    async function pullFactoryHolidays() {
+      try {
+        const res = await apiJSON('/api/v1/ob/masters/holidays');
+        const dates = (res.items || []).filter((h) => h.active !== false).map((h) => normalizeISODate(h.holiday_date)).filter(Boolean);
+        window.__agiparelOffDates = Array.from(new Set([...getOffDates(), ...dates])).sort();
+        window.__agiparelWeeklyOffConfigured = true;
+        recalcUnifiedHeader();
+        markOBDirty();
+        if ($('v70-hdr-status')) $('v70-hdr-status').innerHTML = pill(`Pulled ${dates.length} factory holiday(s)`, 'ok');
+      } catch (err) {
+        if ($('v70-hdr-status')) $('v70-hdr-status').innerHTML = pill(err.message, 'err');
+      }
+    }
+
     const pullHolBtn = $('v70-btn-pull-holidays');
     if (pullHolBtn) {
-      pullHolBtn.addEventListener('click', async () => {
-        try {
-          const res = await apiJSON('/api/v1/ob/masters/holidays');
-          const dates = (res.items || []).filter((h) => h.active !== false).map((h) => h.holiday_date).filter(Boolean);
-          if ($('v69-holidays')) $('v69-holidays').value = dates.join(',');
-          recalcUnifiedHeader();
-          if ($('v70-hdr-status')) $('v70-hdr-status').innerHTML = pill(`Pulled ${dates.length} factory holiday(s)`, 'ok');
-        } catch (err) {
-          if ($('v70-hdr-status')) $('v70-hdr-status').innerHTML = pill(err.message, 'err');
-        }
-      });
+      pullHolBtn.addEventListener('click', () => { void pullFactoryHolidays(); });
+    }
+    const pullHolInlineBtn = $('v70-btn-pull-holidays-inline');
+    if (pullHolInlineBtn) {
+      pullHolInlineBtn.addEventListener('click', () => { void pullFactoryHolidays(); });
     }
 
     const nextSlotBtn = $('v70-btn-next-slot');

@@ -1369,10 +1369,10 @@ func persistBulletinV70ColsTx(
 				planIn.Breaks = nil
 			}
 		}
-		if len(planIn.WeeklyOffDays) == 0 {
+		if len(planIn.WeeklyOffDays) == 0 && !planIn.WeeklyOffConfigured {
 			planIn.WeeklyOffDays = []string{"Sunday"}
 		}
-		if len(planIn.Holidays) == 0 {
+		if len(planIn.Holidays) == 0 && !planIn.WeeklyOffConfigured {
 			planIn.Holidays = loadActiveFactoryHolidaysTxV70(ctx, tx, tenant, factoryID)
 		}
 		if planRes, pErr := computeLinePlanV69(planIn); pErr == nil {

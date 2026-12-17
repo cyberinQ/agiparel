@@ -260,3 +260,56 @@ func TestNormalizeOBV69MetaJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomShiftBreaksAndOffDaysPlannedEndV71(t *testing.T) {
+	// 08:30 start + 8h work (480 min) + 15m break (11:00-11:15) + 30m break (13:00-13:30) = 17:15 end.
+	// 2400 pcs @ 1200/day = 16h total (2 working days).
+	base := obLinePlanInputV69{
+		LineID:            "LINE-A",
+		OrderQty:          2400,
+		TargetPerDay:      1200,
+		LineAvailableFrom: "2027-05-05T08:30",
+		Shifts:            []obTimeWindowV69{{Start: "08:30", End: "17:15"}},
+		Breaks: []obTimeWindowV69{
+			{Start: "11:00", End: "11:15"},
+			{Start: "13:00", End: "13:30"},
+		},
+		WeeklyOffDays:       []string{"Sunday"},
+		WeeklyOffConfigured: true,
+	}
+	res, err := computeLinePlanV69(base)
+	if err != nil {
+		t.Fatalf("custom shift plan failed: %v", err)
+	}
+	if math.Abs(res.WorkingHoursPerDay-8.0) > 1e-6 {
+		t.Fatalf("WorkingHoursPerDay = %.2f, want 8.00", res.WorkingHoursPerDay)
+	}
+	if res.PlannedEnd != "2027-05-06T17:15" {
+		t.Fatalf("PlannedEnd = %s, want 2027-05-06T17:15", res.PlannedEnd)
+	}
+
+	// Marking 2027-05-06 as an off day pushes PlannedEnd out by 1 day to 2027-05-07T17:15.
+	withOff := base
+	withOff.Holidays = []string{"2027-05-06"}
+	resOff, err := computeLinePlanV69(withOff)
+	if err != nil {
+		t.Fatalf("withOff plan failed: %v", err)
+	}
+	if resOff.PlannedEnd != "2027-05-07T17:15" {
+		t.Fatalf("withOff PlannedEnd = %s, want 2027-05-07T17:15", resOff.PlannedEnd)
+	}
+
+	// Starting Saturday 2027-05-08 with Sunday weekly off normally ends Monday 2027-05-10T17:15;
+	// overriding Sunday 2027-05-09 to working pulls PlannedEnd earlier to Sunday 2027-05-09T17:15.
+	wknd := base
+	wknd.LineAvailableFrom = "2027-05-08T08:30"
+	resWkndOff, err := computeLinePlanV69(wknd)
+	if err != nil || resWkndOff.PlannedEnd != "2027-05-10T17:15" {
+		t.Fatalf("weekend with Sunday off: err=%v PlannedEnd=%s, want 2027-05-10T17:15", err, resWkndOff.PlannedEnd)
+	}
+	wknd.DayOverrides = []obDayOverrideV69{{Date: "2027-05-09", IsOff: false}}
+	resWkndWork, err := computeLinePlanV69(wknd)
+	if err != nil || resWkndWork.PlannedEnd != "2027-05-09T17:15" {
+		t.Fatalf("weekend with Sunday work override: err=%v PlannedEnd=%s, want 2027-05-09T17:15", err, resWkndWork.PlannedEnd)
+	}
+}

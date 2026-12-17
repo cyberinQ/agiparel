@@ -541,8 +541,8 @@
 
   function computeOBValidityDuration(validFromStr, validToStr, shiftMinutes) {
     if (!validFromStr || !validToStr) return { minutes: 0, hours: 0, days: 0, remHours: 0, shifts: 0, label: 'Set Valid From & Valid To' };
-    const from = new Date(validFromStr);
-    const to = new Date(validToStr);
+    const from = new Date(toDateTimeLocalValue(validFromStr));
+    const to = new Date(toDateTimeLocalValue(validToStr));
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to.getTime() <= from.getTime()) {
       return { minutes: 0, hours: 0, days: 0, remHours: 0, shifts: 0, label: 'Invalid window (Valid To must be after Valid From)' };
     }
@@ -1164,17 +1164,28 @@
 
   function toDateTimeLocalValue(raw) {
     if (!raw) return '';
-    const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) return String(raw).slice(0, 16);
     const pad = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    if (raw instanceof Date) {
+      if (Number.isNaN(raw.getTime())) return '';
+      return `${raw.getFullYear()}-${pad(raw.getMonth() + 1)}-${pad(raw.getDate())}T${pad(raw.getHours())}:${pad(raw.getMinutes())}`;
+    }
+    const s = String(raw).trim();
+    const wall = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+    if (wall) return `${wall[1]}T${wall[2]}`;
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return s.slice(0, 16);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
   }
 
   function ensureDefaultValidityWindow(shipDateOpt) {
     const d = state.doc;
     if (!d.valid_from) {
       const now = new Date();
-      now.setHours(9, 0, 0, 0);
+      const ss = String($('v70-shift-start')?.value || '09:00').trim();
+      const m = ss.match(/^(\d{1,2}):(\d{2})$/);
+      const sh = m ? Math.max(0, Math.min(23, parseInt(m[1], 10))) : 9;
+      const sm = m ? Math.max(0, Math.min(59, parseInt(m[2], 10))) : 0;
+      now.setHours(sh, sm, 0, 0);
       d.valid_from = toDateTimeLocalValue(now);
     }
     if (shipDateOpt && !d.delivery_date) {
@@ -1248,6 +1259,7 @@
     window.__agiparelOBDoc = d;
     window.__agiparelOBRender = renderSheet;
     window.__agiparelUpdateValidity = updateValidityDisplay;
+    window.__agiparelMarkDirty = markDirty;
     $('inp-buyer').value = d.buyer || '';
     $('inp-style').value = d.style_code || '';
     $('inp-po').value = d.po_number || '';
@@ -1269,8 +1281,13 @@
     window.dispatchEvent(new CustomEvent('agiparel:ob-synced', { detail: d }));
 
     const locked = isLocked();
-    ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric', 'inp-shift-min', 'inp-eff-pct', 'inp-planned-target', 'inp-valid-from', 'inp-valid-to', 'v70-hdr-delivery', 'v70-hdr-startup', 'v70-hdr-cut-allow', 'v70-shifts-per-day', 'v70-btn-add-shift-override']
+    ['inp-buyer', 'inp-style', 'inp-po', 'inp-ref', 'inp-size-range', 'inp-desc', 'inp-fabric', 'inp-shift-min', 'inp-eff-pct', 'inp-planned-target', 'inp-valid-from', 'inp-valid-to', 'v70-hdr-delivery', 'v70-hdr-startup', 'v70-hdr-cut-allow', 'v70-shifts-per-day', 'v70-btn-add-shift-override', 'v70-shift-start', 'v70-btn-add-break', 'v70-btn-pull-holidays-inline']
       .forEach((id) => { const el = $(id); if (el) el.disabled = locked; });
+    ['v70-breaks-list', 'v70-off-cal-months'].forEach((cid) => {
+      const box = $(cid);
+      if (!box) return;
+      box.querySelectorAll('input, button, select').forEach((ctrl) => { ctrl.disabled = locked; });
+    });
 
     $('btn-add-op').disabled = locked;
     if ($('btn-auto-balance')) $('btn-auto-balance').disabled = locked;
@@ -2730,7 +2747,7 @@
     if ($('btn-publish-floor')) $('btn-publish-floor').addEventListener('click', publishToFloor);
     if ($('btn-refresh-rfid')) $('btn-refresh-rfid').addEventListener('click', loadRFIDMonitor);
     // Mark shared WIP dirty on any edit inside the OB sheet or validity/shift controls
-    ['ob-sheet', 'ob-tools-drawer', 'inp-valid-from', 'inp-valid-to', 'v70-hdr-startup', 'v70-hdr-cut-allow', 'v70-hdr-delivery', 'v70-shifts-per-day', 'v70-factory-sel', 'v70-line-sel', 'v70-ptype-sel'].forEach((id) => {
+    ['ob-sheet', 'ob-tools-drawer', 'ob-step-2', 'inp-valid-from', 'inp-valid-to', 'v70-hdr-startup', 'v70-hdr-cut-allow', 'v70-hdr-delivery', 'v70-shifts-per-day', 'v70-factory-sel', 'v70-line-sel', 'v70-ptype-sel'].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener('change', () => markDirty());
     });

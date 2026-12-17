@@ -73,8 +73,9 @@ type obLinePlanInputV69 struct {
 	DeliveryDate      string                    `json:"delivery_date,omitempty"`
 	Shifts            []obTimeWindowV69         `json:"shifts"`
 	Breaks            []obTimeWindowV69         `json:"breaks,omitempty"`
-	WeeklyOffDays     []string                  `json:"weekly_off_days,omitempty"` // e.g. ["Sunday"]
-	Holidays          []string                  `json:"holidays,omitempty"`        // YYYY-MM-DD
+	WeeklyOffDays       []string                  `json:"weekly_off_days,omitempty"` // e.g. ["Sunday"]
+	WeeklyOffConfigured bool                      `json:"weekly_off_configured,omitempty"`
+	Holidays            []string                  `json:"holidays,omitempty"` // YYYY-MM-DD
 	DayOverrides      []obDayOverrideV69        `json:"day_overrides,omitempty"`
 	ShiftsPerDay      int                       `json:"shifts_per_day,omitempty"`
 	ShiftOverrides    []obShiftRangeOverrideV71 `json:"shift_overrides,omitempty"`
