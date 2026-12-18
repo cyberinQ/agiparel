@@ -315,3 +315,107 @@
     initCuttingExecutionSOP2();
   });
 })();
+
+// Sprint 4: Wire remaining SOP-2 Plan, Freeze & Commit endpoints
+(function () {
+  if (document.getElementById('sop2-plan-commit-panel')) return;
+  const main = document.querySelector('main');
+  if (!main) return;
+  const sec = document.createElement('section');
+  sec.id = 'sop2-plan-commit-panel';
+  sec.className = 'section';
+  sec.innerHTML = `
+    <div class="section-header">
+      <div><span class="step">02B</span><h2>SOP-2 Plan Freeze, Roll Commit &amp; Sewing-Change Gate</h2>
+      <p>Solve in pieces (§4.1), freeze cut plans with bundle/garment numbering (§4.3), commit roll pools (§6), persist daily schedules (§5.2), or flag sewing-plan changes (§9.3).</p></div>
+      <span class="chip">Persistent Controls</span>
+    </div>
+    <div class="form-row" style="flex-wrap:wrap;gap:8px;align-items:end;">
+      <label>Colour <input id="s4-colour" value="NAVY" style="width:90px;"></label>
+      <label>Min Bundle <input id="s4-bmin" type="number" min="1" value="10" style="width:70px;"></label>
+      <label>Max Bundle <input id="s4-bmax" type="number" min="1" value="25" style="width:70px;"></label>
+      <label>Actor Note <input id="s4-actor" placeholder="Cutting in-charge" style="width:150px;"></label>
+      <button type="button" id="s4-solve-pcs">1. Solve Extras (Pcs)</button>
+      <button type="button" id="s4-freeze-cutplan" style="background:#0f766e;">2. Freeze Cut Plan</button>
+      <button type="button" id="s4-commit-rolls" style="background:#1d4ed8;">3. Commit Roll Pool</button>
+      <button type="button" id="s4-save-schedule" style="background:#4338ca;">4. Freeze Daily Schedule</button>
+      <button type="button" id="s4-sewing-changed" style="background:#b91c1c;">Flag Sewing Plan Changed</button>
+    </div>
+    <pre id="s4-out" style="margin-top:8px;max-height:220px;overflow:auto;">Ready. Select a PO above and run any persistent SOP-2 action.</pre>`;
+  const footer = main.querySelector('footer');
+  if (footer) main.insertBefore(sec, footer);
+  else main.appendChild(sec);
+
+  const $ = (id) => document.getElementById(id);
+  const intakeId = () => ($('sop2-order')?.value || '').trim();
+  const actorNote = () => ($('s4-actor')?.value || $('sop2-actor')?.value || 'cutting-in-charge').trim();
+  const show = (label, data, ok) => {
+    const el = $('s4-out');
+    if (el) el.textContent = `[${ok ? 'OK' : 'ERR'}] ${label}\n` + (typeof data === 'string' ? data : JSON.stringify(data, null, 2));
+  };
+  async function postJSON(url, body, label) {
+    try {
+      const r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const txt = await r.text();
+      let parsed = txt;
+      try { parsed = JSON.parse(txt); } catch (_) {}
+      show(label, parsed, r.ok);
+    } catch (e) { show(label, e.message, false); }
+  }
+
+  $('s4-solve-pcs')?.addEventListener('click', () => {
+    let req = {};
+    try { req = JSON.parse($('sop2-solver-json')?.value || '{}'); } catch (_) {}
+    postJSON('/api/v1/cutting/sop2/solve-pcs', req, 'POST /solve-pcs');
+  });
+
+  $('s4-freeze-cutplan')?.addEventListener('click', () => {
+    const id = intakeId();
+    if (!id) return show('Freeze Cut Plan', 'Select a PO first.', false);
+    postJSON('/api/v1/cutting/sop2/cut-plans', {
+      intake_id: id,
+      colour_code: ($('s4-colour')?.value || 'NAVY').trim(),
+      bundle_min: Number($('s4-bmin')?.value) || 10,
+      bundle_max: Number($('s4-bmax')?.value) || 25,
+      actor_note: actorNote(),
+      freeze: true
+    }, 'POST /cut-plans');
+  });
+
+  $('s4-commit-rolls')?.addEventListener('click', () => {
+    const id = intakeId();
+    if (!id) return show('Commit Roll Pool', 'Select a PO first.', false);
+    postJSON('/api/v1/cutting/sop2/allocate-rolls/commit', {
+      intake_id: id,
+      colour_code: ($('s4-colour')?.value || 'NAVY').trim(),
+      min_reserve_m: Number($('sop2-min-reserve')?.value) || 1.0,
+      group_by_shade: Boolean($('sop2-group-shade')?.checked),
+      actor_note: actorNote()
+    }, 'POST /allocate-rolls/commit');
+  });
+
+  $('s4-save-schedule')?.addEventListener('click', () => {
+    const id = intakeId();
+    if (!id) return show('Freeze Daily Schedule', 'Select a PO first.', false);
+    postJSON('/api/v1/cutting/sop2/schedules', {
+      intake_id: id,
+      sewing_line_id: ($('sop2-sewing-line')?.value || 'LINE-01').trim(),
+      daily_capacity_pcs: Number($('sop2-daily-cap')?.value) || 1800,
+      min_cut_stock_pcs: Number($('sop2-min-line-stock')?.value) || 400,
+      actor_note: actorNote(),
+      freeze: true
+    }, 'POST /schedules');
+  });
+
+  $('s4-sewing-changed')?.addEventListener('click', () => {
+    const id = intakeId();
+    if (!id) return show('Sewing Plan Changed', 'Select a PO first.', false);
+    const reason = ($('sop2-change-reason')?.value || 'Frozen sewing plan updated').trim();
+    postJSON('/api/v1/cutting/sop2/sewing-plan-changed', {
+      intake_id: id,
+      sewing_line_id: ($('sop2-sewing-line')?.value || 'LINE-01').trim(),
+      reason,
+      actor_note: actorNote()
+    }, 'POST /sewing-plan-changed');
+  });
+})();
