@@ -1821,42 +1821,24 @@
           descDiv.style.cssText = 'white-space:pre-wrap;word-break:break-word;line-height:1.35;font-weight:600;';
           descDiv.textContent = op.description || op.operation_id || 'Operation';
           descTd.appendChild(descDiv);
-          if (op._sub_total > 1) {
-            const st = document.createElement('span');
-            st.className = 'ob-subrow-tag';
-            st.textContent = `Sub-row ${op._sub_index}/${op._sub_total}`;
-            descTd.appendChild(st);
-          }
-          if (op.is_shared_decoupled) {
-            const sh = document.createElement('span');
-            sh.className = 'ob-shared-chip';
-            sh.textContent = 'SHARED';
-            descTd.appendChild(sh);
-          }
-          if (op.is_bottleneck) {
-            const bn = document.createElement('span');
-            bn.className = 'ob-bn-chip';
-            bn.textContent = 'BOTTLENECK';
-            descTd.appendChild(bn);
-          }
-          const linkedMcForRow = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
-          const isCheckerOp = String(op.machine_type || '').toUpperCase() === 'CHECKER' || Number(op.sam) === 0;
+          const reqTypeLocal = normalizeIEMachineType(op.machine_type || 'SNLS');
+          const opAssignedLocal = String(op.operator_id || '').trim();
+          const mcAssignedLocal = String(op.machine_id || op.workstation_id || '').trim();
+          const mcMasterLocal = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
+          const isCheckerLocal = reqTypeLocal === 'CHECKER' || Number(op.sam) === 0;
           const metaLine = document.createElement('div');
           metaLine.className = 'ob-calc-sub';
           metaLine.style.marginTop = '4px';
-          const reqType = normalizeIEMachineType(op.machine_type || 'SNLS');
-          const opAssigned = String(op.operator_id || '').trim();
-          const mcAssigned = String(op.machine_id || op.workstation_id || '').trim();
-          const partsMeta = [`Req: ${reqType}`];
+          const partsMeta = [`Req: ${reqTypeLocal}`];
           if (op._sub_total > 1) partsMeta.push(`Seat ${op._sub_index}/${op._sub_total}`);
-          if (isCheckerOp) {
+          if (isCheckerLocal) {
             partsMeta.push('QC Gate');
-          } else if (!opAssigned) {
+          } else if (!opAssignedLocal) {
             partsMeta.push('Needs operator');
-          } else if (!mcAssigned) {
+          } else if (!mcAssignedLocal) {
             partsMeta.push('Needs machine');
-          } else if (linkedMcForRow && normalizeIEMachineType(linkedMc.machine_type || linkedMc.canonical_class || '') !== reqType) {
-            partsMeta.push(`Type mismatch (${linkedMc.machine_type || linkedMc.canonical_class})`);
+          } else if (mcMasterLocal && normalizeIEMachineType(mcMasterLocal.machine_type || mcMasterLocal.canonical_class || '') !== reqTypeLocal) {
+            partsMeta.push(`Type mismatch (${mcMasterLocal.machine_type || mcMasterLocal.canonical_class})`);
           } else {
             partsMeta.push('Ready');
           }
