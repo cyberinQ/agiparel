@@ -895,6 +895,7 @@
         <div id="ob-wa-summary" class="ob-alloc-banner"></div>
         <div class="ob-alloc-toolbar">
           <input id="ob-wa-search" type="search" placeholder="Filter available machines by W/S ID, type, or line…" style="flex:1;min-width:220px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;" />
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;"><input id="ob-wa-show-all" type="checkbox" /> Show all types</label>
           <button type="button" id="ob-wa-add-new-btn" class="ob-btn secondary ob-btn-sm">+ Add New W/S (DB)</button>
         </div>
         <div class="ob-alloc-table-wrap">
@@ -916,7 +917,7 @@
       </div>
       <div class="ob-modal-foot">
         <button type="button" id="ob-wa-cancel" class="ob-btn secondary">Cancel</button>
-        <button type="submit" class="ob-btn primary">Apply Machine Allocation</button>
+        <button type="submit" class="ob-btn primary">Assign Machine to Row</button>
       </div>
     </form>
   </dialog>

@@ -843,10 +843,11 @@
     const code = String(opMaster.employee_code || opMaster.id || '').trim().toUpperCase();
     if (!code) return 0;
     const used = Number((allocatedByOp && allocatedByOp[code]) || 0);
+    const rem = Math.max(0, round2(1.0 - used));
     if (currentRowOpID && code === String(currentRowOpID).trim().toUpperCase()) {
-      return Math.max(0.05, round2(1.0));
+      return Math.max(0.05, rem);
     }
-    return Math.max(0, round2(1.0 - used));
+    return rem;
   }
 
   function computeRemainingMachineCap(mcMaster, allocatedByMc, currentRowWsID) {
@@ -874,6 +875,11 @@
       const selOp = opsArr[i] || null;
       const selMc = mcsArr[i] || mcsArr[0] || null;
       const sub = { ...baseOp };
+      if (i > 0 && opsArr.length > 0) {
+        sub.workstation_id = '';
+        sub.machine_id = '';
+        sub.reader_id = '';
+      }
       if (selOp) {
         sub.operator_id = selOp.operator_id;
         sub.operator_eff_pct = Number(selOp.eff_pct) || 100;
@@ -1674,6 +1680,28 @@
         }
       }
       const inServiceReaders = (state.rfidReaders || []).filter((r) => r.status === 'IN_SERVICE');
+      const globalOpAlloc = {};
+      const opRowTotals = {};
+      const opRowSeen = {};
+      for (const o of state.doc.operations || []) {
+        const ok = String(o.operation_id || '').trim().toUpperCase();
+        if (ok) opRowTotals[ok] = (opRowTotals[ok] || 0) + 1;
+        if (!o.is_shared_decoupled && o.operator_id) {
+          const pk = String(o.operator_id).trim().toUpperCase();
+          globalOpAlloc[pk] = round2((globalOpAlloc[pk] || 0) + (Number(o.operator_alloc > 0 ? o.operator_alloc : o.no_of_ws) || 0));
+        }
+      }
+      for (const o of state.doc.operations || []) {
+        const ok = String(o.operation_id || '').trim().toUpperCase();
+        if (ok && opRowTotals[ok] > 1) {
+          opRowSeen[ok] = (opRowSeen[ok] || 0) + 1;
+          o._sub_index = opRowSeen[ok];
+          o._sub_total = opRowTotals[ok];
+        } else {
+          delete o._sub_index;
+          delete o._sub_total;
+        }
+      }
 
       for (const [secName, items] of secBuckets.entries()) {
         const sr = summary.section_summary.find((x) => x.section === secName);
@@ -1947,7 +1975,9 @@
           allocTd.className = 'ob-num';
           const opAllocVal = Number(op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws) || 1;
           const allocPct = Math.round(opAllocVal * 100);
-          const idlePct = Math.max(0, 100 - allocPct);
+          const opKeyG = String(op.operator_id || '').trim().toUpperCase();
+          const globalUsedPct = opKeyG ? Math.round((globalOpAlloc[opKeyG] || opAllocVal) * 100) : allocPct;
+          const idlePct = Math.max(0, 100 - globalUsedPct);
           if (locked) {
             allocTd.textContent = `${allocPct}%`;
           } else {
@@ -2037,10 +2067,14 @@
           const curRdrObj = (state.rfidReaders || []).find((r) => r.reader_id === curRdr);
           const isRdrOOS = Boolean(curRdrObj && curRdrObj.status !== 'IN_SERVICE');
           const usedReadersOtherRows = new Set();
+          const curOpUpper = String(op.operator_id || '').trim().toUpperCase();
           (state.doc.operations || []).forEach((otherOp, idx) => {
             if (idx === gIdx) return;
             const rk = String(otherOp.reader_id || '').trim().toUpperCase();
-            if (rk) usedReadersOtherRows.add(rk);
+            const otherOpUpper = String(otherOp.operator_id || '').trim().toUpperCase();
+            if (rk && (!curOpUpper || otherOpUpper !== curOpUpper)) {
+              usedReadersOtherRows.add(rk);
+            }
           });
           if (locked) {
             rdrTd.textContent = op.reader_id || '';
@@ -3165,10 +3199,15 @@
     const q = ($('ob-oa-search')?.value || '').trim().toLowerCase();
 
     const allocatedByOp = {};
+    const sameOpAssignedOps = new Set();
+    const curOpCodeU = String(op.operation_id || '').trim().toUpperCase();
     state.doc.operations.forEach((o, i) => {
       if (i === allocTargetIdx || o.is_shared_decoupled || !o.operator_id) return;
       const k = String(o.operator_id).trim().toUpperCase();
       allocatedByOp[k] = (allocatedByOp[k] || 0) + (Number(o.operator_alloc || o.no_of_ws) || 0);
+      if (curOpCodeU && String(o.operation_id || '').trim().toUpperCase() === curOpCodeU) {
+        sameOpAssignedOps.add(k);
+      }
     });
 
     const opCodeL = String(op.operation_id || '').trim().toLowerCase();
@@ -3194,6 +3233,8 @@
     };
 
     const avail = (state.factoryOperators || []).filter((fm) => {
+      const fmKey = String(fm.employee_code || fm.id || '').trim().toUpperCase();
+      if (sameOpAssignedOps.has(fmKey)) return false;
       if (!isSkilledForOp(fm)) return false;
       const cap = computeRemainingOperatorCap(fm, allocatedByOp, op.operator_id);
       if (cap <= 0.04) return false;
@@ -3274,9 +3315,9 @@
     if (!tbody || allocTargetIdx < 0) return;
     const op = state.doc.operations[allocTargetIdx];
     if (!op) return;
-    const { planned, effShift } = getOBRowDailyTarget(op);
-    const sam = Math.max(0, Number(op.sam) || 0);
     const q = ($('ob-wa-search')?.value || '').trim().toLowerCase();
+    const showAllTypes = Boolean($('ob-wa-show-all')?.checked);
+    const reqType = normalizeIEMachineType(op.machine_type || '');
 
     const allocatedByMc = {};
     state.doc.operations.forEach((o, i) => {
@@ -3291,6 +3332,8 @@
     const avail = (state.factoryMachines || []).filter((fm) => {
       const st = String(fm.status || 'ACTIVE').toUpperCase();
       if (['BREAKDOWN', 'MAINTENANCE', 'DOWN', 'RETIRED', 'OUT_OF_SERVICE'].includes(st)) return false;
+      const fmType = normalizeIEMachineType(fm.machine_type || fm.canonical_class || '');
+      if (!showAllTypes && reqType && fmType && fmType !== reqType) return false;
       const cap = computeRemainingMachineCap(fm, allocatedByMc, op.workstation_id || op.machine_id);
       if (cap <= 0.04) return false;
       if (!q) return true;
@@ -3299,7 +3342,7 @@
 
     tbody.replaceChildren();
     if (!avail.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="padding:14px;color:#64748b;">No available machines match. Click <strong>+ Add New W/S (DB)</strong> to add one.</td></tr>';
+      tbody.innerHTML = `<tr><td colspan="6" style="padding:14px;color:#64748b;">No available <strong>${escHtml(reqType || 'matching')}</strong> machines. Check <strong>Show all types</strong> or click <strong>+ Add New W/S (DB)</strong>.</td></tr>`;
     } else {
       for (const fm of avail) {
         const wsId = fm.station_id && fm.station_id !== fm.id ? fm.station_id : fm.id;
@@ -3309,15 +3352,16 @@
         const modeTxt = fm.is_shared_resource ? `Shared (${fm.shared_heads || 1}h / ${fm.shared_lines_served || 1} lines)` : '1:1 Dedicated';
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><input type="checkbox" ${checked ? 'checked' : ''} style="width:16px;height:16px;" /></td>
+          <td><input type="radio" name="ob-wa-radio" ${checked ? 'checked' : ''} style="width:16px;height:16px;" /></td>
           <td><strong>${escHtml(wsId)}</strong>${wsId !== fm.id ? ` <small>(${escHtml(fm.id)})</small>` : ''}</td>
           <td style="font-size:12px;"><strong>${escHtml(fm.machine_type || fm.canonical_class)}</strong> · ${escHtml(fm.name || fm.id)}</td>
           <td style="font-size:12px;">${escHtml(modeTxt)}</td>
           <td class="ob-num">${Math.round(eff)}%</td>
           <td class="ob-num">${Math.round(cap * 100)}%</td>`;
-        const chk = tr.querySelector('input[type="checkbox"]');
-        chk.addEventListener('change', () => {
-          if (chk.checked) {
+        const rad = tr.querySelector('input[type="radio"]');
+        rad.addEventListener('change', () => {
+          allocSelectedMcs.clear();
+          if (rad.checked) {
             allocSelectedMcs.set(fm.id, {
               workstation_id: wsId,
               machine_id: fm.id,
@@ -3325,22 +3369,21 @@
               machine_eff_pct: eff,
               is_shared_resource: !!fm.is_shared_resource
             });
-          } else {
-            allocSelectedMcs.delete(fm.id);
           }
           if (balEl) {
-            const needMc = sam > 0 ? Math.max(1, Math.ceil((planned * sam) / Math.max(1, effShift))) : 1;
-            balEl.className = 'ob-alloc-balance ' + (allocSelectedMcs.size >= needMc ? 'is-met' : 'is-short');
-            balEl.textContent = `Machines needed: ~${needMc} · Selected: ${allocSelectedMcs.size} machine(s)${allocSelectedMcs.size > 1 ? ` (will split into ${allocSelectedMcs.size} sub-rows)` : ''}`;
+            balEl.className = 'ob-alloc-balance is-met';
+            balEl.textContent = `Selected for this row: ${wsId} (${fm.machine_type || fm.canonical_class}) · 1:1 assignment (never clones rows)`;
           }
         });
         tbody.appendChild(tr);
       }
     }
     if (balEl) {
-      const needMc = sam > 0 ? Math.max(1, Math.ceil((planned * sam) / Math.max(1, effShift))) : 1;
-      balEl.className = 'ob-alloc-balance ' + (allocSelectedMcs.size >= needMc ? 'is-met' : 'is-short');
-      balEl.textContent = `Machines needed: ~${needMc} · Selected: ${allocSelectedMcs.size} machine(s)${allocSelectedMcs.size > 1 ? ` (will split into ${allocSelectedMcs.size} sub-rows)` : ''}`;
+      const sel = Array.from(allocSelectedMcs.values())[0];
+      balEl.className = 'ob-alloc-balance ' + (sel ? 'is-met' : 'is-short');
+      balEl.textContent = sel
+        ? `Selected for this row: ${sel.workstation_id} (${sel.machine_type}) · 1:1 assignment`
+        : `Pick 1 available ${reqType || ''} machine for this row`;
     }
   }
 
@@ -3365,6 +3408,7 @@
     $('ob-wa-title').textContent = `Workstation / Machine Allocation · ${op.operation_id} (${op.description})`;
     $('ob-wa-summary').innerHTML = `Target: <strong>${planned.toLocaleString()} pcs/day</strong> · SAM: <strong>${sam.toFixed(2)} min</strong> · Background Calc: <strong>${needMc.toFixed(2)} machine(s)</strong> needed. Pick 1:1 or Shared machines below:`;
     if ($('ob-wa-search')) $('ob-wa-search').value = '';
+    if ($('ob-wa-show-all')) $('ob-wa-show-all').checked = false;
     renderWSAllocRows();
     $('ob-ws-alloc-dialog')?.showModal();
   }
@@ -3485,6 +3529,7 @@
     $('ob-wa-close')?.addEventListener('click', () => $('ob-ws-alloc-dialog')?.close());
     $('ob-wa-cancel')?.addEventListener('click', () => $('ob-ws-alloc-dialog')?.close());
     $('ob-wa-search')?.addEventListener('input', renderWSAllocRows);
+    $('ob-wa-show-all')?.addEventListener('change', renderWSAllocRows);
     $('ob-wa-add-new-btn')?.addEventListener('click', () => {
       $('ob-ws-alloc-dialog')?.close();
       openQuickAddWSModal(allocTargetIdx);
@@ -3492,15 +3537,18 @@
     $('ob-ws-alloc-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       if (allocTargetIdx >= 0 && state.doc.operations[allocTargetIdx]) {
-        const base = state.doc.operations[allocTargetIdx];
-        const { planned, effShift } = getOBRowDailyTarget(base);
-        const selMcs = Array.from(allocSelectedMcs.values());
-        if (selMcs.length) {
-          const splitRows = splitOperationByAllocations(base, [], selMcs, planned, effShift);
-          state.doc.operations.splice(allocTargetIdx, 1, ...splitRows);
+        const row = state.doc.operations[allocTargetIdx];
+        const selMc = Array.from(allocSelectedMcs.values())[0];
+        if (selMc) {
+          row.workstation_id = selMc.workstation_id;
+          row.machine_id = selMc.machine_id || selMc.workstation_id;
+          if (!row.machine_type) row.machine_type = normalizeIEMachineType(selMc.machine_type);
+          row.machine_eff_pct = Number(selMc.machine_eff_pct) || 100;
+          row.is_shared_decoupled = !!selMc.is_shared_resource;
+          row.no_of_ws = selMc.is_shared_resource ? 0.5 : Math.min(1.0, Number(row.operator_alloc) || 1.0);
           markDirty();
           renderSheet();
-          setStatus(`Assigned ${selMcs.length} machine(s) to ${base.operation_id}${splitRows.length > 1 ? ` (split into ${splitRows.length} sub-rows)` : ''}.`, 'ok');
+          setStatus(`Assigned machine ${row.workstation_id} to ${row.operation_id}.`, 'ok');
         }
       }
       $('ob-ws-alloc-dialog')?.close();
