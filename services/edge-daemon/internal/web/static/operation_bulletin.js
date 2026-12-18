@@ -1694,6 +1694,20 @@
         }
       }
       const inServiceReaders = (state.rfidReaders || []).filter((r) => r.status === 'IN_SERVICE');
+      const opGroupOutput = {};
+      for (const o of state.doc.operations || []) {
+        const ok = String(o.operation_id || '').trim().toUpperCase();
+        if (!ok || !String(o.operator_id || '').trim()) continue;
+        const samO = Number(o.sam) || 0;
+        if (samO <= 0) continue;
+        const allocO = Number(o.operator_alloc > 0 ? o.operator_alloc : o.no_of_ws) || 1;
+        const effO = (Number(o.operator_eff_pct) || 100) / 100;
+        const shiftO = Number(state.doc.shift_minutes) || 480;
+        if (!opGroupOutput[ok]) opGroupOutput[ok] = { day: 0, hr: 0, rows: 0 };
+        opGroupOutput[ok].day += Math.round((shiftO / samO) * allocO * effO);
+        opGroupOutput[ok].hr += (60 / samO) * allocO * effO;
+        opGroupOutput[ok].rows += 1;
+      }
       const globalOpAlloc = {};
       const opRowTotals = {};
       const opRowSeen = {};
@@ -1822,29 +1836,39 @@
           descDiv.textContent = op.description || op.operation_id || 'Operation';
           descTd.appendChild(descDiv);
           const reqTypeLocal = normalizeIEMachineType(op.machine_type || 'SNLS');
+          const opKeyLocal = String(op.operation_id || '').trim().toUpperCase();
           const opAssignedLocal = String(op.operator_id || '').trim();
           const mcAssignedLocal = String(op.machine_id || op.workstation_id || '').trim();
           const mcMasterLocal = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
           const isCheckerLocal = reqTypeLocal === 'CHECKER' || Number(op.sam) === 0;
+          const grpOut = opGroupOutput[opKeyLocal] || { day: 0, hr: 0, rows: 0 };
+
           const metaLine = document.createElement('div');
           metaLine.className = 'ob-calc-sub';
           metaLine.style.marginTop = '4px';
-          const partsMeta = [`Req: ${reqTypeLocal}`];
+          const partsMeta = [];
           if (op._sub_total > 1) partsMeta.push(`Seat ${op._sub_index}/${op._sub_total}`);
           if (isCheckerLocal) {
             partsMeta.push('QC Gate');
+          } else if (grpOut.rows > 0) {
+            partsMeta.push(grpOut.rows > 1
+              ? `Op total: ${grpOut.day.toLocaleString()}/d · ${grpOut.hr.toFixed(1)}/hr`
+              : `Cap: ${grpOut.day.toLocaleString()}/d · ${grpOut.hr.toFixed(1)}/hr`);
           } else if (!opAssignedLocal) {
-            partsMeta.push('Needs operator');
-          } else if (!mcAssignedLocal) {
-            partsMeta.push('Needs machine');
-          } else if (mcMasterLocal && normalizeIEMachineType(mcMasterLocal.machine_type || mcMasterLocal.canonical_class || '') !== reqTypeLocal) {
-            partsMeta.push(`Type mismatch (${mcMasterLocal.machine_type || mcMasterLocal.canonical_class})`);
-          } else {
-            partsMeta.push('Ready');
+            partsMeta.push(`Needs operator (${reqTypeLocal})`);
+          }
+          if (!isCheckerLocal && opAssignedLocal && !mcAssignedLocal) {
+            partsMeta.push(`Needs ${reqTypeLocal} machine`);
+          } else if (!isCheckerLocal && mcMasterLocal) {
+            const actualMcType = normalizeIEMachineType(mcMasterLocal.machine_type || mcMasterLocal.canonical_class || '');
+            if (actualMcType && actualMcType !== reqTypeLocal) {
+              const mcLabel = mcMasterLocal.station_id || mcMasterLocal.id || mcAssignedLocal;
+              partsMeta.push(`${mcLabel} is ${actualMcType} (req ${reqTypeLocal})`);
+            }
           }
           metaLine.textContent = partsMeta.join(' · ');
           descTd.appendChild(metaLine);
-          tr.appendChild(descTd);
+tr.appendChild(descTd);
 
           // 4. SAM (Planning SAM + Desired [IE editable] / Best / Average SAM from library, frozen at submission)
           const samTd = document.createElement('td');
