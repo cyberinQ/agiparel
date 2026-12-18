@@ -893,6 +893,28 @@ func computeOperationBulletin(
 	sectionOrder := []string{}
 	sectionMap := map[string]*obSectionSummaryRow{}
 	seenSummarySAMOp := map[string]bool{}
+	opCombinedEffCap := map[string]float64{}
+	opSubRowCount := map[string]int{}
+	for _, o := range cleaned {
+		ok := strings.ToUpper(strings.TrimSpace(o.OperationID))
+		if ok == "" || o.IsSharedDecoupled {
+			continue
+		}
+		oEff := o.OperatorEffPct / 100.0
+		if oEff <= 0 {
+			oEff = 1.0
+		}
+		mEff := 1.0
+		if !isManualMachineType(o.MachineType) && o.MachineEffPct > 0 {
+			mEff = o.MachineEffPct / 100.0
+		}
+		aCap := o.OperatorAlloc
+		if aCap <= 0 {
+			aCap = o.NoOfWS
+		}
+		opCombinedEffCap[ok] += aCap * oEff * mEff
+		opSubRowCount[ok]++
+	}
 
 	for i := range cleaned {
 		op := &cleaned[i]
@@ -924,8 +946,11 @@ func computeOperationBulletin(
 			op.TargetPerHr = calcHr
 			op.TargetPerDay = calcDay
 			if allocCap > 0 {
+				opCycleKey := strings.ToUpper(strings.TrimSpace(op.OperationID))
 				stationCycle := (op.SAM / allocCap) / effFactor
-				if !op.IsSharedDecoupled && op.WorkstationID != "" {
+				if !op.IsSharedDecoupled && opCycleKey != "" && opSubRowCount[opCycleKey] > 1 && opCombinedEffCap[opCycleKey] > 0 {
+					stationCycle = op.SAM / opCombinedEffCap[opCycleKey]
+				} else if !op.IsSharedDecoupled && op.WorkstationID != "" {
 					if grp := wsGroups[op.WorkstationID]; grp != nil && grp.count > 1 && grp.ws > 0 {
 						stationCycle = (grp.sam / grp.ws) / effFactor
 					}
@@ -2253,7 +2278,7 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 		return
 	}
 	if req.TargetEfficiencyPct <= 0 {
-		req.TargetEfficiencyPct = 70
+		req.TargetEfficiencyPct = 100
 	}
 	if req.TargetEfficiencyPct > 200 {
 		http.Error(w, "target_efficiency_pct must be between 1 and 200", http.StatusBadRequest)

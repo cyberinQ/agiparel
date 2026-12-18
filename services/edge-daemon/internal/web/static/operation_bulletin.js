@@ -383,6 +383,16 @@
     const secOrder = [];
     const seenSummarySAMOp = new Set();
     const secMap = {};
+    const opCombinedEffCap = {};
+    const opSubRowCount = {};
+    for (const o of cleaned) {
+      const ok = String(o.operation_id || '').trim().toUpperCase();
+      if (!ok || o.is_shared_decoupled) continue;
+      const oEff = ((o.operator_eff_pct || 100) / 100) * (isManual(o.machine_type) ? 1.0 : ((o.machine_eff_pct || 100) / 100));
+      const aCap = o.operator_alloc > 0 ? o.operator_alloc : o.no_of_ws;
+      opCombinedEffCap[ok] = (opCombinedEffCap[ok] || 0) + (aCap * oEff);
+      opSubRowCount[ok] = (opSubRowCount[ok] || 0) + 1;
+    }
 
     cleaned.forEach((op, idx) => {
       if (op.sam > 0 && rawPitch > 0) {
@@ -400,8 +410,11 @@
         op.calc_target_per_day = Math.round((effShift / op.sam) * allocCap * effFactor);
         op.target_per_hr = op.target_per_hr_override !== null && op.target_per_hr_override !== undefined ? op.target_per_hr_override : op.calc_target_per_hr;
         op.target_per_day = op.target_per_day_override !== null && op.target_per_day_override !== undefined ? op.target_per_day_override : op.calc_target_per_day;
+        const opCycleKey = String(op.operation_id || '').trim().toUpperCase();
         let stationCycle = allocCap > 0 ? ((op.sam / allocCap) / effFactor) : 0;
-        if (!op.is_shared_decoupled && op.workstation_id && wsGroups[op.workstation_id] && wsGroups[op.workstation_id].count > 1 && wsGroups[op.workstation_id].ws > 0) {
+        if (!op.is_shared_decoupled && opCycleKey && opSubRowCount[opCycleKey] > 1 && opCombinedEffCap[opCycleKey] > 0) {
+          stationCycle = op.sam / opCombinedEffCap[opCycleKey];
+        } else if (!op.is_shared_decoupled && op.workstation_id && wsGroups[op.workstation_id] && wsGroups[op.workstation_id].count > 1 && wsGroups[op.workstation_id].ws > 0) {
           stationCycle = (wsGroups[op.workstation_id].sam / wsGroups[op.workstation_id].ws) / effFactor;
         }
         op.cycle_time_per_ws = round2(stationCycle);
