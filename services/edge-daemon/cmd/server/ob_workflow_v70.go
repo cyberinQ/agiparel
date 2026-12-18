@@ -1510,7 +1510,9 @@ func validateOBResourcesTxV71(ctx context.Context, tx *sql.Tx, tenant, factoryID
 			if err := tx.QueryRowContext(ctx, `
 				SELECT active, UPPER(COALESCE(status, 'ACTIVE'))
 				FROM public.workers
-				WHERE tenant_id=$1 AND UPPER(id)=$2`, tenant, optrID).Scan(&active, &st); err == nil {
+				WHERE tenant_id=$1 AND UPPER(id)=$2`, tenant, optrID).Scan(&active, &st); err != nil && err != sql.ErrNoRows {
+				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_val_ob_res_v71`)
+			} else if err == nil {
 				if !active || st != "ACTIVE" {
 					_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
 					return fmt.Errorf("ERR_RESOURCE_INACTIVE: operator %s is %s (active=%v) and cannot be assigned", optrID, st, active)
@@ -1528,7 +1530,9 @@ func validateOBResourcesTxV71(ctx context.Context, tx *sql.Tx, tenant, factoryID
 			if err := tx.QueryRowContext(ctx, `
 				SELECT active, UPPER(COALESCE(status, 'WORKING')), COALESCE(machine_type, '')
 				FROM public.machine_roster
-				WHERE tenant_id=$1 AND UPPER(id)=$2`, tenant, mcID).Scan(&active, &st, &mcType); err == nil {
+				WHERE tenant_id=$1 AND UPPER(id)=$2`, tenant, mcID).Scan(&active, &st, &mcType); err != nil && err != sql.ErrNoRows {
+				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_val_ob_res_v71`)
+			} else if err == nil {
 				if !active || (st != "WORKING" && st != "ACTIVE" && st != "OPERATIONAL") {
 					_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
 					return fmt.Errorf("ERR_MACHINE_UNAVAILABLE: machine %s is %s (active=%v) and cannot be assigned", mcID, st, active)
@@ -1563,7 +1567,9 @@ func validateOBResourcesTxV71(ctx context.Context, tx *sql.Tx, tenant, factoryID
 			if err := tx.QueryRowContext(ctx, `
 				SELECT UPPER(COALESCE(status, 'IN_SERVICE'))
 				FROM public.rfid_readers_v67
-				WHERE tenant_id=$1 AND UPPER(reader_id)=$2`, tenant, rdrID).Scan(&st); err == nil {
+				WHERE tenant_id=$1 AND UPPER(reader_id)=$2`, tenant, rdrID).Scan(&st); err != nil && err != sql.ErrNoRows {
+				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_val_ob_res_v71`)
+			} else if err == nil {
 				if st != "IN_SERVICE" {
 					_, _ = tx.ExecContext(ctx, "RELEASE SAVEPOINT sp_val_ob_res_v71")
 					return fmt.Errorf("ERR_READER_OUT_OF_SERVICE: reader %s is %s and cannot be assigned", rdrID, st)
