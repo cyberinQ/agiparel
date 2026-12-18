@@ -1681,7 +1681,33 @@
         secTr.className = 'ob-sec-row';
         const secTd = document.createElement('td');
         secTd.colSpan = 15;
-        secTd.innerHTML = `<div class="ob-sec-flex"><span>${escHtml(secName)}</span><span class="ob-sec-sub">${sr ? `${sr.op_count} ops · SAM ${sr.total_sam.toFixed(2)} · W/S ${sr.total_ws.toFixed(2)}` : ''}</span></div>`;
+        secTd.innerHTML = `<div class="ob-sec-flex"><span>${escHtml(secName)}</span><span style="display:inline-flex;align-items:center;gap:10px;"><span class="ob-sec-sub">${sr ? `${sr.op_count} ops · SAM ${sr.total_sam.toFixed(2)} · W/S ${sr.total_ws.toFixed(2)}` : ''}</span>${locked ? '' : '<button type="button" class="ob-mini-btn no-print ob-sec-add-op-btn" style="padding:2px 8px;font-size:11px;font-weight:700;">+ Add Op</button>'}</span></div>`;
+        const secAddBtn = secTd.querySelector('.ob-sec-add-op-btn');
+        if (secAddBtn) {
+          secAddBtn.addEventListener('click', () => {
+            const n = state.doc.operations.length + 1;
+            const newIdx = state.doc.operations.length;
+            state.doc.operations.push({
+              section: secName,
+              operation_id: `OP-${String(n).padStart(3, '0')}`,
+              description: 'New Operation',
+              operator_eff_pct: 100,
+              machine_eff_pct: 100,
+              machine_type: secName === 'Quality & Pressing' ? 'CHECKER' : 'SNLS',
+              sam: 0.50,
+              desired_sam: 0.50,
+              planning_sam: 0.50,
+              no_of_ws: 1,
+              operator_alloc: 1,
+              reader_id: '',
+              track_bundle_alone: secName !== 'Assembly' && secName !== 'Quality & Pressing',
+              track_validate: secName === 'Quality & Pressing'
+            });
+            markDirty();
+            renderSheet();
+            openQuickAddMasterOpModal(newIdx);
+          });
+        }
         secTr.appendChild(secTd);
         tbody.appendChild(secTr);
 
@@ -1736,105 +1762,14 @@
           slTd.textContent = String(op.sl_no);
           tr.appendChild(slTd);
 
-          // 2. Operation ID (dropdown of AVAILABLE master operations + Add New Operation)
+          // 2. Operation ID (fixed to this row's operation; no inline dropdown)
           const opCodeCell = document.createElement('td');
           opCodeCell.className = 'col-opid ob-bold';
-          if (locked) {
-            opCodeCell.textContent = op.operation_id || '';
-          } else {
-            const codeSel = document.createElement('select');
-            codeSel.className = 'ob-select-cell';
-            codeSel.title = 'Available operations only — auto-populates Description & fixed SAM; or add a new operation saved to PostgreSQL';
-            const curCode = String(op.operation_id || '').trim();
-            const selPtype = String(document.getElementById('v70-ptype-sel')?.value || '').trim().toUpperCase();
-            const availLibOps = (state.masterOperations || []).filter((lib) => {
-              if (!isOperationAvailable(lib, curCode, usedOpIDs)) return false;
-              if (!selPtype || (curCode && String(lib.op_code || '').toUpperCase() === curCode.toUpperCase())) return true;
-              const codeU = String(lib.op_code || '').toUpperCase();
-              const gtypes = Array.isArray(lib.garment_types) ? lib.garment_types.map((g) => String(g).toUpperCase()) : [];
-              if (gtypes.length > 0 && !gtypes.includes('ALL')) {
-                if (gtypes.some((g) => selPtype.includes(g) || g.includes(selPtype))) return true;
-                return false;
-              }
-              // Prefix guard when garment_types not set: hide shirt/knit/outerwear ops on trouser/denim bulletins
-              if (selPtype.includes('TROUSER') || selPtype.includes('DENIM') || selPtype.includes('PANT')) {
-                if (codeU.startsWith('SH-') || codeU.startsWith('KN-') || codeU.startsWith('OW-') || codeU === 'PR-FUSE-SH') return false;
-              } else if (selPtype.includes('SHIRT')) {
-                if (codeU.startsWith('KN-') || codeU.startsWith('OW-') || codeU.startsWith('WB-')) return false;
-              } else if (selPtype.includes('KNIT')) {
-                if (codeU.startsWith('SH-') || codeU.startsWith('OW-') || codeU.startsWith('WB-')) return false;
-              }
-              return true;
-            });
-            let curCodeIncluded = false;
-            for (const lib of availLibOps) {
-              const o = document.createElement('option');
-              o.value = lib.op_code;
-              const des = Number(lib.desired_sam || lib.base_sam) || 0;
-              const best = Number(lib.best_sam_achieved) || 0;
-              const avg = Number(lib.average_sam) || 0;
-              const plan = best > 0 ? best : des;
-              o.textContent = `${lib.op_code} · ${lib.op_name}`;
-              if (curCode && lib.op_code.toUpperCase() === curCode.toUpperCase()) {
-                o.selected = true;
-                curCodeIncluded = true;
-              }
-              codeSel.appendChild(o);
-            }
-            if (!curCodeIncluded && curCode) {
-              const o = document.createElement('option');
-              o.value = curCode;
-              o.textContent = curCode;
-              o.selected = true;
-              codeSel.appendChild(o);
-            }
-            const addLibOpt = document.createElement('option');
-            addLibOpt.value = '__ADD_OP_LIB__';
-            addLibOpt.textContent = '+ Add New Operation (DB)…';
-            codeSel.appendChild(addLibOpt);
-
-            codeSel.addEventListener('change', () => {
-              if (codeSel.value === '__ADD_OP_LIB__') {
-                codeSel.value = op.operation_id || '';
-                openQuickAddMasterOpModal(gIdx);
-                return;
-              }
-              const val = codeSel.value.trim();
-              const lib = (state.masterOperations || []).find((x) => String(x.op_code || '').toUpperCase() === val.toUpperCase());
-              state.doc.operations[gIdx].operation_id = val;
-              if (lib) {
-                state.doc.operations[gIdx].description = lib.op_name;
-                const des = Number(lib.desired_sam || lib.base_sam) || 0;
-                const best = Number(lib.best_sam_achieved) || 0;
-                const avg = Number(lib.average_sam) || 0;
-                const plan = best > 0 ? best : des;
-                if (des > 0) state.doc.operations[gIdx].desired_sam = des;
-                if (best > 0) state.doc.operations[gIdx].best_sam_achieved = best;
-                if (avg > 0) state.doc.operations[gIdx].average_sam = avg;
-                if (plan > 0) {
-                  state.doc.operations[gIdx].planning_sam = plan;
-                  state.doc.operations[gIdx].sam = plan;
-                }
-                if (!state.doc.operations[gIdx].machine_id && lib.machine_type) {
-                  state.doc.operations[gIdx].machine_type = normalizeIEMachineType(lib.machine_type);
-                }
-                if (lib.rfid_role === 'QC_GATE' || lib.machine_type === 'CHECKER') {
-                  state.doc.operations[gIdx].track_validate = true;
-                }
-              }
-              if (state.doc.operations[gIdx].operator_id) {
-                state.doc.operations[gIdx].operator_eff_pct = lookupOperatorEff(
-                  state.doc.operations[gIdx].operator_id,
-                  val,
-                  state.doc.operations[gIdx].description
-                );
-              }
-              markDirty();
-              renderSheet();
-            });
-            opCodeCell.appendChild(codeSel);
-            addPrintSpan(opCodeCell, op.operation_id || '');
-          }
+          const codeSpan = document.createElement('span');
+          codeSpan.style.cssText = 'font-family:ui-monospace,Menlo,monospace;font-size:12px;font-weight:700;color:#0f172a;';
+          codeSpan.textContent = String(op.operation_id || '').trim() || '—';
+          opCodeCell.appendChild(codeSpan);
+          addPrintSpan(opCodeCell, op.operation_id || '');
           tr.appendChild(opCodeCell);
 
           // 3. Operation Description (auto-populated & wrapped for full visibility + background target/need hint)
@@ -1986,7 +1921,7 @@
           samTd.appendChild(subDiv);
           tr.appendChild(samTd);
 
-          // 5. Operator ID (click opens Operator Allocation Worksheet showing AVAILABLE-ONLY operators & multi-pick target reconciliation)
+          // 5. Operator ID (click opens Operator Allocation Worksheet showing SKILLED & AVAILABLE-ONLY operators)
           const opIdCell = document.createElement('td');
           opIdCell.className = 'col-rfid';
           if (locked) {
@@ -2000,14 +1935,61 @@
             pickBtn.textContent = op.operator_id
               ? `${op.operator_id}${fmOp ? ' · ' + fmOp.name.split(' ')[0] : ''} (${effShow}%)`
               : 'Pick Operator(s)…';
-            pickBtn.title = 'Open Operator Allocation Worksheet (available-only operators, multi-select to meet target)';
+            pickBtn.title = 'Open Operator Allocation Worksheet (skilled & available-only operators, multi-select to meet target)';
             pickBtn.addEventListener('click', () => openOperatorAllocModal(gIdx));
             opIdCell.appendChild(pickBtn);
             addPrintSpan(opIdCell, op.operator_id || '');
           }
           tr.appendChild(opIdCell);
 
-          // 6. Workstation ID (click opens Machine/Workstation Allocation Worksheet showing AVAILABLE-ONLY machines, 1:1 or Shared)
+          // 6. Operator Allocation (placed next to Operator ID: overtime >100% or idle <100% available for other ops)
+          const allocTd = document.createElement('td');
+          allocTd.className = 'ob-num';
+          const opAllocVal = Number(op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws) || 1;
+          const allocPct = Math.round(opAllocVal * 100);
+          const idlePct = Math.max(0, 100 - allocPct);
+          if (locked) {
+            allocTd.textContent = `${allocPct}%`;
+          } else {
+            const inp = document.createElement('input');
+            inp.type = 'number'; inp.min = '5'; inp.max = '200'; inp.step = '5';
+            inp.value = String(allocPct);
+            inp.style.width = '56px';
+            inp.title = 'Operator allocation % (>100% overtime; <100% releases idle capacity to other operations)';
+            inp.addEventListener('change', () => {
+              const pct = Math.min(200, Math.max(5, Number(inp.value) || 100));
+              state.doc.operations[gIdx].operator_alloc = round2(pct / 100);
+              markDirty();
+              renderSheet();
+            });
+            allocTd.appendChild(inp);
+            addPrintSpan(allocTd, `${allocPct}%`);
+          }
+          if (allocPct > 100) {
+            const ov = document.createElement('span');
+            ov.className = 'ob-alloc-sub ob-alloc-over';
+            ov.textContent = `+${allocPct - 100}% OT`;
+            allocTd.appendChild(ov);
+          } else if (op._overage_pcs > 0) {
+            const ov = document.createElement('span');
+            ov.className = 'ob-alloc-sub ob-alloc-over';
+            ov.textContent = `+${op._overage_pcs} pcs over`;
+            allocTd.appendChild(ov);
+          } else if (idlePct > 0) {
+            const idl = document.createElement('span');
+            idl.className = 'ob-alloc-sub ob-alloc-idle';
+            idl.textContent = `${idlePct}% idle avail.`;
+            allocTd.appendChild(idl);
+          }
+          if (op.target_per_day > 0) {
+            const tg = document.createElement('span');
+            tg.className = 'ob-calc-sub';
+            tg.textContent = `${op.target_per_day} pcs/d`;
+            allocTd.appendChild(tg);
+          }
+          tr.appendChild(allocTd);
+
+          // 7. Workstation ID (click opens Machine/Workstation Allocation Worksheet showing AVAILABLE-ONLY machines, 1:1 or Shared)
           const wsIdCell = document.createElement('td');
           wsIdCell.className = 'col-rfid';
           if (locked) {
@@ -2031,7 +2013,7 @@
           }
           tr.appendChild(wsIdCell);
 
-          // 7. Workstation Description (auto-populated from selected Workstation ID)
+          // 8. Workstation Description (auto-populated from selected Workstation ID)
           const wsDescTd = document.createElement('td');
           wsDescTd.className = 'col-mc';
           const linkedMc = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
@@ -2048,12 +2030,18 @@
           }
           tr.appendChild(wsDescTd);
 
-          // 8. Reader ID (per operator — dynamic IN_SERVICE RFID reader dropdown)
+          // 9. Reader ID (conflict-free IN_SERVICE RFID reader dropdown — excludes readers assigned to other rows)
           const rdrTd = document.createElement('td');
           rdrTd.className = 'col-rfid';
           const curRdr = String(op.reader_id || '').trim().toUpperCase();
           const curRdrObj = (state.rfidReaders || []).find((r) => r.reader_id === curRdr);
           const isRdrOOS = Boolean(curRdrObj && curRdrObj.status !== 'IN_SERVICE');
+          const usedReadersOtherRows = new Set();
+          (state.doc.operations || []).forEach((otherOp, idx) => {
+            if (idx === gIdx) return;
+            const rk = String(otherOp.reader_id || '').trim().toUpperCase();
+            if (rk) usedReadersOtherRows.add(rk);
+          });
           if (locked) {
             rdrTd.textContent = op.reader_id || '';
           } else {
@@ -2064,18 +2052,20 @@
             rSel.title = !hasOpForReader
               ? 'Assign an operator first (PRD p. 7: one free reader per assigned operator)'
               : (isRdrOOS
-                ? `Reader ${curRdr} is ${curRdrObj.status} — pick an IN_SERVICE reader`
-                : 'Dynamic IN_SERVICE RFID readers per operator');
+                ? `Reader ${curRdr} is ${curRdrObj.status} — pick a free IN_SERVICE reader`
+                : 'Conflict-free IN_SERVICE RFID readers (readers used on other ops are hidden)');
             const blankR = document.createElement('option');
             blankR.value = '';
             blankR.textContent = hasOpForReader ? 'Pick Free Reader…' : 'Assign operator first…';
             rSel.appendChild(blankR);
             let rIncluded = !curRdr;
             for (const rr of inServiceReaders) {
+              const rCode = String(rr.reader_id || '').trim().toUpperCase();
+              if (rCode !== curRdr && usedReadersOtherRows.has(rCode)) continue;
               const o = document.createElement('option');
               o.value = rr.reader_id;
               o.textContent = `${rr.reader_id} (${rr.reader_type})`;
-              if (rr.reader_id === curRdr) { o.selected = true; rIncluded = true; }
+              if (rCode === curRdr) { o.selected = true; rIncluded = true; }
               rSel.appendChild(o);
             }
             if (!rIncluded && curRdr && (!isRdrOOS || locked)) {
@@ -2102,48 +2092,6 @@
             rdrTd.appendChild(mcBadge);
           }
           tr.appendChild(rdrTd);
-
-          // 9. Operator Allocation (100% or +/- overage & idle capacity available for next ops)
-          const allocTd = document.createElement('td');
-          allocTd.className = 'ob-num';
-          const opAllocVal = Number(op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws) || 1;
-          const allocPct = Math.round(opAllocVal * 100);
-          const idlePct = Math.max(0, 100 - allocPct);
-          if (locked) {
-            allocTd.textContent = `${allocPct}%`;
-          } else {
-            const inp = document.createElement('input');
-            inp.type = 'number'; inp.min = '5'; inp.max = '200'; inp.step = '5';
-            inp.value = String(allocPct);
-            inp.style.width = '56px';
-            inp.title = 'Operator allocation % (e.g. 100%, 50%); idle % becomes available for next operations';
-            inp.addEventListener('change', () => {
-              const pct = Math.min(200, Math.max(5, Number(inp.value) || 100));
-              state.doc.operations[gIdx].operator_alloc = round2(pct / 100);
-              markDirty();
-              renderSheet();
-            });
-            allocTd.appendChild(inp);
-            addPrintSpan(allocTd, `${allocPct}%`);
-          }
-          if (op._overage_pcs > 0) {
-            const ov = document.createElement('span');
-            ov.className = 'ob-alloc-sub ob-alloc-over';
-            ov.textContent = `+${op._overage_pcs} pcs over`;
-            allocTd.appendChild(ov);
-          } else if (idlePct > 0) {
-            const idl = document.createElement('span');
-            idl.className = 'ob-alloc-sub ob-alloc-idle';
-            idl.textContent = `${idlePct}% idle avail.`;
-            allocTd.appendChild(idl);
-          }
-          if (op.target_per_day > 0) {
-            const tg = document.createElement('span');
-            tg.className = 'ob-calc-sub';
-            tg.textContent = `${op.target_per_day} pcs/d`;
-            allocTd.appendChild(tg);
-          }
-          tr.appendChild(allocTd);
 
           // 10–14. 4 RFID Checkboxes + Validate Checkbox
           for (const field of ['track_bundle_alone', 'track_bundle_with_bundle', 'track_bundle_to_single', 'track_single_pc', 'track_validate']) {
@@ -3223,7 +3171,30 @@
       allocatedByOp[k] = (allocatedByOp[k] || 0) + (Number(o.operator_alloc || o.no_of_ws) || 0);
     });
 
+    const opCodeL = String(op.operation_id || '').trim().toLowerCase();
+    const opDescL = String(op.description || '').trim().toLowerCase();
+    const opMcL = String(op.machine_type || '').trim().toLowerCase();
+    const isSkilledForOp = (fm) => {
+      const code = String(fm.employee_code || fm.id || '').trim();
+      if (op.operator_id && code.toUpperCase() === String(op.operator_id).trim().toUpperCase()) return true;
+      const caps = Array.isArray(fm.capabilities) ? fm.capabilities : [];
+      if (caps.some((c) => {
+        const cId = String(c.operation_id || '').trim().toLowerCase();
+        const cName = String(c.operation_name || '').trim().toLowerCase();
+        const cMc = String(c.machine_type || '').trim().toLowerCase();
+        return (opCodeL && cId && cId === opCodeL)
+          || (opDescL && cName && (cName === opDescL || cName.includes(opDescL) || opDescL.includes(cName)))
+          || (opMcL && cMc && cMc === opMcL);
+      })) return true;
+      const prim = String(fm.primary_skill || '').trim().toLowerCase();
+      const sec = String(fm.secondary_skill || '').trim().toLowerCase();
+      if (opMcL && (prim === opMcL || sec === opMcL)) return true;
+      if (opDescL && ((prim && opDescL.includes(prim)) || (sec && opDescL.includes(sec)))) return true;
+      return false;
+    };
+
     const avail = (state.factoryOperators || []).filter((fm) => {
+      if (!isSkilledForOp(fm)) return false;
       const cap = computeRemainingOperatorCap(fm, allocatedByOp, op.operator_id);
       if (cap <= 0.04) return false;
       if (!q) return true;
@@ -3310,8 +3281,11 @@
     const allocatedByMc = {};
     state.doc.operations.forEach((o, i) => {
       if (i === allocTargetIdx || o.is_shared_decoupled) return;
-      const k = String(o.machine_id || o.workstation_id || '').trim().toUpperCase();
-      if (k) allocatedByMc[k] = (allocatedByMc[k] || 0) + (Number(o.no_of_ws) || 0);
+      const wsAmt = Number(o.no_of_ws) || 1;
+      const k1 = String(o.machine_id || '').trim().toUpperCase();
+      const k2 = String(o.workstation_id || '').trim().toUpperCase();
+      if (k1) allocatedByMc[k1] = (allocatedByMc[k1] || 0) + wsAmt;
+      if (k2 && k2 !== k1) allocatedByMc[k2] = (allocatedByMc[k2] || 0) + wsAmt;
     });
 
     const avail = (state.factoryMachines || []).filter((fm) => {
