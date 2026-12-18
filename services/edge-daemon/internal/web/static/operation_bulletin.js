@@ -361,8 +361,12 @@
     let ungroupedWS = 0;
     for (const op of cleaned) {
       if (op.workstation_id) {
-        if (!wsGroups[op.workstation_id]) wsGroups[op.workstation_id] = { sam: 0, ws: 0, count: 0 };
-        wsGroups[op.workstation_id].sam += op.sam;
+        if (!wsGroups[op.workstation_id]) wsGroups[op.workstation_id] = { sam: 0, ws: 0, count: 0, seenOps: new Set() };
+        const opKeyW = String(op.operation_id || '').trim().toUpperCase();
+        if (!opKeyW || !wsGroups[op.workstation_id].seenOps.has(opKeyW)) {
+          wsGroups[op.workstation_id].sam += op.sam;
+          if (opKeyW) wsGroups[op.workstation_id].seenOps.add(opKeyW);
+        }
         wsGroups[op.workstation_id].ws += op.no_of_ws;
         wsGroups[op.workstation_id].count += 1;
       } else {
@@ -2049,7 +2053,7 @@
               cov.style.color = '#b91c1c';
               cov.textContent = `${coveredDay.toLocaleString()} / ${plannedDayLocal.toLocaleString()} pcs/d · Short ${shortBy.toLocaleString()}`;
             }
-            if (mcMasterLocal) {
+            if (mcMasterLocal && (!op.workstation_id || String(op.workstation_id).toUpperCase() === String(mcMasterLocal.id || '').toUpperCase() || String(op.workstation_id).toUpperCase() === String(mcMasterLocal.station_id || '').toUpperCase())) {
               const actualMcType = normalizeIEMachineType(mcMasterLocal.machine_type || mcMasterLocal.canonical_class || '');
               if (actualMcType && reqTypeLocal && actualMcType !== reqTypeLocal) {
                 const mcLabel = mcMasterLocal.station_id || mcMasterLocal.id || op.machine_id || op.workstation_id;
