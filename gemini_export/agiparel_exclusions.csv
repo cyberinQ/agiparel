@@ -1,0 +1,39 @@
+path,reason
+.agiparel-sop2-backup/20261112-044239/compose/docker-compose.dev.yml,historical backup
+.agiparel-sop2-backup/20261112-044239/services/edge-daemon/cmd/server/cutting_lay_drafts.go,historical backup
+.agiparel-sop2-backup/20261112-044239/services/edge-daemon/cmd/server/main.go,historical backup
+.agiparel-sop2-backup/20261112-044239/services/edge-daemon/internal/web/assets.go,historical backup
+.agiparel-sop2-backup/20261112-044239/services/edge-daemon/internal/web/static/cutting_view.html,historical backup
+compose/env/dev.env,outside source/configuration file selection
+data/01_machine_roster_apex.csv,outside source/configuration file selection
+data/02_workforce_skills_matrix.csv,outside source/configuration file selection
+data/03_operation_bulletin_rates.csv,outside source/configuration file selection
+data/04_raw_material_catalog.csv,outside source/configuration file selection
+docs/history/v34_v41_release_notes.tar.gz,binary or generated asset
+examples/factory-onboarding/01_machine_register.csv,outside source/configuration file selection
+examples/factory-onboarding/02_skills.csv,outside source/configuration file selection
+examples/factory-onboarding/03_opening_stock.csv,outside source/configuration file selection
+examples/factory-onboarding/04_factory_rates.csv,outside source/configuration file selection
+examples/factory-onboarding/06_conflicting_machine_register_A.csv,outside source/configuration file selection
+examples/factory-onboarding/07_conflicting_machine_register_B.csv,outside source/configuration file selection
+scripts/data/01_machine_roster_apex.csv,outside source/configuration file selection
+scripts/data/02_workforce_skills_matrix.csv,outside source/configuration file selection
+scripts/data/03_operation_bulletin_rates.csv,outside source/configuration file selection
+scripts/data/04_raw_material_catalog.csv,outside source/configuration file selection
+scripts/fixtures/v41_legacy_migrations.tar.gz,binary or generated asset
+services/edge-daemon/internal/web/static/agiparel_buyer_po_template.xlsx,outside source/configuration file selection
+services/edge-daemon/internal/web/static/agiparel_issue_allocations_template.xlsx,outside source/configuration file selection
+services/edge-daemon/internal/web/static/agiparel_marker_positions_template.xlsx,outside source/configuration file selection
+services/edge-daemon/internal/web/static/agiparel_material_rates_template.xlsx,outside source/configuration file selection
+services/edge-daemon/internal/web/static/agiparel_pattern_parts_template.xlsx,outside source/configuration file selection
+services/edge-daemon/internal/web/static/agiparel_stock_check_template.xlsx,outside source/configuration file selection
+services/edge-daemon/internal/web/static/agiparel_style_bom_template.xlsx,outside source/configuration file selection
+start-agie.command,outside source/configuration file selection
+templates/factory_onboarding_template.csv,outside source/configuration file selection
+tests/fixtures/intake/01_Operation_Bulletin_KK524867.xlsx,outside source/configuration file selection
+tests/fixtures/intake/02_Buyer_Purchase_Order_MK6574J9.csv,outside source/configuration file selection
+tests/fixtures/intake/03_Line14_Machine_Roster_Layout.xlsx,outside source/configuration file selection
+tests/fixtures/intake/04_Worker_Skill_Attendance_Register.csv,outside source/configuration file selection
+tests/fixtures/intake/05_Fabric_Store_GRN_Inspection.xlsx,outside source/configuration file selection
+tests/fixtures/intake/06_Buyer_Packing_Bulletin_Shipping_Spec.csv,outside source/configuration file selection
+tests/fixtures/intake/agiparel SAMPLE DATA .xlsx,outside source/configuration file selection
