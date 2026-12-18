@@ -15,6 +15,22 @@
     'Finishing & Packing'
   ];
 
+  function normalizeSectionName(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return 'Assembly';
+    const low = t.toLowerCase();
+    if (low.includes('prep') || low.includes('fus')) return 'Prep & Fusing';
+    if (low.includes('back')) return 'Back Section';
+    if (low.includes('front')) return 'Front Section';
+    if (low.includes('collar') || low.includes('cuff')) return 'Collar & Cuff';
+    if (low.includes('sleeve')) return 'Sleeve Section';
+    if (low.includes('waist')) return 'Waist Band Section';
+    if (low.includes('assem')) return 'Assembly';
+    if (low.includes('qual') || low.includes('press')) return 'Quality & Pressing';
+    if (low.includes('finish') || low.includes('pack')) return 'Finishing & Packing';
+    return t;
+  }
+
   function sectionStageRank(section) {
     const low = String(section || '').trim().toLowerCase();
     if (/prep|fus|cut|interlin/.test(low)) return 10;
