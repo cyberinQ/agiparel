@@ -820,6 +820,10 @@ func (s *EdgeServer) handleSOP2BundleIssues(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	if in.Action == "DISPUTE" && strings.TrimSpace(in.Reason) == "" {
+		docJSON(w, 400, map[string]string{"error": "DISPUTE_REASON_REQUIRED"})
+		return
+	}
 	kind := map[string]string{"ISSUE": "ISSUED", "DISPUTE": "DISPUTED", "RECTIFY": "RECTIFIED"}[in.Action]
 	if kind == "" {
 		docJSON(w, 400, map[string]string{"error": "INVALID_BUNDLE_ISSUE_ACTION"})

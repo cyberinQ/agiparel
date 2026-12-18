@@ -1571,6 +1571,10 @@ func (s *EdgeServer) handlePlanningEmail(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *EdgeServer) handleCuttingOptimizeGeometry(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(os.Getenv("ENV"), "production") || strings.EqualFold(os.Getenv("AGIPAREL_ENV"), "production") {
+		http.Error(w, "Synthetic 2D geometry optimizer is disabled in production", http.StatusForbidden)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return

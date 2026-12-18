@@ -369,3 +369,24 @@ func EvaluateChange(c ChangeControl) (bool, []string, error) {
 	sort.Strings(missing)
 	return len(missing) == 0, missing, nil
 }
+
+// ValidateBundleSplit enforces SOP-2 §7.1: splits plies within [minBundle, maxBundle]
+// and guarantees no trailing bundle falls below minBundle (splits last two equally).
+func ValidateBundleSplit(plies, minBundle, maxBundle int) ([]int, error) {
+	if plies <= 0 || minBundle <= 0 || maxBundle < minBundle {
+		return nil, errors.New("BUNDLE_BOUNDS_INVALID")
+	}
+	if plies < minBundle {
+		return nil, errors.New("PLIES_BELOW_MIN_BUNDLE")
+	}
+	parts, err := SplitPliesSOP2(plies, minBundle, maxBundle)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
+		if p < minBundle || p > maxBundle {
+			return nil, errors.New("BUNDLE_SPLIT_OUT_OF_BOUNDS")
+		}
+	}
+	return parts, nil
+}
