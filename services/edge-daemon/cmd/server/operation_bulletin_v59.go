@@ -1259,10 +1259,12 @@ func enrichOBBalanceMetricsV71(
 		op.OperationOrder = order
 
 		decay := 1.0
-		if order == 2 {
-			decay = secondOpPct / 100.0
-		} else if order >= 3 {
-			decay = thirdOpPct / 100.0
+		if op.OperatorAlloc <= 1.0 {
+			if order == 2 {
+				decay = secondOpPct / 100.0
+			} else if order >= 3 {
+				decay = thirdOpPct / 100.0
+			}
 		}
 
 		eff := op.OperatorEffPct

@@ -1533,7 +1533,11 @@
     $('kpi-peak-mc').textContent = summary.achievable_pcs_per_mc !== summary.peak_pcs_per_mc
       ? `${summary.achievable_pcs_per_mc.toLocaleString()} (Peak ${summary.peak_pcs_per_mc.toLocaleString()})`
       : summary.peak_pcs_per_mc.toLocaleString();
-    $('kpi-operators').textContent = String(summary.no_of_operators);
+    const distinctOps = new Set((state.doc.operations || [])
+      .filter((o) => String(o.operator_id || '').trim() && !isManual(o.machine_type))
+      .map((o) => String(o.operator_id || '').trim().toUpperCase())).size;
+    const displayOps = distinctOps > 0 ? distinctOps : summary.no_of_operators;
+    $('kpi-operators').textContent = String(displayOps);
     $('kpi-helpers').textContent = String(summary.no_of_helpers);
     $('kpi-press').textContent = String(summary.no_of_press_men);
     $('kpi-checkers').textContent = String(summary.no_of_checkers);
@@ -2006,7 +2010,7 @@
           descDiv.style.cssText = 'white-space:pre-wrap;word-break:break-word;line-height:1.35;font-weight:600;';
           descDiv.textContent = op.description || op.operation_id || 'Operation';
           descTd.appendChild(descDiv);
-          const mcMasterLocal = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
+          const mcMasterLocal = lookupMachineMaster(op.workstation_id) || lookupMachineMaster(op.machine_id);
           const reqTypeLocal = normalizeIEMachineType(op.machine_type || '');
           const isCheckerLocal = reqTypeLocal === 'CHECKER' || Number(op.sam) === 0;
           if (op._sub_total > 1) {
