@@ -243,6 +243,7 @@
     let totalSAM = 0, machineSAM = 0, manualSAM = 0;
     let machineWS = 0, helperWS = 0, pressWS = 0, checkerWS = 0, totalWS = 0;
 
+    const seenSAMOp = new Set();
     const cleaned = staged.map(({ raw, sec }, idx) => {
       secCounts[sec] = (secCounts[sec] || 0) + 1;
       const mt = normalizeIEMachineType(raw.machine_type || raw.machine_class || 'SNLS');
@@ -259,12 +260,16 @@
       const grade = ['A', 'B', 'C'].includes(String(raw.skill_grade || '').toUpperCase())
         ? String(raw.skill_grade).toUpperCase()
         : 'B';
-      if (!isShared) totalSAM += sam;
+      const opIDNorm = String(raw.operation_id || `OP-${String(idx + 1).padStart(3, '0')}`).trim();
+      const opSAMKey = opIDNorm.toUpperCase();
+      const countOpSAM = !isShared && (!opSAMKey || !seenSAMOp.has(opSAMKey));
+      if (countOpSAM && opSAMKey) seenSAMOp.add(opSAMKey);
+      if (countOpSAM) totalSAM += sam;
       totalWS += ws;
-      if (mt === 'HELPER') { if (!isShared) { manualSAM += sam; helperWS += ws; } }
-      else if (mt === 'I-TABLE') { if (!isShared) { manualSAM += sam; pressWS += ws; } }
-      else if (mt === 'CHECKER') { if (!isShared) { manualSAM += sam; checkerWS += ws; } }
-      else { if (!isShared) { machineSAM += sam; machineWS += ws; } }
+      if (mt === 'HELPER') { if (countOpSAM) manualSAM += sam; if (!isShared) helperWS += ws; }
+      else if (mt === 'I-TABLE') { if (countOpSAM) manualSAM += sam; if (!isShared) pressWS += ws; }
+      else if (mt === 'CHECKER') { if (countOpSAM) manualSAM += sam; if (!isShared) checkerWS += ws; }
+      else { if (countOpSAM) machineSAM += sam; if (!isShared) machineWS += ws; }
       const thrOv = raw.target_per_hr_override !== undefined && raw.target_per_hr_override !== null && raw.target_per_hr_override !== '' ? Math.max(0, Math.round(Number(raw.target_per_hr_override))) : null;
       const tdayOv = raw.target_per_day_override !== undefined && raw.target_per_day_override !== null && raw.target_per_day_override !== '' ? Math.max(0, Math.round(Number(raw.target_per_day_override))) : null;
       const manDur = raw.manual_duration_hrs !== undefined && raw.manual_duration_hrs !== null && raw.manual_duration_hrs !== '' && Number(raw.manual_duration_hrs) > 0 ? round1(Number(raw.manual_duration_hrs)) : null;
@@ -343,6 +348,7 @@
     const machSAM = {};
     const extraMach = new Set();
     const secOrder = [];
+    const seenSummarySAMOp = new Set();
     const secMap = {};
 
     cleaned.forEach((op, idx) => {
@@ -395,8 +401,14 @@
         op.occupied_days = 0;
       }
 
+      const opSumKey = String(op.operation_id || '').trim().toUpperCase();
+      const countSummarySAM = !op.is_shared_decoupled && (!opSumKey || !seenSummarySAMOp.has(opSumKey));
+      if (countSummarySAM && opSumKey) seenSummarySAMOp.add(opSumKey);
+
       machWS[op.machine_type] = (machWS[op.machine_type] || 0) + op.no_of_ws;
-      machSAM[op.machine_type] = (machSAM[op.machine_type] || 0) + op.sam;
+      if (countSummarySAM) {
+        machSAM[op.machine_type] = (machSAM[op.machine_type] || 0) + op.sam;
+      }
       if (!isManual(op.machine_type) && !STANDARD_MACHINES.includes(op.machine_type)) {
         extraMach.add(op.machine_type);
       }
@@ -406,11 +418,13 @@
         secOrder.push(op.section);
       }
       const sr = secMap[op.section];
-      sr.op_count += 1;
-      sr.total_sam += op.sam;
+      if (countSummarySAM) {
+        sr.op_count += 1;
+        sr.total_sam += op.sam;
+        if (isManual(op.machine_type)) sr.manual_sam += op.sam;
+        else sr.machine_sam += op.sam;
+      }
       sr.total_ws += op.no_of_ws;
-      if (isManual(op.machine_type)) sr.manual_sam += op.sam;
-      else sr.machine_sam += op.sam;
     });
 
     let bnOp = '', bnDesc = '';
@@ -1961,7 +1975,7 @@
             const fmOp = op.operator_id ? lookupOperatorMaster(op.operator_id) : null;
             const effShow = Math.round(op.operator_eff_pct || 100);
             pickBtn.textContent = op.operator_id
-              ? `${op.operator_id}${fmOp ? ' · ' + fmOp.name.split(' ')[0] : ''} (${effShow}%)`
+              ? `${op.operator_id}${fmOp ? ' · ' + fmOp.name.split(' ')[0] : ''} · Eff ${effShow}%`
               : 'Pick Operator(s)…';
             pickBtn.title = 'Open Operator Allocation Worksheet (skilled & available-only operators, multi-select to meet target)';
             pickBtn.addEventListener('click', () => openOperatorAllocModal(gIdx));
