@@ -2123,3 +2123,10 @@ body[data-ag-phase="ob"] .ob-workspace {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Sprint 1: Dual IE View / Floor RFID View toggle */
+.ob-view-btn.is-active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+#ob-ops-table[data-ob-table-view="ie"] .col-rfid-only,
+#ob-ops-table[data-ob-table-view="ie"] .col-trk { display: none !important; }
+#ob-ops-table[data-ob-table-view="rfid"] .col-ie-only { display: none !important; }
+#ob-ops-table[data-ob-table-view="rfid"] .col-trk { display: table-cell !important; }

@@ -464,6 +464,12 @@
           <span class="ob-filter-label">Filter by Section:</span>
           <div id="ob-section-filters" class="ob-filter-pills" role="group" aria-label="Filter operations by section"></div>
           <span id="ob-section-active-banner" class="ob-section-active-banner" hidden></span>
+          <div class="ob-view-toggle-group" role="group" aria-label="Table View Mode" style="margin-left:auto;display:inline-flex;gap:4px;align-items:center;">
+            <span style="font-size:11px;font-weight:700;color:#475569;margin-right:2px;">View:</span>
+            <button type="button" id="ob-view-all" class="ob-mini-btn ob-view-btn is-active" data-view="all">All</button>
+            <button type="button" id="ob-view-ie" class="ob-mini-btn ob-view-btn" data-view="ie">IE View</button>
+            <button type="button" id="ob-view-rfid" class="ob-mini-btn ob-view-btn" data-view="rfid">Floor RFID</button>
+          </div>
         </div>
         <div class="ob-table-scroll">
           <table id="ob-ops-table" class="ob-ops-table">
@@ -472,12 +478,13 @@
                 <th class="col-sl">S.No</th>
                 <th class="col-opid" title="Available Master Operations — pick or + Add New Operation (saved to DB)">Operation ID</th>
                 <th class="col-desc" title="Auto-populated from Operation ID and wrapped for full visibility">Operation Description</th>
-                <th class="col-num" title="Planning SAM (Best if recorded, else Desired) with Desired / Best / Avg SAM from library (frozen at submission)">SAM<br><span style="font-weight:400;font-size:10px;opacity:0.85;">Plan · Des / Best / Avg</span></th>
+                <th class="col-num col-ie-only" title="Operation frequency per garment (e.g. 2 darts, 7 belt loops, 9 bartacks)">Freq</th>
+                <th class="col-num col-ie-only" title="Planning SAM (Best if recorded, else Desired) with Desired / Best / Avg SAM from library (frozen at submission)">SAM<br><span style="font-weight:400;font-size:10px;opacity:0.85;">Plan · Des / Best / Avg</span></th>
                 <th class="col-rfid" title="Click to open Operator Allocation Worksheet (skilled &amp; available-only operators, multi-select to meet target)">Operator ID</th>
-                <th class="col-num" title="Operator allocation %, overtime (&gt;100%) or idle capacity (&lt;100%) available for other operations">Operator Allocation</th>
+                <th class="col-num col-ie-only" title="Operator allocation %, overtime (&gt;100%) or idle capacity (&lt;100%) available for other operations">Operator Allocation</th>
                 <th class="col-rfid" title="Click to open Workstation / Machine Allocation Worksheet (available-only machines, 1:1 or shared)">Workstation ID</th>
                 <th class="col-mc" title="Auto-populated from selected Workstation ID (machine name, type, shared/1:1 &amp; efficiency)">Workstation Description</th>
-                <th class="col-rfid" title="Conflict-free in-service RFID Reader ID per operator">Reader ID</th>
+                <th class="col-rfid col-rfid-only" title="Conflict-free in-service RFID Reader ID per operator">Reader ID</th>
                 <th class="col-rfid col-trk" title="Single Bundle — wired to assigned RFID Reader">Single Bundle</th>
                 <th class="col-rfid col-trk" title="Bundle + Bundle — wired to assigned RFID Reader">Bundle + Bundle</th>
                 <th class="col-rfid col-trk" title="Bundle to Single — wired to assigned RFID Reader">Bundle to Single</th>

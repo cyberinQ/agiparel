@@ -1795,8 +1795,8 @@
         const secTr = document.createElement('tr');
         secTr.className = 'ob-sec-row';
         const secTd = document.createElement('td');
-        secTd.colSpan = 15;
-        secTd.innerHTML = `<div class="ob-sec-flex"><span>${escHtml(secName)}</span><span style="display:inline-flex;align-items:center;gap:10px;"><span class="ob-sec-sub">${sr ? `${sr.op_count} ops · SAM ${sr.total_sam.toFixed(2)} · W/S ${sr.total_ws.toFixed(2)}` : ''}</span>${locked ? '' : '<button type="button" class="ob-mini-btn no-print ob-sec-add-op-btn" style="padding:2px 8px;font-size:11px;font-weight:700;">+ Add Op</button>'}</span></div>`;
+        secTd.colSpan = 16;
+        secTd.innerHTML = `<div class="ob-sec-flex"><span>${escHtml(secName)}</span><span style="display:inline-flex;align-items:center;gap:10px;"><span class="ob-sec-sub">${sr ? `${sr.op_count} ops · SAM ${sr.total_sam.toFixed(2)} · W/S ${sr.total_ws.toFixed(2)}` : ''}</span>${locked ? '' : '<button type="button" class="ob-mini-btn no-print ob-sec-add-op-btn" style="padding:2px 8px;font-size:11px;font-weight:700;">+ Add Op</button><button type="button" class="ob-mini-btn no-print ob-sec-add-qc-btn" style="padding:2px 8px;font-size:11px;font-weight:700;background:#e0f2fe;color:#075985;border-color:#7dd3fc;">+ Add QC Gate</button>'}</span></div>`;
         const secAddBtn = secTd.querySelector('.ob-sec-add-op-btn');
         if (secAddBtn) {
           secAddBtn.addEventListener('click', () => {
@@ -1821,6 +1821,34 @@
             markDirty();
             renderSheet();
             openQuickAddMasterOpModal(newIdx);
+          });
+        }
+        const secQcBtn = secTd.querySelector('.ob-sec-add-qc-btn');
+        if (secQcBtn) {
+          secQcBtn.addEventListener('click', () => {
+            const existingCheckers = (state.doc.operations || []).filter((x) => String(x.machine_type || '').toUpperCase() === 'CHECKER').length;
+            state.doc.operations.push({
+              section: secName,
+              operation_id: `CH-${existingCheckers + 1}`,
+              description: `${secName} 100% Inspection`,
+              frequency: 1,
+              operator_eff_pct: 100,
+              machine_eff_pct: 100,
+              machine_type: 'CHECKER',
+              sam: 0.00,
+              desired_sam: 0.00,
+              planning_sam: 0.00,
+              no_of_ws: 1,
+              operator_alloc: 1,
+              reader_id: '',
+              track_bundle_alone: secName !== 'Assembly',
+              track_single_pc: secName === 'Assembly',
+              track_validate: true,
+              validator_instruction: `Validator must manually inspect and validate ${secName} 100% Inspection in the operations line.`
+            });
+            markDirty();
+            renderSheet();
+            setStatus(`Added 0.00 SAM QC Gate (CH-${existingCheckers + 1}) to ${secName}.`, 'ok');
           });
         }
         secTr.appendChild(secTd);
@@ -2040,9 +2068,31 @@
           }
           tr.appendChild(descTd);
 
+          // 3b. Frequency per garment (Sprint 1: surfaced from SWBS-9064 factory OB)
+          const freqTd = document.createElement('td');
+          freqTd.className = 'col-num col-ie-only';
+          const freqVal = Math.max(1, Math.round(Number(op.frequency) || 1));
+          if (locked) {
+            freqTd.textContent = String(freqVal);
+          } else {
+            const fInp = document.createElement('input');
+            fInp.type = 'number'; fInp.min = '1'; fInp.max = '50'; fInp.step = '1';
+            fInp.value = String(freqVal);
+            fInp.style.width = '42px';
+            fInp.title = 'Frequency per garment (e.g. 2 darts, 7 loops, 9 bartacks)';
+            fInp.addEventListener('change', () => {
+              state.doc.operations[gIdx].frequency = Math.max(1, Math.round(Number(fInp.value) || 1));
+              markDirty();
+              renderSheet();
+            });
+            freqTd.appendChild(fInp);
+            addPrintSpan(freqTd, String(freqVal));
+          }
+          tr.appendChild(freqTd);
+
           // 4. SAM (Planning SAM + Desired [IE editable] / Best / Average SAM from library, frozen at submission)
           const samTd = document.createElement('td');
-          samTd.className = 'col-num ob-bold';
+          samTd.className = 'col-num col-ie-only ob-bold';
           const desSam = Number(op.desired_sam || op.sam) || 0;
           const bestSam = Number(op.best_sam_achieved) || 0;
           const avgSam = Number(op.average_sam) || 0;
@@ -2140,7 +2190,7 @@
 
           // 6. Operator Allocation (placed next to Operator ID: overtime >100% or idle <100% available for other ops)
           const allocTd = document.createElement('td');
-          allocTd.className = 'ob-num';
+          allocTd.className = 'ob-num col-ie-only';
           const opAllocVal = Number(op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws) || 1;
           const allocPct = Math.round(opAllocVal * 100);
           const opKeyG = String(op.operator_id || '').trim().toUpperCase();
@@ -2228,7 +2278,7 @@
 
           // 9. Reader ID (conflict-free IN_SERVICE RFID reader dropdown — excludes readers assigned to other rows)
           const rdrTd = document.createElement('td');
-          rdrTd.className = 'col-rfid';
+          rdrTd.className = 'col-rfid col-rfid-only';
           const curRdr = String(op.reader_id || '').trim().toUpperCase();
           const curRdrObj = (state.rfidReaders || []).find((r) => r.reader_id === curRdr);
           const isRdrOOS = Boolean(curRdrObj && curRdrObj.status !== 'IN_SERVICE');
@@ -2367,12 +2417,13 @@
       <td class="col-sl"></td>
       <td class="col-opid">TOTAL</td>
       <td class="col-desc">${operations.length} Operations</td>
-      <td class="ob-num">${summary.total_sam.toFixed(2)}</td>
+      <td class="col-num col-ie-only"></td>
+      <td class="ob-num col-ie-only">${summary.total_sam.toFixed(2)}</td>
       <td class="col-rfid"></td>
+      <td class="ob-num col-ie-only">${totalOpAlloc.toFixed(1)} Ops</td>
       <td class="col-rfid"></td>
       <td class="col-mc"></td>
-      <td class="col-rfid"></td>
-      <td class="ob-num">${totalOpAlloc.toFixed(1)} Ops</td>
+      <td class="col-rfid col-rfid-only"></td>
       <td class="col-rfid col-trk" colspan="5"></td>
       <td class="col-act no-print"></td>
     `;
@@ -3681,6 +3732,19 @@
     $('ob-readers-dialog')?.showModal();
   }
 
+  function bindOBTableViewToggle() {
+    const btns = Array.from(document.querySelectorAll('.ob-view-btn'));
+    const tbl = $('ob-ops-table');
+    if (!btns.length || !tbl) return;
+    for (const btn of btns) {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-view') || 'all';
+        tbl.setAttribute('data-ob-table-view', mode);
+        for (const b of btns) b.classList.toggle('is-active', b === btn);
+      });
+    }
+  }
+
   function bindV66Dialogs() {
     // Operator Allocation Worksheet Modal events
     $('ob-oa-close')?.addEventListener('click', () => $('ob-op-alloc-dialog')?.close());
@@ -3998,6 +4062,7 @@
 
   async function init() {
     bindEvents();
+    bindOBTableViewToggle();
     bindV66Dialogs();
     await Promise.all([refreshBulletinsList(), loadOperatorEfficiencies()]);
 
