@@ -31,6 +31,23 @@
     return t;
   }
 
+  function inferSectionFromOp(raw) {
+    const explicit = String(raw.section || '').trim();
+    const normExp = normalizeSectionName(explicit);
+    if (explicit && normExp !== 'Assembly') return normExp;
+    const text = `${raw.operation_id || ''} ${raw.description || ''}`.toLowerCase();
+    if (text.includes('fusing') || text.includes('fuse') || text.includes('prep') || text.includes('interlining')) return 'Prep & Fusing';
+    if (text.includes('waistband') || text.includes('waist band') || text.includes('belt loop')) return 'Waist Band Section';
+    if (text.includes('front panel') || text.includes('front rise') || text.includes('fly') || text.includes('front pocket')) return 'Front Section';
+    if (text.includes('back panel') || text.includes('back rise') || text.includes('back pocket') || text.includes('welt pocket')) return 'Back Section';
+    if (text.includes('collar') || text.includes('cuff')) return 'Collar & Cuff';
+    if (text.includes('sleeve')) return 'Sleeve Section';
+    if (text.includes('pocket')) return 'Pocket Section';
+    if (text.includes('hem') || text.includes('blindstitch') || text.includes('finish') || text.includes('pack') || text.includes('label') || text.includes('button')) return 'Finishing & Packing';
+    if (text.includes('check') || text.includes('qc') || text.includes('press') || text.includes('iron')) return 'Quality & Pressing';
+    return normExp || 'Assembly';
+  }
+
   function sectionStageRank(section) {
     const low = String(section || '').trim().toLowerCase();
     if (/prep|fus|cut|interlin/.test(low)) return 10;
@@ -245,7 +262,7 @@
     // Stably sort into canonical 5-stage garment production flow order
     const firstSeenSec = {};
     const staged = (ops || []).map((raw, idx) => {
-      const sec = String(raw.section || 'Assembly').trim() || 'Assembly';
+      const sec = inferSectionFromOp(raw);
       if (firstSeenSec[sec] === undefined) firstSeenSec[sec] = idx;
       return { raw, sec, idx, rank: sectionStageRank(sec), secFirst: firstSeenSec[sec] };
     });
@@ -1103,7 +1120,7 @@
       description: '',
       fabric: '',
       shift_minutes: 480,
-      target_efficiency_pct: 70,
+      target_efficiency_pct: 100,
       planned_target_per_day: 0,
       order_qty: 0,
       valid_from: '',
@@ -1304,7 +1321,7 @@
     $('inp-desc').value = d.description || '';
     $('inp-fabric').value = d.fabric || '';
     $('inp-shift-min').value = d.shift_minutes || 480;
-    $('inp-eff-pct').value = d.target_efficiency_pct || 70;
+    $('inp-eff-pct').value = d.target_efficiency_pct || 100;
     $('inp-planned-target').value = d.planned_target_per_day || 0;
     if (Number(d.order_qty) > 0 && $('inp-order-qty')) {
       $('inp-order-qty').value = String(d.order_qty);
@@ -1858,11 +1875,21 @@
             codeSel.className = 'ob-select-cell';
             codeSel.title = `Operations in ${op.section} — pick an operation or add a new one`;
             const rowSecNorm = normalizeSectionName(op.section);
+            const ptypeHint = `${document.getElementById('v70-ptype-sel')?.value || ''} ${state.doc.description || ''}`.toUpperCase();
+            const isPantStyle = /PANT|TROUSER|DENIM|JEAN|CHINO|SHORT/.test(ptypeHint);
+            const isShirtStyle = !isPantStyle && /SHIRT|BLOUSE/.test(ptypeHint);
+            const isKnitStyle = !isPantStyle && !isShirtStyle && /KNIT|TEE|POLO|HOODIE/.test(ptypeHint);
             const secLibOps = (state.masterOperations || []).filter((lib) => {
               const libCode = String(lib.op_code || '').trim();
               if (!libCode) return false;
-              if (curCode && libCode.toUpperCase() === curCode.toUpperCase()) return true;
-              return normalizeSectionName(lib.section_name || lib.section || '') === rowSecNorm;
+              const libU = libCode.toUpperCase();
+              if (curCode && libU === curCode.toUpperCase()) return true;
+              const libSec = inferSectionFromOp({ section: lib.section_name || lib.section || '', operation_id: libCode, description: lib.op_name || '' });
+              if (libSec !== rowSecNorm) return false;
+              if (isPantStyle && (libU.startsWith('SH-') || libU.startsWith('KN-') || libU.startsWith('OW-') || libU === 'PR-FUSE-SH')) return false;
+              if (isShirtStyle && (libU.startsWith('KN-') || libU.startsWith('OW-') || libU.startsWith('WB-'))) return false;
+              if (isKnitStyle && (libU.startsWith('SH-') || libU.startsWith('OW-') || libU.startsWith('WB-'))) return false;
+              return true;
             });
             let curIncluded = false;
             for (const lib of secLibOps) {
@@ -2807,7 +2834,7 @@
     const payload = {
       operations: state.doc.operations,
       shift_minutes: state.doc.shift_minutes || 480,
-      target_efficiency_pct: state.doc.target_efficiency_pct || 70,
+      target_efficiency_pct: state.doc.target_efficiency_pct || 100,
       mode,
       desired_daily_output: state.doc.planned_target_per_day || 0,
       order_qty: Number($('inp-order-qty')?.value) || 0,
@@ -3561,9 +3588,10 @@
     $('ob-qop-id').value = '';
     $('ob-qop-name').value = '';
     $('ob-qop-role').value = op.machine_type === 'CHECKER' ? 'CHECKER' : (op.machine_type === 'HELPER' ? 'HELPER' : 'OPERATOR');
-    $('ob-qop-unit').value = $('inp-floor-unit')?.value || 'UNIT-01';
     $('ob-qop-eff').value = '100';
     $('ob-qop-skill').value = op.description || '';
+    const secWrap = $('ob-qop-sec-skills-wrap');
+    if (secWrap) secWrap.replaceChildren();
     $('ob-quick-op-dialog')?.showModal();
   }
 
@@ -3709,6 +3737,16 @@
     // Quick Add Operator modal (saves straight to /api/v1/factory/operators)
     $('ob-qop-close')?.addEventListener('click', () => $('ob-quick-op-dialog')?.close());
     $('ob-qop-cancel')?.addEventListener('click', () => $('ob-quick-op-dialog')?.close());
+    $('ob-qop-add-sec-skill')?.addEventListener('click', () => {
+      const wrap = $('ob-qop-sec-skills-wrap');
+      if (!wrap) return;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;align-items:center;';
+      row.innerHTML = '<input type="text" class="ob-qop-sec-skill-inp" placeholder="Secondary skill or operation name…" style="flex:1;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" /><button type="button" class="ob-mini-btn ob-qop-rm-sec" title="Remove">×</button>';
+      row.querySelector('.ob-qop-rm-sec')?.addEventListener('click', () => row.remove());
+      wrap.appendChild(row);
+      row.querySelector('input')?.focus();
+    });
     $('ob-quick-op-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const empCode = $('ob-qop-id').value.trim();
@@ -3716,23 +3754,41 @@
       const role = $('ob-qop-role').value;
       const eff = Math.min(200, Math.max(10, Number($('ob-qop-eff').value) || 100));
       const skill = $('ob-qop-skill').value.trim();
+      const secSkills = Array.from(document.querySelectorAll('#ob-qop-sec-skills-wrap .ob-qop-sec-skill-inp'))
+        .map((el) => el.value.trim())
+        .filter(Boolean);
       const rowOp = quickTargetRowIdx >= 0 ? state.doc.operations[quickTargetRowIdx] : null;
-      const payload = {
-        id: empCode,
-        employee_code: empCode,
-        name,
-        role,
-        unit_code: $('ob-qop-unit').value.trim() || 'UNIT-01',
-        default_efficiency_pct: eff,
-        primary_skill: skill || (rowOp ? rowOp.description : 'GENERAL_SEWING'),
-        capabilities: skill ? [{
+      const caps = [];
+      if (skill) {
+        caps.push({
           operation_name: skill,
           operation_id: rowOp ? rowOp.operation_id : '',
           machine_type: rowOp ? rowOp.machine_type : 'SNLS',
           efficiency_pct: eff,
           dhu: 0,
           score: Math.min(100, eff)
-        }] : []
+        });
+      }
+      for (const ss of secSkills) {
+        caps.push({
+          operation_name: ss,
+          operation_id: '',
+          machine_type: rowOp ? rowOp.machine_type : 'SNLS',
+          efficiency_pct: eff,
+          dhu: 0,
+          score: Math.min(100, eff)
+        });
+      }
+      const payload = {
+        id: empCode,
+        employee_code: empCode,
+        name,
+        role,
+        unit_code: 'FACTORY',
+        default_efficiency_pct: eff,
+        primary_skill: skill || (rowOp ? rowOp.description : 'GENERAL_SEWING'),
+        secondary_skill: secSkills.join(', '),
+        capabilities: caps
       };
       try {
         const res = await fetch('/api/v1/factory/operators', {

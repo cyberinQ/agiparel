@@ -134,7 +134,7 @@
             </label>
             <label class="ob-uh-field" hidden>
               <span>Line Eff. (%)</span>
-              <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="70" />
+              <input id="inp-eff-pct" type="number" min="10" max="200" step="1" value="100" />
             </label>
             <label class="ob-uh-field">
               <span>Total Planned Hrs <small style="opacity:.65;">(Auto)</small></span>
@@ -702,15 +702,19 @@
               <option value="PRESS_MAN">Press Man</option>
             </select>
           </label>
-          <label>Unit / Line
-            <input id="ob-qop-unit" type="text" value="UNIT-01" />
-          </label>
           <label>Initial Efficiency % (starts at 100%)
             <input id="ob-qop-eff" type="number" min="10" max="200" step="1" value="100" />
           </label>
-          <label>Primary Skill / Operation
+          <label style="grid-column:span 2;">Primary Skill / Operation
             <input id="ob-qop-skill" type="text" placeholder="Auto-filled from row operation" />
           </label>
+          <div style="grid-column:span 2;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <span style="font-size:12px;font-weight:700;color:#334155;">Secondary Skills / Operations (Factory-Wide)</span>
+              <button type="button" id="ob-qop-add-sec-skill" class="ob-mini-btn">+ Add Secondary Skill</button>
+            </div>
+            <div id="ob-qop-sec-skills-wrap" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
         </div>
       </div>
       <div class="ob-modal-foot">
