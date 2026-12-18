@@ -492,8 +492,31 @@
         fetch('/api/v1/order-intake?id=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' }),
         fetch('/api/v1/material-scenario/prefill?intake=' + encodeURIComponent(intakeId), { credentials: 'same-origin', cache: 'no-store' })
       ]);
-      if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
-      const o = await res.json();
+      let o;
+      if (String(intakeId).startsWith('ob:')) {
+        const obId = String(intakeId).slice(3);
+        const obRes = await fetch(`/api/v1/operation-bulletin?id=${encodeURIComponent(obId)}`, { credentials: 'same-origin', cache: 'no-store' });
+        if (!obRes.ok) { $('status-msg').textContent = 'Could not load Operation Bulletin: HTTP ' + obRes.status; return; }
+        const obPayload = await obRes.json();
+        const b = obPayload.bulletin || obPayload;
+        const qty = Number(b.order_qty || b.planned_target_per_day || 0);
+        o = {
+          id: `ob:${b.id}`,
+          po_number: b.po_number || '',
+          style_code: b.style_code || '',
+          buyer_id: b.buyer || '',
+          customer_name: b.buyer || '',
+          order_details: {
+            customer: b.buyer || '',
+            delivery_date: b.delivery_date || ''
+          },
+          skus: qty > 0 ? [{ color: 'STANDARD', size: b.size_range || 'ALL', quantity: qty }] : [],
+          bom: []
+        };
+      } else {
+        if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
+        o = await res.json();
+      }
       const preJson = preRes.ok ? await preRes.json() : {};
       const ch03Rates = preJson.rates_by_sku || {};
       const stockBySKU = {};
@@ -692,7 +715,28 @@
       const res = await fetch('/api/v1/order-intake', { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
-      const items = data.items || [];
+      const items = (data.items || []).slice();
+      try {
+        const obRes = await fetch('/api/v1/operation-bulletin?list=1', { credentials: 'same-origin', cache: 'no-store' });
+        if (obRes.ok) {
+          const obData = await obRes.json();
+          const bulletins = obData.bulletins || obData.items || (obData.bulletin ? [obData.bulletin] : (Array.isArray(obData) ? obData : []));
+          const existingKeys = new Set(items.map(x => `${String(x.po_number || '').toUpperCase()}|${String(x.style_code || '').toUpperCase()}`));
+          for (const b of bulletins) {
+            const key = `${String(b.po_number || '').toUpperCase()}|${String(b.style_code || '').toUpperCase()}`;
+            if (!b.id || existingKeys.has(key)) continue;
+            existingKeys.add(key);
+            items.push({
+              id: `ob:${b.id}`,
+              po_number: b.po_number || 'NO-PO',
+              style_code: b.style_code || 'STYLE',
+              ordered_qty: Number(b.order_qty || b.planned_target_per_day || 0),
+              _from_ob: true,
+              _ob_status: b.status || 'DRAFT'
+            });
+          }
+        }
+      } catch {}
       sel.replaceChildren();
       const ph = document.createElement('option');
       ph.value = '';
@@ -701,7 +745,7 @@
       for (const o of items) {
         const opt = document.createElement('option');
         opt.value = o.id;
-        opt.textContent = `${o.po_number} · ${o.style_code} · ${Number(o.ordered_qty || 0).toLocaleString()} pcs (${o.id})`;
+        opt.textContent = o._from_ob ? `${o.po_number} · ${o.style_code} · ${Number(o.ordered_qty || 0).toLocaleString()} pcs [OB ${o._ob_status}]` : `${o.po_number} · ${o.style_code} · ${Number(o.ordered_qty || 0).toLocaleString()} pcs (${o.id})`;
         sel.appendChild(opt);
       }
       const qIntake = new URLSearchParams(window.location.search).get('intake');
