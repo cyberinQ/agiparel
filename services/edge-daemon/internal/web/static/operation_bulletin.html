@@ -469,8 +469,12 @@
             <button type="button" id="ob-view-all" class="ob-mini-btn ob-view-btn is-active" data-view="all">All</button>
             <button type="button" id="ob-view-ie" class="ob-mini-btn ob-view-btn" data-view="ie">IE View</button>
             <button type="button" id="ob-view-rfid" class="ob-mini-btn ob-view-btn" data-view="rfid">Floor RFID</button>
+            <span style="width:1px;height:16px;background:#cbd5e1;margin:0 4px;"></span>
+            <button type="button" id="ob-btn-zone-ws" class="ob-mini-btn" title="Auto-assign floor-zone Workstation IDs (A/B/C/E)">Auto-Zone W/S</button>
+            <button type="button" id="ob-btn-lean-delta" class="ob-mini-btn" style="background:#f0fdf4;color:#166534;border-color:#86efac;font-weight:700;" title="Snapshot baseline, clone as Lean Variant, and compare SAM / Manpower / Pcs-per-Mc delta">Lean Variant / Delta</button>
           </div>
         </div>
+        <div id="ob-pool-hint-bar" class="no-print" hidden style="margin:6px 0 8px;padding:8px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;font-size:12px;color:#92400e;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"></div>
         <div class="ob-table-scroll">
           <table id="ob-ops-table" class="ob-ops-table">
             <thead>
@@ -931,6 +935,30 @@
         <button type="submit" class="ob-btn primary">Assign Machine to Row</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="ob-lean-delta-dialog" class="ob-modal ob-modal-wide no-print">
+    <div class="ob-modal-head">
+      <h3>Lean Variant &amp; Delta Comparison (Baseline vs. Current)</h3>
+      <button type="button" id="ob-lean-close" class="ob-mini-btn">×</button>
+    </div>
+    <div class="ob-modal-body">
+      <div id="ob-lean-meta" style="font-size:12px;color:#475569;margin-bottom:10px;"></div>
+      <div class="ob-alloc-table-wrap">
+        <table class="ob-sum-table">
+          <thead><tr><th>IE Metric</th><th class="ob-num">Baseline</th><th class="ob-num">Current</th><th class="ob-num">Delta</th></tr></thead>
+          <tbody id="ob-lean-tbody"></tbody>
+        </table>
+      </div>
+      <div id="ob-lean-ops-diff" style="margin-top:10px;font-size:12px;color:#334155;"></div>
+    </div>
+    <div class="ob-modal-foot" style="justify-content:space-between;">
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="ob-lean-snapshot" class="ob-btn secondary">Reset Baseline to Current</button>
+        <button type="button" id="ob-lean-clone" class="ob-btn primary">Clone as New Lean Draft</button>
+      </div>
+      <button type="button" id="ob-lean-done" class="ob-btn secondary">Close</button>
+    </div>
   </dialog>
 
   <script src="/static/operation_bulletin.js"></script>

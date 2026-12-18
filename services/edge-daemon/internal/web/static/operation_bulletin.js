@@ -2428,6 +2428,7 @@
       <td class="col-act no-print"></td>
     `;
     tfoot.appendChild(ftr);
+    renderFractionalPoolHints(operations, locked);
 
     // Machinery Summary Table
     const mTbody = $('ob-mach-tbody');
@@ -3659,10 +3660,26 @@
     $('ob-quick-op-dialog')?.showModal();
   }
 
+  function zonePrefixForSection(sec) {
+    const s = normalizeSectionName(sec);
+    if (s === 'Waist Band Section') return { prefix: 'B', base: 1101 };
+    if (s === 'Assembly') return { prefix: 'C', base: 1001 };
+    if (s === 'Quality & Pressing' || s === 'Finishing & Packing') return { prefix: 'E', base: 1001 };
+    return { prefix: 'A', base: 1001 };
+  }
+  function suggestZoneWSId(sec, usedSet) {
+    const { prefix, base } = zonePrefixForSection(sec);
+    let n = base;
+    while (usedSet.has(`${prefix}${n}`)) n += 1;
+    const code = `${prefix}${n}`;
+    usedSet.add(code);
+    return code;
+  }
   function openQuickAddWSModal(idx) {
     quickTargetRowIdx = idx;
     const op = state.doc.operations[idx] || {};
-    $('ob-qws-id').value = '';
+    const used = new Set((state.doc.operations || []).map((o) => String(o.workstation_id || '').trim().toUpperCase()).filter(Boolean));
+    $('ob-qws-id').value = suggestZoneWSId(op.section, used);
     $('ob-qws-name').value = '';
     $('ob-qws-type').value = op.machine_type || 'SNLS';
     $('ob-qws-line').value = $('inp-floor-unit')?.value || 'LINE_01';
@@ -3732,6 +3749,112 @@
     $('ob-readers-dialog')?.showModal();
   }
 
+  function renderFractionalPoolHints(operations, locked) {
+    const bar = $('ob-pool-hint-bar');
+    if (!bar) return;
+    const byType = new Map();
+    (state.doc.operations || []).forEach((op, idx) => {
+      const mt = normalizeIEMachineType(op.machine_type || '');
+      if (!mt || mt === 'CHECKER') return;
+      const alloc = Number(op.operator_alloc > 0 ? op.operator_alloc : op.no_of_ws) || 1;
+      if (alloc > 0.55) return;
+      if (!byType.has(mt)) byType.set(mt, []);
+      byType.get(mt).push({ op, idx, alloc });
+    });
+    const pairs = [];
+    for (const [mt, list] of byType.entries()) {
+      const unpaired = list.filter((x) => !x.op.workstation_id || list.filter((y) => y.op.workstation_id && y.op.workstation_id === x.op.workstation_id).length < 2);
+      for (let i = 0; i + 1 < unpaired.length; i += 2) pairs.push({ mt, a: unpaired[i], b: unpaired[i + 1] });
+    }
+    if (!pairs.length) { bar.hidden = true; bar.replaceChildren(); return; }
+    bar.hidden = false; bar.replaceChildren();
+    const lbl = document.createElement('strong');
+    lbl.textContent = `Fractional W/S Pooling (${pairs.length}):`;
+    bar.appendChild(lbl);
+    for (const p of pairs) {
+      const chip = document.createElement('span');
+      chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:2px 8px;background:#fff;border:1px solid #fcd34d;border-radius:999px;';
+      chip.textContent = `${p.mt}: ${p.a.op.operation_id} (${Math.round(p.a.alloc * 100)}%) + ${p.b.op.operation_id} (${Math.round(p.b.alloc * 100)}%)`;
+      if (!locked) {
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'ob-mini-btn'; btn.style.cssText = 'padding:1px 6px;font-size:10px;font-weight:700;'; btn.textContent = 'Pair W/S';
+        btn.addEventListener('click', () => {
+          const used = new Set((state.doc.operations || []).map((o) => String(o.workstation_id || '').trim().toUpperCase()).filter(Boolean));
+          const sharedWs = p.a.op.workstation_id || p.b.op.workstation_id || suggestZoneWSId(p.a.op.section, used);
+          state.doc.operations[p.a.idx].workstation_id = sharedWs;
+          state.doc.operations[p.b.idx].workstation_id = sharedWs;
+          markDirty(); renderSheet();
+          setStatus(`Paired ${p.a.op.operation_id} + ${p.b.op.operation_id} on ${sharedWs}.`, 'ok');
+        });
+        chip.appendChild(btn);
+      }
+      bar.appendChild(chip);
+    }
+  }
+  function snapshotLeanBaseline() {
+    state.leanBaseline = {
+      capturedAt: new Date().toLocaleTimeString(),
+      operations: (state.doc.operations || []).map((o) => ({ ...o })),
+      shift_minutes: getLiveShiftMinutes(),
+      target_efficiency_pct: getLiveEfficiencyPct(),
+      planned_target_per_day: Number(state.doc.planned_target_per_day) || 0
+    };
+  }
+  function renderLeanDeltaModal() {
+    if (!state.leanBaseline) snapshotLeanBaseline();
+    const base = state.leanBaseline;
+    const bs = computeBulletin(base.operations, base.shift_minutes, base.target_efficiency_pct, base.planned_target_per_day, state.ownedMachines).summary;
+    const cs = computeBulletin(state.doc.operations, getLiveShiftMinutes(), getLiveEfficiencyPct(), state.doc.planned_target_per_day, state.ownedMachines).summary;
+    if ($('ob-lean-meta')) $('ob-lean-meta').textContent = `Baseline (${base.capturedAt}, ${base.operations.length} rows) vs. Current (${(state.doc.operations || []).length} rows).`;
+    const rows = [
+      ['Total SAM (min)', bs.total_sam.toFixed(2), cs.total_sam.toFixed(2), cs.total_sam - bs.total_sam, true, 2],
+      ['Machine SAM (min)', bs.machine_sam.toFixed(2), cs.machine_sam.toFixed(2), cs.machine_sam - bs.machine_sam, true, 2],
+      ['Manual SAM (min)', bs.manual_sam.toFixed(2), cs.manual_sam.toFixed(2), cs.manual_sam - bs.manual_sam, true, 2],
+      ['Total Manpower', String(bs.total_manpower), String(cs.total_manpower), cs.total_manpower - bs.total_manpower, true, 0],
+      ['Peak Target / Day', String(bs.peak_target), String(cs.peak_target), cs.peak_target - bs.peak_target, false, 0],
+      ['Peak Pcs / Machine', String(bs.peak_pcs_per_mc), String(cs.peak_pcs_per_mc), cs.peak_pcs_per_mc - bs.peak_pcs_per_mc, false, 0]
+    ];
+    const tbody = $('ob-lean-tbody');
+    if (tbody) {
+      tbody.replaceChildren();
+      for (const [label, bVal, cVal, diff, lowGood, dec] of rows) {
+        const color = (lowGood ? diff < -0.001 : diff > 0.001) ? '#15803d' : ((lowGood ? diff > 0.001 : diff < -0.001) ? '#b91c1c' : '#64748b');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td><strong>${escHtml(label)}</strong></td><td class="ob-num">${escHtml(bVal)}</td><td class="ob-num"><strong>${escHtml(cVal)}</strong></td><td class="ob-num" style="color:${color};font-weight:700;">${diff > 0 ? '+' : ''}${diff.toFixed(dec)}</td>`;
+        tbody.appendChild(tr);
+      }
+    }
+    if ($('ob-lean-ops-diff')) {
+      const bIds = new Set(base.operations.map((o) => String(o.operation_id || '').trim().toUpperCase()).filter(Boolean));
+      const cIds = new Set((state.doc.operations || []).map((o) => String(o.operation_id || '').trim().toUpperCase()).filter(Boolean));
+      const rm = Array.from(bIds).filter((id) => !cIds.has(id));
+      const ad = Array.from(cIds).filter((id) => !bIds.has(id));
+      $('ob-lean-ops-diff').innerHTML = `<div><strong>Removed (${rm.length}):</strong> ${rm.length ? escHtml(rm.join(', ')) : 'None'}</div><div style="margin-top:4px;"><strong>Added (${ad.length}):</strong> ${ad.length ? escHtml(ad.join(', ')) : 'None'}</div>`;
+    }
+  }
+  function bindSprint2IETools() {
+    $('ob-btn-zone-ws')?.addEventListener('click', () => {
+      const used = new Set((state.doc.operations || []).map((o) => String(o.workstation_id || '').trim().toUpperCase()).filter(Boolean));
+      let n = 0;
+      for (const op of state.doc.operations || []) {
+        if (!String(op.workstation_id || '').trim()) { op.workstation_id = suggestZoneWSId(op.section, used); n += 1; }
+      }
+      if (n > 0) { markDirty(); renderSheet(); setStatus(`Auto-assigned ${n} zone W/S ID(s).`, 'ok'); }
+      else setStatus('All rows already have a Workstation ID.', 'ok');
+    });
+    $('ob-btn-lean-delta')?.addEventListener('click', () => { renderLeanDeltaModal(); $('ob-lean-delta-dialog')?.showModal(); });
+    $('ob-lean-close')?.addEventListener('click', () => $('ob-lean-delta-dialog')?.close());
+    $('ob-lean-done')?.addEventListener('click', () => $('ob-lean-delta-dialog')?.close());
+    $('ob-lean-snapshot')?.addEventListener('click', () => { snapshotLeanBaseline(); renderLeanDeltaModal(); setStatus('Baseline updated.', 'ok'); });
+    $('ob-lean-clone')?.addEventListener('click', () => {
+      snapshotLeanBaseline(); state.doc.id = ''; state.doc.status = 'DRAFT';
+      const curRef = String(state.doc.ref_no || '').trim();
+      if (!curRef.toUpperCase().endsWith('-LEAN')) state.doc.ref_no = curRef ? `${curRef}-LEAN` : 'LEAN-V1';
+      if ($('inp-ref')) $('inp-ref').value = state.doc.ref_no;
+      markDirty(); renderSheet(); $('ob-lean-delta-dialog')?.close();
+      setStatus('Cloned as new Lean Draft.', 'ok');
+    });
+  }
   function bindOBTableViewToggle() {
     const btns = Array.from(document.querySelectorAll('.ob-view-btn'));
     const tbl = $('ob-ops-table');
@@ -4063,6 +4186,7 @@
   async function init() {
     bindEvents();
     bindOBTableViewToggle();
+    bindSprint2IETools();
     bindV66Dialogs();
     await Promise.all([refreshBulletinsList(), loadOperatorEfficiencies()]);
 
