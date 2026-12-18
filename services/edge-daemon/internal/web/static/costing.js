@@ -500,6 +500,20 @@
         const obPayload = await obRes.json();
         const b = obPayload.bulletin || obPayload;
         const qty = Number(b.order_qty || b.planned_target_per_day || 0);
+        const unitCode = (b.factory_id || document.querySelector('#cpm-unit, [id*="unit"]')?.value || 'UNIT-01').trim();
+        const unitEl = $('unit-id') || document.querySelector('input[placeholder="e.g. UNIT-01"]');
+        if (unitEl && !unitEl.value.trim()) unitEl.value = unitCode;
+        const fabDesc = String(b.fabric || '').trim();
+        const seededBom = fabDesc ? [{
+          material_sku: fabDesc.slice(0, 40).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'MAIN-FABRIC',
+          category: 'FABRIC',
+          uom: 'M',
+          supplier_name: '',
+          description: fabDesc,
+          per_garment: '1.35',
+          allowance_value: '2',
+          allowance_mode: 'PCT'
+        }] : [];
         o = {
           id: `ob:${b.id}`,
           po_number: b.po_number || '',
@@ -511,7 +525,7 @@
             delivery_date: b.delivery_date || ''
           },
           skus: qty > 0 ? [{ color: 'STANDARD', size: b.size_range || 'ALL', quantity: qty }] : [],
-          bom: []
+          bom: seededBom
         };
       } else {
         if (!res.ok) { $('status-msg').textContent = 'Could not load order: HTTP ' + res.status; return; }
@@ -1325,4 +1339,154 @@
   void populatePODiffPicker();
   void loadNegotiations();
   refreshOBBulletinLink();
+})();
+
+// Live Costing Auto-Calculator & Required-Input Guidance Panel
+(function initLiveCostingPreview() {
+  if (window.__agiparelLiveCostingInit) return;
+  window.__agiparelLiveCostingInit = true;
+
+  function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+  function findPreviewCard() {
+    const headings = Array.from(document.querySelectorAll('h2, h3, h4, strong, div'));
+    const h = headings.find(el => el.children.length <= 2 && /Planning Preview Panel/i.test(el.textContent || ''));
+    return h ? h.closest('section, aside, .card, .panel, div[style*="border"]') || h.parentElement : null;
+  }
+
+  function ensureLivePanel() {
+    let box = document.getElementById('live-costing-guide');
+    if (box) return box;
+    const card = findPreviewCard();
+    if (!card) return null;
+    box = document.createElement('div');
+    box.id = 'live-costing-guide';
+    box.style.cssText = 'margin-top:12px;padding:12px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;font-size:12px;color:#0f172a;';
+    card.appendChild(box);
+    return box;
+  }
+
+  function computeLive() {
+    const box = ensureLivePanel();
+    if (!box) return;
+
+    // 1. Order Qty from matrix rows
+    let qty = 0;
+    document.querySelectorAll('#matrix-body tr').forEach(tr => {
+      const inputs = tr.querySelectorAll('input');
+      if (inputs.length >= 4) qty += num(inputs[3].value);
+    });
+
+    // 2. Total SAM from OB table rows
+    let sam = 0;
+    document.querySelectorAll('#ob-body tr').forEach(tr => {
+      const inputs = tr.querySelectorAll('input[type="number"]');
+      if (inputs.length >= 2) sam += num(inputs[1].value);
+      else if (inputs.length === 1) sam += num(inputs[0].value);
+    });
+    if (sam <= 0) {
+      const m = (document.body.textContent || '').match(/\(([0-9]+(?:\.[0-9]+)?)\s*SAM\)/i);
+      if (m) sam = num(m[1]);
+    }
+
+    // 3. CPM from Cost Master inputs
+    const expEl = document.querySelector('input[placeholder*="120000"]');
+    const minEl = document.querySelector('input[placeholder*="2400000"]');
+    const exp = expEl ? num(expEl.value) : 0;
+    const mins = minEl ? num(minEl.value) : 0;
+    const cpm = (exp > 0 && mins > 0) ? (exp / mins) : 0;
+
+    // 4. Material / pc from BOM rows
+    let matPerPc = 0;
+    let bomRows = 0;
+    document.querySelectorAll('#bom-body tr').forEach(tr => {
+      const nums = tr.querySelectorAll('input[type="number"]');
+      if (nums.length >= 3) {
+        bomRows += 1;
+        const rate = num(nums[0].value);
+        const waste = num(nums[1].value);
+        const price = num(nums[2].value);
+        matPerPc += rate * (1 + waste / 100) * price;
+      }
+    });
+
+    // 5. Margin % & Unit ID
+    const marginEl = document.getElementById('target-margin') || document.querySelector('input[value="14.0"]');
+    const marginPct = marginEl ? num(marginEl.value) : 14;
+    const unitEl = document.getElementById('unit-id') || document.querySelector('input[placeholder="e.g. UNIT-01"]');
+    const unitVal = unitEl ? unitEl.value.trim() : '';
+
+    const cmPerPc = sam * cpm;
+    const baseCost = matPerPc + cmPerPc;
+    const marginPerPc = marginPct < 95 ? (baseCost * (marginPct / (100 - marginPct))) : 0;
+    const fobPerPc = baseCost + marginPerPc;
+
+    // Missing inputs checklist
+    const missing = [];
+    if (!unitVal) missing.push('Unit ID (e.g. UNIT-01)');
+    if (cpm <= 0) missing.push('Paid-Minutes CPM (enter Factory Expense & Paid Work Minutes)');
+    if (qty <= 0) missing.push('Order Qty (add size/qty in Tab 1)');
+    if (bomRows === 0 || matPerPc <= 0) missing.push('BOM Material consumption & unit price (Tab 2)');
+
+    // Update the existing Planning Preview table cells if present
+    const card = findPreviewCard();
+    if (card) {
+      card.querySelectorAll('tr').forEach(tr => {
+        const label = (tr.children[0]?.textContent || '').trim();
+        const valCell = tr.children[1];
+        if (!valCell) return;
+        if (/Computed Order Qty/i.test(label) && qty > 0) valCell.textContent = qty.toLocaleString() + ' pcs';
+        if (/Paid-Minutes CPM/i.test(label) && cpm > 0) valCell.textContent = '$' + cpm.toFixed(4) + '/min';
+        if (/Material \/ pc/i.test(label) && matPerPc > 0) valCell.textContent = '$' + matPerPc.toFixed(2);
+        if (/CM \/ pc/i.test(label) && cmPerPc > 0) valCell.textContent = '$' + cmPerPc.toFixed(2);
+        if (/FOB \/ pc/i.test(label) && fobPerPc > 0) valCell.textContent = '$' + fobPerPc.toFixed(2);
+      });
+    }
+
+    // Visual cost breakdown bar
+    const total = fobPerPc > 0 ? fobPerPc : 1;
+    const pMat = Math.round((matPerPc / total) * 100);
+    const pCm = Math.round((cmPerPc / total) * 100);
+    const pMar = Math.max(0, 100 - pMat - pCm);
+
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="font-size:13px;color:#0f172a;">Live Costing Breakdown (Client Preview)</strong>
+        <span style="font-weight:700;font-size:14px;color:${fobPerPc > 0 ? '#0f766e' : '#64748b'};">${fobPerPc > 0 ? '$' + fobPerPc.toFixed(2) + ' / pc' : 'Awaiting inputs'}</span>
+      </div>
+      ${fobPerPc > 0 ? `
+      <div style="display:flex;height:10px;border-radius:999px;overflow:hidden;background:#e2e8f0;margin-bottom:8px;">
+        <div style="width:${pMat}%;background:#2563eb;" title="Material ${pMat}%"></div>
+        <div style="width:${pCm}%;background:#0d9488;" title="CM ${pCm}%"></div>
+        <div style="width:${pMar}%;background:#f59e0b;" title="Margin ${pMar}%"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px;text-align:center;">
+        <div style="background:#eff6ff;padding:6px;border-radius:6px;"><div style="color:#1d4ed8;font-weight:700;">$${matPerPc.toFixed(2)}</div><div style="font-size:10px;color:#475569;">Material (${pMat}%)</div></div>
+        <div style="background:#f0fdfa;padding:6px;border-radius:6px;"><div style="color:#0f766e;font-weight:700;">$${cmPerPc.toFixed(2)}</div><div style="font-size:10px;color:#475569;">CM · ${sam.toFixed(2)} SAM</div></div>
+        <div style="background:#fffbeb;padding:6px;border-radius:6px;"><div style="color:#b45309;font-weight:700;">$${marginPerPc.toFixed(2)}</div><div style="font-size:10px;color:#475569;">Margin (${marginPct}%)</div></div>
+      </div>
+      ${qty > 0 ? `<div style="font-size:11px;color:#334155;margin-bottom:8px;"><strong>Order Value:</strong> $${(fobPerPc * qty).toLocaleString(undefined,{maximumFractionDigits:0})} (${qty.toLocaleString()} pcs)</div>` : ''}
+      ` : ''}
+      ${missing.length ? `
+      <div style="padding:8px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;">
+        <div style="font-weight:700;margin-bottom:4px;">Required User Inputs (${missing.length}):</div>
+        <ul style="margin:0 0 6px 16px;padding:0;">${missing.map(m => `<li>${m}</li>`).join('')}</ul>
+        ${cpm <= 0 ? `<button type="button" id="btn-seed-cpm" style="padding:4px 8px;font-size:11px;border-radius:6px;border:1px solid #fdba74;background:#fff;color:#9a3412;cursor:pointer;font-weight:600;">Fill Baseline CPM ($120k / 2.4M min)</button>` : ''}
+      </div>` : `<div style="padding:6px 8px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-weight:600;">All required inputs present — click Save Draft &amp; Calculate FOB to persist.</div>`}
+    `;
+
+    const seedBtn = document.getElementById('btn-seed-cpm');
+    if (seedBtn) {
+      seedBtn.onclick = () => {
+        if (expEl) expEl.value = '120000';
+        if (minEl) minEl.value = '2400000';
+        if (unitEl && !unitEl.value.trim()) unitEl.value = 'UNIT-01';
+        computeLive();
+      };
+    }
+  }
+
+  document.addEventListener('input', computeLive, true);
+  document.addEventListener('change', computeLive, true);
+  setInterval(computeLive, 1200);
+  setTimeout(computeLive, 400);
 })();
