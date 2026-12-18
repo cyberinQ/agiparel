@@ -1839,6 +1839,7 @@
             bn.textContent = 'BOTTLENECK';
             descTd.appendChild(bn);
           }
+          const linkedMcForRow = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
           const isCheckerOp = String(op.machine_type || '').toUpperCase() === 'CHECKER' || Number(op.sam) === 0;
           const metaLine = document.createElement('div');
           metaLine.className = 'ob-calc-sub';
@@ -1854,7 +1855,7 @@
             partsMeta.push('Needs operator');
           } else if (!mcAssigned) {
             partsMeta.push('Needs machine');
-          } else if (linkedMc && normalizeIEMachineType(linkedMc.machine_type || linkedMc.canonical_class || '') !== reqType) {
+          } else if (linkedMcForRow && normalizeIEMachineType(linkedMc.machine_type || linkedMc.canonical_class || '') !== reqType) {
             partsMeta.push(`Type mismatch (${linkedMc.machine_type || linkedMc.canonical_class})`);
           } else {
             partsMeta.push('Ready');
