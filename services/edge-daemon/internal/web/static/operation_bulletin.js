@@ -1475,7 +1475,7 @@
     $('kpi-pitch').textContent = summary.effective_pitch_time > 0 && Math.abs(summary.effective_pitch_time - summary.basic_pitch_time) > 0.01
       ? `${summary.basic_pitch_time.toFixed(2)} / ${summary.effective_pitch_time.toFixed(2)}`
       : summary.basic_pitch_time.toFixed(2);
-    $('kpi-shift-eff').textContent = `${d.shift_minutes || 480} min @ ${d.target_efficiency_pct || 70}%`;
+    $('kpi-shift-eff').textContent = `${getLiveShiftMinutes()} min @ ${getLiveEfficiencyPct()}%`;
     $('kpi-balance-eff').textContent = summary.line_balance_eff_pct > 0 ? `${summary.line_balance_eff_pct.toFixed(1)}%` : '—';
     $('kpi-bottleneck').textContent = summary.bottleneck_operation_id
       ? `${summary.bottleneck_operation_id} (${summary.bottleneck_cycle_time.toFixed(2)} min/ws)`
@@ -1719,6 +1719,19 @@
           globalOpAlloc[pk] = round2((globalOpAlloc[pk] || 0) + (Number(o.operator_alloc > 0 ? o.operator_alloc : o.no_of_ws) || 0));
         }
       }
+      const shiftMinLocal = getLiveShiftMinutes();
+      const plannedDayLocal = Number(state.doc.planned_target_per_day) || summary.achievable_target || summary.peak_target || 0;
+      const opCoveredDayLocal = {};
+      for (const o of state.doc.operations || []) {
+        const ok = String(o.operation_id || '').trim().toUpperCase();
+        if (ok && String(o.operator_id || '').trim()) {
+          const sVal = Math.max(0, Number(o.sam) || 0);
+          const aVal = Number(o.operator_alloc > 0 ? o.operator_alloc : o.no_of_ws) || 1;
+          const eVal = (Number(o.operator_eff_pct) || 100) / 100;
+          const outDay = sVal > 0 ? Math.round((shiftMinLocal / sVal) * aVal * eVal) : plannedDayLocal;
+          opCoveredDayLocal[ok] = (opCoveredDayLocal[ok] || 0) + outDay;
+        }
+      }
       for (const o of state.doc.operations || []) {
         const ok = String(o.operation_id || '').trim().toUpperCase();
         if (ok && opRowTotals[ok] > 1) {
@@ -1818,14 +1831,88 @@
           slTd.textContent = String(op.sl_no);
           tr.appendChild(slTd);
 
-          // 2. Operation ID (fixed to this row's operation; no inline dropdown)
+          // 2. Operation ID (section-scoped dropdown: shows only operations belonging to this section)
           const opCodeCell = document.createElement('td');
           opCodeCell.className = 'col-opid ob-bold';
-          const codeSpan = document.createElement('span');
-          codeSpan.style.cssText = 'font-family:ui-monospace,Menlo,monospace;font-size:12px;font-weight:700;color:#0f172a;';
-          codeSpan.textContent = String(op.operation_id || '').trim() || '—';
-          opCodeCell.appendChild(codeSpan);
-          addPrintSpan(opCodeCell, op.operation_id || '');
+          const curCode = String(op.operation_id || '').trim();
+          if (locked) {
+            opCodeCell.textContent = curCode || '—';
+          } else {
+            const codeSel = document.createElement('select');
+            codeSel.className = 'ob-select-cell';
+            codeSel.title = `Operations in ${op.section} — pick an operation or add a new one`;
+            const rowSecNorm = normalizeSectionName(op.section);
+            const secLibOps = (state.masterOperations || []).filter((lib) => {
+              const libCode = String(lib.op_code || '').trim();
+              if (!libCode) return false;
+              if (curCode && libCode.toUpperCase() === curCode.toUpperCase()) return true;
+              return normalizeSectionName(lib.section_name || lib.section || '') === rowSecNorm;
+            });
+            let curIncluded = false;
+            for (const lib of secLibOps) {
+              const o = document.createElement('option');
+              o.value = lib.op_code;
+              o.textContent = `${lib.op_code} · ${lib.op_name}`;
+              if (curCode && lib.op_code.toUpperCase() === curCode.toUpperCase()) {
+                o.selected = true;
+                curIncluded = true;
+              }
+              codeSel.appendChild(o);
+            }
+            if (!curIncluded && curCode) {
+              const o = document.createElement('option');
+              o.value = curCode;
+              o.textContent = curCode;
+              o.selected = true;
+              codeSel.appendChild(o);
+            }
+            const addLibOpt = document.createElement('option');
+            addLibOpt.value = '__ADD_OP_LIB__';
+            addLibOpt.textContent = '+ Add New Operation (DB)…';
+            codeSel.appendChild(addLibOpt);
+
+            codeSel.addEventListener('change', () => {
+              if (codeSel.value === '__ADD_OP_LIB__') {
+                codeSel.value = op.operation_id || '';
+                openQuickAddMasterOpModal(gIdx);
+                return;
+              }
+              const val = codeSel.value.trim();
+              const lib = (state.masterOperations || []).find((x) => String(x.op_code || '').toUpperCase() === val.toUpperCase());
+              state.doc.operations[gIdx].operation_id = val;
+              if (lib) {
+                state.doc.operations[gIdx].description = lib.op_name;
+                const des = Number(lib.desired_sam || lib.base_sam) || 0;
+                const best = Number(lib.best_sam_achieved) || 0;
+                const avg = Number(lib.average_sam) || 0;
+                const plan = best > 0 ? best : des;
+                if (des > 0) state.doc.operations[gIdx].desired_sam = des;
+                if (best > 0) state.doc.operations[gIdx].best_sam_achieved = best;
+                if (avg > 0) state.doc.operations[gIdx].average_sam = avg;
+                if (plan > 0) {
+                  state.doc.operations[gIdx].planning_sam = plan;
+                  state.doc.operations[gIdx].sam = plan;
+                }
+                if (!state.doc.operations[gIdx].machine_id && lib.machine_type) {
+                  state.doc.operations[gIdx].machine_type = normalizeIEMachineType(lib.machine_type);
+                }
+                if (lib.rfid_role === 'QC_GATE' || lib.machine_type === 'CHECKER') {
+                  state.doc.operations[gIdx].track_validate = true;
+                }
+              }
+              if (state.doc.operations[gIdx].operator_id) {
+                state.doc.operations[gIdx].operator_eff_pct = lookupOperatorEff(
+                  state.doc.operations[gIdx].operator_id,
+                  val,
+                  state.doc.operations[gIdx].description
+                );
+              }
+              markDirty();
+              renderSheet();
+            });
+            opCodeCell.appendChild(codeSel);
+            addPrintSpan(opCodeCell, curCode);
+          }
           tr.appendChild(opCodeCell);
 
           // 3. Operation Description (auto-populated & wrapped for full visibility + background target/need hint)
@@ -1835,40 +1922,67 @@
           descDiv.style.cssText = 'white-space:pre-wrap;word-break:break-word;line-height:1.35;font-weight:600;';
           descDiv.textContent = op.description || op.operation_id || 'Operation';
           descTd.appendChild(descDiv);
-          const reqTypeLocal = normalizeIEMachineType(op.machine_type || 'SNLS');
-          const opKeyLocal = String(op.operation_id || '').trim().toUpperCase();
-          const opAssignedLocal = String(op.operator_id || '').trim();
-          const mcAssignedLocal = String(op.machine_id || op.workstation_id || '').trim();
           const mcMasterLocal = lookupMachineMaster(op.machine_id) || lookupMachineMaster(op.workstation_id);
+          const reqTypeLocal = normalizeIEMachineType(op.machine_type || '');
           const isCheckerLocal = reqTypeLocal === 'CHECKER' || Number(op.sam) === 0;
-          const grpOut = opGroupOutput[opKeyLocal] || { day: 0, hr: 0, rows: 0 };
-
-          const metaLine = document.createElement('div');
-          metaLine.className = 'ob-calc-sub';
-          metaLine.style.marginTop = '4px';
-          const partsMeta = [];
-          if (op._sub_total > 1) partsMeta.push(`Seat ${op._sub_index}/${op._sub_total}`);
+          if (op._sub_total > 1) {
+            const st = document.createElement('span');
+            st.className = 'ob-subrow-tag';
+            st.textContent = `Seat ${op._sub_index}/${op._sub_total}`;
+            descTd.appendChild(st);
+          }
           if (isCheckerLocal) {
-            partsMeta.push('QC Gate');
-          } else if (grpOut.rows > 0) {
-            partsMeta.push(grpOut.rows > 1
-              ? `Op total: ${grpOut.day.toLocaleString()}/d · ${grpOut.hr.toFixed(1)}/hr`
-              : `Cap: ${grpOut.day.toLocaleString()}/d · ${grpOut.hr.toFixed(1)}/hr`);
-          } else if (!opAssignedLocal) {
-            partsMeta.push(`Needs operator (${reqTypeLocal})`);
-          }
-          if (!isCheckerLocal && opAssignedLocal && !mcAssignedLocal) {
-            partsMeta.push(`Needs ${reqTypeLocal} machine`);
-          } else if (!isCheckerLocal && mcMasterLocal) {
-            const actualMcType = normalizeIEMachineType(mcMasterLocal.machine_type || mcMasterLocal.canonical_class || '');
-            if (actualMcType && actualMcType !== reqTypeLocal) {
-              const mcLabel = mcMasterLocal.station_id || mcMasterLocal.id || mcAssignedLocal;
-              partsMeta.push(`${mcLabel} is ${actualMcType} (req ${reqTypeLocal})`);
+            const qcChip = document.createElement('span');
+            qcChip.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#e0f2fe;color:#075985;';
+            qcChip.textContent = 'QC Gate · Manual Tap';
+            descTd.appendChild(qcChip);
+          } else {
+            if (reqTypeLocal) {
+              const needChip = document.createElement('span');
+              needChip.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;background:#f1f5f9;color:#334155;';
+              needChip.textContent = `Needs: ${reqTypeLocal}`;
+              descTd.appendChild(needChip);
             }
+            const opKeyC = String(op.operation_id || '').trim().toUpperCase();
+            const coveredDay = opCoveredDayLocal[opKeyC] || 0;
+            const cov = document.createElement('div');
+            cov.style.cssText = 'font-size:11px;font-weight:600;margin-top:3px;';
+            if (plannedDayLocal <= 0) {
+              cov.style.color = '#64748b';
+              cov.textContent = 'Set Target/Day in Step 1 to track daily coverage';
+            } else if (coveredDay >= plannedDayLocal) {
+              const over = coveredDay - plannedDayLocal;
+              cov.style.color = over > Math.round(plannedDayLocal * 0.10) ? '#b45309' : '#15803d';
+              cov.textContent = over > 0
+                ? `${coveredDay.toLocaleString()} / ${plannedDayLocal.toLocaleString()} pcs/d · +${over.toLocaleString()} over`
+                : `${coveredDay.toLocaleString()} / ${plannedDayLocal.toLocaleString()} pcs/d · Met`;
+            } else {
+              const shortBy = plannedDayLocal - coveredDay;
+              cov.style.color = '#b91c1c';
+              cov.textContent = `${coveredDay.toLocaleString()} / ${plannedDayLocal.toLocaleString()} pcs/d · Short ${shortBy.toLocaleString()}`;
+            }
+            if (mcMasterLocal) {
+              const actualMcType = normalizeIEMachineType(mcMasterLocal.machine_type || mcMasterLocal.canonical_class || '');
+              if (actualMcType && reqTypeLocal && actualMcType !== reqTypeLocal) {
+                const mcLabel = mcMasterLocal.station_id || mcMasterLocal.id || op.machine_id || op.workstation_id;
+                const warnSpan = document.createElement('span');
+                warnSpan.style.cssText = 'color:#b91c1c;font-weight:700;margin-left:6px;';
+                warnSpan.textContent = `· ${mcLabel} is ${actualMcType} (req ${reqTypeLocal})`;
+                cov.appendChild(warnSpan);
+              }
+            }
+            descTd.appendChild(cov);
           }
-          metaLine.textContent = partsMeta.join(' · ');
-          descTd.appendChild(metaLine);
-tr.appendChild(descTd);
+          if (op.track_validate) {
+            const vp = document.createElement('button');
+            vp.type = 'button';
+            vp.className = 'ob-validator-pill no-print';
+            vp.textContent = '✓ Manual Validator Check Required';
+            vp.title = op.validator_instruction || 'Validator must manually inspect and validate this operation in the line.';
+            vp.addEventListener('click', () => openQCWorkbenchModal(op));
+            descTd.appendChild(vp);
+          }
+          tr.appendChild(descTd);
 
           // 4. SAM (Planning SAM + Desired [IE editable] / Best / Average SAM from library, frozen at submission)
           const samTd = document.createElement('td');
@@ -1976,11 +2090,6 @@ tr.appendChild(descTd);
           const opKeyG = String(op.operator_id || '').trim().toUpperCase();
           const globalUsedPct = opKeyG ? Math.round((globalOpAlloc[opKeyG] || opAllocVal) * 100) : allocPct;
           const idlePct = Math.max(0, 100 - globalUsedPct);
-          const shiftMinRaw = Number(state.doc.shift_minutes) || 480;
-          const samVal = Number(op.sam) || 0;
-          const effFactorLocal = (Number(op.operator_eff_pct) || 100) / 100;
-          const localDayPcs = samVal > 0 ? Math.round((shiftMinRaw / samVal) * opAllocVal * effFactorLocal) : 0;
-          const localHrPcs = samVal > 0 ? ((60 / samVal) * opAllocVal * effFactorLocal).toFixed(1) : '0.0';
           if (locked) {
             allocTd.textContent = `${allocPct}%`;
           } else {
@@ -2003,26 +2112,19 @@ tr.appendChild(descTd);
             ov.className = 'ob-alloc-sub ob-alloc-over';
             ov.textContent = `+${allocPct - 100}% OT`;
             allocTd.appendChild(ov);
-          } else if (op._overage_pcs > 0) {
-            const ov = document.createElement('span');
-            ov.className = 'ob-alloc-sub ob-alloc-over';
-            ov.textContent = `+${op._overage_pcs} pcs over`;
-            allocTd.appendChild(ov);
           } else if (idlePct > 0) {
             const idl = document.createElement('span');
             idl.className = 'ob-alloc-sub ob-alloc-idle';
             idl.textContent = `${idlePct}% idle avail.`;
             allocTd.appendChild(idl);
           }
-          if (op.operator_id && samVal > 0) {
+          const localRowPcsDay = Number(op.sam) > 0
+            ? Math.round((shiftMinLocal / Number(op.sam)) * opAllocVal * ((Number(op.operator_eff_pct) || 100) / 100))
+            : plannedDayLocal;
+          if (localRowPcsDay > 0) {
             const tg = document.createElement('span');
             tg.className = 'ob-calc-sub';
-            tg.textContent = `${localDayPcs} pcs/d · ${localHrPcs}/hr`;
-            allocTd.appendChild(tg);
-          } else if (op.target_per_day > 0) {
-            const tg = document.createElement('span');
-            tg.className = 'ob-calc-sub';
-            tg.textContent = `${op.target_per_day} pcs/d`;
+            tg.textContent = `${localRowPcsDay.toLocaleString()} pcs/d`;
             allocTd.appendChild(tg);
           }
           tr.appendChild(allocTd);
@@ -3185,15 +3287,30 @@ tr.appendChild(descTd);
   let allocSelectedOps = new Map();
   let allocSelectedMcs = new Map();
 
+  function getLiveShiftMinutes() {
+    const hrsInp = Number($('v70-hdr-hrs')?.value || 0);
+    if (hrsInp > 0 && hrsInp <= 24) return Math.round(hrsInp * 60);
+    const minInp = Number($('inp-shift-min')?.value || 0);
+    if (minInp >= 60 && minInp <= 1440) return Math.round(minInp);
+    const docHrs = Number(state.doc.working_hours_per_day || 0);
+    if (docHrs > 0 && docHrs <= 24) return Math.round(docHrs * 60);
+    return Number(state.doc.shift_minutes) || 480;
+  }
+
+  function getLiveEfficiencyPct() {
+    const effInp = Number($('inp-eff-pct')?.value || 0);
+    if (effInp > 0 && effInp <= 200) return effInp;
+    return Number(state.doc.target_efficiency_pct) || 100;
+  }
+
   function getOBRowDailyTarget(op) {
-    const sMin = Number(state.doc.shift_minutes) || 480;
-    const ePct = Number(state.doc.target_efficiency_pct) || 70;
-    const effShift = sMin * (ePct / 100);
+    const sMin = getLiveShiftMinutes();
+    const ePct = getLiveEfficiencyPct();
     const computed = computeBulletin(
       state.doc.operations, sMin, ePct, state.doc.planned_target_per_day, state.ownedMachines, Number($('inp-order-qty')?.value || 0)
     );
     const planned = Number(state.doc.planned_target_per_day) || computed.summary.achievable_target || computed.summary.peak_target || 500;
-    return { planned, effShift };
+    return { planned, effShift: sMin };
   }
 
   function renderOperatorAllocRows() {
@@ -3695,8 +3812,13 @@ tr.appendChild(descTd);
         if (rowOp) {
           rowOp.operation_id = saved.op_code;
           rowOp.description = saved.op_name;
-          rowOp.sam = Number(saved.base_sam) || 0;
+          rowOp.section = normalizeSectionName(secName);
+          const sVal = Number(saved.base_sam || baseSAM) || 0;
+          rowOp.sam = sVal;
+          rowOp.desired_sam = sVal;
+          rowOp.planning_sam = sVal;
           if (!rowOp.machine_id && saved.machine_type) rowOp.machine_type = normalizeIEMachineType(saved.machine_type);
+          markDirty();
         }
         $('ob-quick-master-op-dialog')?.close();
         renderSheet();
