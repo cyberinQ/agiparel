@@ -1270,8 +1270,10 @@ func enrichOBBalanceMetricsV71(
 			eff = defaultEffPct
 		}
 		share := op.OperatorAlloc
-		if share <= 0 || share > 1.0 {
+		if share <= 0 {
 			share = 1.0
+		} else if share > 2.0 {
+			share = 2.0
 		}
 		planSAM := op.PlanningSAM
 		if planSAM <= 0 {

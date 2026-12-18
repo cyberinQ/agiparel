@@ -2639,6 +2639,36 @@
       });
       if (!res.ok) {
         const txt = await res.text();
+        if (res.status === 422 && txt.includes('ERR_GAP_REASON_REQUIRED') && !payload._gap_retry) {
+          const reason = window.prompt(
+            `${txt}\n\nEnter a gap reason to submit this bulletin to the Production Manager:`,
+            'Ramp-up / approved capacity gap'
+          );
+          if (reason && reason.trim()) {
+            const cleanReason = reason.trim();
+            for (const op of state.doc.operations || []) {
+              if (!String(op.gap_reason || '').trim()) op.gap_reason = cleanReason;
+            }
+            payload.operations = state.doc.operations;
+            payload._gap_retry = true;
+            const retryRes = await fetch('/api/v1/operation-bulletin', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (retryRes.ok) {
+              const retryData = await retryRes.json();
+              if (retryData.bulletin) state.doc = retryData.bulletin;
+              renderSheet();
+              setStatus('Bulletin submitted with IE gap reason.', 'ok');
+              return;
+            }
+            const retryTxt = await retryRes.text();
+            setStatus(`Action failed (${retryRes.status}): ${retryTxt}`, 'err');
+            return;
+          }
+        }
         setStatus(`Action failed (${res.status}): ${txt}`, 'err');
         return;
       }
