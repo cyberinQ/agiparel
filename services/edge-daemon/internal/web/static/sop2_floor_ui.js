@@ -419,3 +419,133 @@
     }, 'POST /sewing-plan-changed');
   });
 })();
+
+// Sprint 5: Floor NFC Handovers, Sewing Join, Recuts, Bundle Dispute & A4 Slip/Sticker Print
+(function () {
+  if (document.getElementById('sop2-floor-print-panel')) return;
+  const main = document.querySelector('main');
+  if (!main) return;
+  const sec = document.createElement('section');
+  sec.id = 'sop2-floor-print-panel';
+  sec.className = 'section';
+  sec.innerHTML = `
+    <div class="section-header">
+      <div><span class="step">02C</span><h2>Floor NFC Handover, Sewing Join, Recuts &amp; Bundle Slips</h2>
+      <p>Record NFC/UHF return handovers (§7.6), verify sewing-line sub-bundle joins (§7.5), log same-roll recuts (§9.1), raise bundle disputes (§8), and print A4 sub-bundle slips &amp; garment stickers (§7.2–7.4).</p></div>
+      <span class="chip">Floor Execution</span>
+    </div>
+    <div class="form-row" style="flex-wrap:wrap;gap:8px;align-items:end;">
+      <label>Issued NFC <input id="s5-iss-nfc" type="number" min="0" value="20" style="width:65px;"></label>
+      <label>Ret NFC <input id="s5-ret-nfc" type="number" min="0" value="20" style="width:65px;"></label>
+      <label>Issued UHF <input id="s5-iss-uhf" type="number" min="0" value="20" style="width:65px;"></label>
+      <label>Ret UHF <input id="s5-ret-uhf" type="number" min="0" value="20" style="width:65px;"></label>
+      <button type="button" id="s5-handover">Log Card Handover</button>
+    </div>
+    <div class="form-row" style="flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px;">
+      <label>First NFC UID <input id="s5-nfc1" placeholder="NFC-001" style="width:110px;"></label>
+      <label>Second NFC UID <input id="s5-nfc2" placeholder="NFC-002" style="width:110px;"></label>
+      <button type="button" id="s5-join" style="background:#0f766e;">Verify Sewing Join</button>
+      <label>Sub-Bundle <input id="s5-sb" placeholder="B-001-LF" style="width:105px;"></label>
+      <label>Garment # <input id="s5-gno" type="number" min="1" value="1" style="width:70px;"></label>
+      <label>Part <input id="s5-part" value="LEFT_FRONT" style="width:100px;"></label>
+      <button type="button" id="s5-recut" style="background:#b45309;">Log Same-Roll Recut</button>
+    </div>
+    <div class="form-row" style="flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px;">
+      <label>Family ID <input id="s5-fam" placeholder="FAM-001" style="width:105px;"></label>
+      <label>Bundle # <input id="s5-bno" type="number" min="1" value="1" style="width:65px;"></label>
+      <label>Pieces <input id="s5-pcs" type="number" min="1" value="25" style="width:65px;"></label>
+      <label>Dispute Reason <input id="s5-dispute-reason" placeholder="Missing left pocket sub-bundle" style="width:200px;"></label>
+      <button type="button" id="s5-dispute" style="background:#b91c1c;">Dispute Bundle (Reverse Stock)</button>
+      <button type="button" id="s5-print-slips" style="background:#1e293b;">Print Sub-Bundle Slips &amp; Stickers (A4)</button>
+    </div>
+    <pre id="s5-out" style="margin-top:8px;max-height:200px;overflow:auto;">Ready for floor NFC handover, join, recut, dispute, or A4 slip printing.</pre>`;
+  const footer = main.querySelector('footer');
+  if (footer) main.insertBefore(sec, footer);
+  else main.appendChild(sec);
+
+  const $ = (id) => document.getElementById(id);
+  const intakeId = () => ($('sop2-order')?.value || '').trim();
+  const lineId = () => ($('sop2-sewing-line')?.value || 'LINE-01').trim();
+  const actorNote = () => ($('s4-actor')?.value || $('sop2-actor')?.value || 'cutting-team').trim();
+  const show = (label, data, ok) => {
+    const el = $('s5-out');
+    if (el) el.textContent = `[${ok ? 'OK' : 'ERR'}] ${label}\n` + (typeof data === 'string' ? data : JSON.stringify(data, null, 2));
+  };
+  async function postJSON(url, body, label) {
+    try {
+      const r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const txt = await r.text();
+      let parsed = txt;
+      try { parsed = JSON.parse(txt); } catch (_) {}
+      show(label, parsed, r.ok);
+    } catch (e) { show(label, e.message, false); }
+  }
+
+  $('s5-handover')?.addEventListener('click', () => {
+    postJSON('/api/v1/cutting/sop2/nfc-handovers', {
+      line_id: lineId(),
+      issued_cards: Number($('s5-iss-nfc')?.value) || 0,
+      returned_cards: Number($('s5-ret-nfc')?.value) || 0,
+      issued_uhf: Number($('s5-iss-uhf')?.value) || 0,
+      returned_uhf: Number($('s5-ret-uhf')?.value) || 0,
+      line_handover_by: 'line-lead',
+      cutting_receiver_by: actorNote()
+    }, 'POST /nfc-handovers');
+  });
+
+  $('s5-join')?.addEventListener('click', () => {
+    postJSON('/api/v1/cutting/sop2/sewing-join', {
+      draft_id: intakeId(),
+      first_nfc_uid: ($('s5-nfc1')?.value || '').trim(),
+      second_nfc_uid: ($('s5-nfc2')?.value || '').trim(),
+      actor_note: actorNote()
+    }, 'POST /sewing-join');
+  });
+
+  $('s5-recut')?.addEventListener('click', () => {
+    const id = intakeId();
+    if (!id) return show('Log Recut', 'Select a PO first.', false);
+    postJSON('/api/v1/cutting/sop2/recuts', {
+      intake_id: id,
+      sub_bundle_code: ($('s5-sb')?.value || 'B-001-LF').trim(),
+      garment_no: Number($('s5-gno')?.value) || 1,
+      part_code: ($('s5-part')?.value || 'LEFT_FRONT').trim(),
+      recut: { roll_id: 'ROLL-1', source_roll_id: 'ROLL-1', meters_used: 0.5, reserve_meters_avail: 1.0, approved_by: actorNote() },
+      actor_note: actorNote()
+    }, 'POST /recuts');
+  });
+
+  $('s5-dispute')?.addEventListener('click', () => {
+    const id = intakeId();
+    const reason = ($('s5-dispute-reason')?.value || '').trim();
+    if (!id) return show('Bundle Dispute', 'Select a PO first.', false);
+    if (!reason) return show('Bundle Dispute', 'Enter a dispute reason (mandatory per SOP-2 §8).', false);
+    postJSON('/api/v1/cutting/sop2/bundle-issues', {
+      action: 'DISPUTE',
+      intake_id: id,
+      family_id: ($('s5-fam')?.value || 'FAM-001').trim(),
+      colour_code: ($('s4-colour')?.value || 'NAVY').trim(),
+      bundle_no: Number($('s5-bno')?.value) || 1,
+      sewing_line_id: lineId(),
+      pieces_issued: Number($('s5-pcs')?.value) || 25,
+      reason,
+      actor_note: actorNote()
+    }, 'POST /bundle-issues (DISPUTE)');
+  });
+
+  $('s5-print-slips')?.addEventListener('click', () => {
+    const po = intakeId() || 'PO-UNSELECTED';
+    const col = ($('s4-colour')?.value || 'NAVY').trim();
+    const bno = Number($('s5-bno')?.value) || 1;
+    const pcs = Number($('s5-pcs')?.value) || 25;
+    const part = ($('s5-part')?.value || 'LEFT_FRONT').trim();
+    const sb = ($('s5-sb')?.value || `B-${po}-${col}-${String(bno).padStart(3, '0')}-${part}`).trim();
+    const startNo = (bno - 1) * pcs + 1;
+    const endNo = startNo + pcs - 1;
+    const stickers = Array.from({ length: Math.min(pcs, 60) }, (_, i) => `<span style="display:inline-block;border:1px dashed #64748b;padding:4px 8px;margin:3px;font:700 12px monospace;">#${startNo + i} (${part})</span>`).join('');
+    const w = window.open('', '_blank', 'width=900,height=700');
+    if (!w) return show('Print Slips', 'Popup blocked — allow popups for this site.', false);
+    w.document.write(`<!doctype html><html><head><title>Sub-Bundle Slip ${sb}</title><style>@page{size:A4;margin:12mm;}body{font-family:system-ui,sans-serif;color:#0f172a;}table{width:100%;border-collapse:collapse;margin-bottom:16px;}td,th{border:1px solid #94a3b8;padding:6px 10px;text-align:left;font-size:13px;}</style></head><body><h2>Sub-Bundle Paper Slip (Cut-SOP-2 §7.4)</h2><table><tr><th>PO / Intake</th><td>${po}</td><th>Colour</th><td>${col}</td></tr><tr><th>Sub-Bundle No.</th><td><strong>${sb}</strong></td><th>Bundle #</th><td>${bno}</td></tr><tr><th>Part Name</th><td>${part}</td><th>Quantity</th><td>${pcs} pcs</td></tr><tr><th>Piece Numbers</th><td><strong>${startNo} – ${endNo}</strong></td><th>Sewing Line</th><td>${lineId()}</td></tr></table><h3>Garment Number Stickers (§7.2)</h3><div>${stickers}</div><script>window.print();</script></body></html>`);
+    w.document.close();
+  });
+})();
