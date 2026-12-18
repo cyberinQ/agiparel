@@ -1840,50 +1840,27 @@
             descTd.appendChild(bn);
           }
           const isCheckerOp = String(op.machine_type || '').toUpperCase() === 'CHECKER' || Number(op.sam) === 0;
+          const metaLine = document.createElement('div');
+          metaLine.className = 'ob-calc-sub';
+          metaLine.style.marginTop = '4px';
+          const reqType = normalizeIEMachineType(op.machine_type || 'SNLS');
+          const opAssigned = String(op.operator_id || '').trim();
+          const mcAssigned = String(op.machine_id || op.workstation_id || '').trim();
+          const partsMeta = [`Req: ${reqType}`];
+          if (op._sub_total > 1) partsMeta.push(`Seat ${op._sub_index}/${op._sub_total}`);
           if (isCheckerOp) {
-            const qcChip = document.createElement('span');
-            qcChip.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#e0f2fe;color:#075985;';
-            qcChip.textContent = 'QC Gate · Manual Tap';
-            descTd.appendChild(qcChip);
-          } else if (typeof op.balance_pct === 'number' && op.balance_color) {
-            const tgtHr = Number(op.target_hr || 0);
-            const hasOpAssigned = Boolean(String(op.operator_id || '').trim());
-            const bp = document.createElement('span');
-            if (tgtHr <= 0) {
-              bp.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#f1f5f9;color:#475569;';
-              bp.textContent = 'Set Target/Day';
-            } else {
-              const effBal = hasOpAssigned ? op.balance_pct : 0;
-              const effCol = hasOpAssigned ? op.balance_color : 'RED';
-              const bg = effCol === 'GREEN' ? '#dcfce7' : (effCol === 'AMBER' ? '#fef3c7' : '#fee2e2');
-              const fg = effCol === 'GREEN' ? '#166534' : (effCol === 'AMBER' ? '#92400e' : '#991b1b');
-              bp.style.cssText = `display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:${bg};color:${fg};`;
-              bp.textContent = `Bal ${effBal.toFixed(1)}%`;
-              bp.title = `Combined op capacity: ${Number(hasOpAssigned ? op.assigned_cap_hr : 0).toFixed(1)} vs target ${tgtHr.toFixed(1)} pcs/hr (Green >=100%, Amber 90-99%, Red <90%)`;
-            }
-            descTd.appendChild(bp);
-            const meta = document.createElement('div');
-            meta.style.cssText = 'font-size:10px;color:#475569;margin-top:2px;';
-            meta.textContent = tgtHr > 0
-              ? `Theo: ${Number(op.theoretical_ops || 0).toFixed(2)} ops · Cap: ${Number(hasOpAssigned ? op.assigned_cap_hr : 0).toFixed(1)} / ${tgtHr.toFixed(1)} pcs/hr` + (op.gap_reason ? ` · Gap: ${op.gap_reason}` : '')
-              : 'Enter Target / Day in Step 1 to calculate theoretical operators & balance %';
-            descTd.appendChild(meta);
+            partsMeta.push('QC Gate');
+          } else if (!opAssigned) {
+            partsMeta.push('Needs operator');
+          } else if (!mcAssigned) {
+            partsMeta.push('Needs machine');
+          } else if (linkedMc && normalizeIEMachineType(linkedMc.machine_type || linkedMc.canonical_class || '') !== reqType) {
+            partsMeta.push(`Type mismatch (${linkedMc.machine_type || linkedMc.canonical_class})`);
+          } else {
+            partsMeta.push('Ready');
           }
-          if (op.operation_order >= 2) {
-            const ord = document.createElement('span');
-            ord.style.cssText = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;background:#e0e7ff;color:#3730a3;';
-            ord.textContent = op.operation_order === 2 ? '2nd Op (90%)' : `${op.operation_order}th Op (80%)`;
-            descTd.appendChild(ord);
-          }
-          if (op.track_validate) {
-            const vp = document.createElement('button');
-            vp.type = 'button';
-            vp.className = 'ob-validator-pill no-print';
-            vp.textContent = '✓ Manual Validator Check Required';
-            vp.title = op.validator_instruction || 'Validator must manually inspect and validate this operation in the line.';
-            vp.addEventListener('click', () => openQCWorkbenchModal(op));
-            descTd.appendChild(vp);
-          }
+          metaLine.textContent = partsMeta.join(' · ');
+          descTd.appendChild(metaLine);
           tr.appendChild(descTd);
 
           // 4. SAM (Planning SAM + Desired [IE editable] / Best / Average SAM from library, frozen at submission)
@@ -1992,6 +1969,11 @@
           const opKeyG = String(op.operator_id || '').trim().toUpperCase();
           const globalUsedPct = opKeyG ? Math.round((globalOpAlloc[opKeyG] || opAllocVal) * 100) : allocPct;
           const idlePct = Math.max(0, 100 - globalUsedPct);
+          const shiftMinRaw = Number(state.doc.shift_minutes) || 480;
+          const samVal = Number(op.sam) || 0;
+          const effFactorLocal = (Number(op.operator_eff_pct) || 100) / 100;
+          const localDayPcs = samVal > 0 ? Math.round((shiftMinRaw / samVal) * opAllocVal * effFactorLocal) : 0;
+          const localHrPcs = samVal > 0 ? ((60 / samVal) * opAllocVal * effFactorLocal).toFixed(1) : '0.0';
           if (locked) {
             allocTd.textContent = `${allocPct}%`;
           } else {
@@ -2025,7 +2007,12 @@
             idl.textContent = `${idlePct}% idle avail.`;
             allocTd.appendChild(idl);
           }
-          if (op.target_per_day > 0) {
+          if (op.operator_id && samVal > 0) {
+            const tg = document.createElement('span');
+            tg.className = 'ob-calc-sub';
+            tg.textContent = `${localDayPcs} pcs/d · ${localHrPcs}/hr`;
+            allocTd.appendChild(tg);
+          } else if (op.target_per_day > 0) {
             const tg = document.createElement('span');
             tg.className = 'ob-calc-sub';
             tg.textContent = `${op.target_per_day} pcs/d`;
