@@ -6,7 +6,8 @@
     registryFields: [],
     aliases: [],
     customValues: {},
-    submittedDraft: null
+    submittedDraft: null,
+    lastContextKey: ''
   };
 
   function $(id) { return document.getElementById(id); }
@@ -32,7 +33,7 @@
   function showInlineStatus(msg, kind) {
     const el = $('m02-approve-status');
     if (!el) return;
-    el.textContent = msg;
+    el.textContent = msg || '';
     el.style.display = msg ? 'inline-block' : 'none';
     el.style.background = kind === 'err' ? '#fef2f2' : kind === 'warn' ? '#fffbeb' : '#ecfdf5';
     el.style.color = kind === 'err' ? '#991b1b' : kind === 'warn' ? '#92400e' : '#065f46';
@@ -41,11 +42,31 @@
 
   function isTechPackOnlyMode() {
     const modePO = $('mode-po');
-    return modePO ? !modePO.checked : false;
+    const poVal = ($('po-number')?.value || '').trim().toUpperCase();
+    if (modePO && !modePO.checked) return true;
+    return poVal.startsWith('INQ-');
   }
 
   function packageLabel() {
     return isTechPackOnlyMode() ? 'Tech Pack' : 'Tech Pack & PO';
+  }
+
+  function currentContextKey() {
+    const mode = isTechPackOnlyMode() ? 'TP' : 'PO';
+    const po = ($('po-number')?.value || '').trim().toUpperCase();
+    const st = ($('style-code')?.value || '').trim().toUpperCase();
+    return `${mode}|${po}|${st}`;
+  }
+
+  function suppressRedundantLegacyCards() {
+    const ackLabel = $('acknowledged')?.closest('label');
+    if (ackLabel) ackLabel.style.display = 'none';
+    const legacyStageRow = $('stage')?.parentElement;
+    if (legacyStageRow) legacyStageRow.style.display = 'none';
+    const legacyMsg = $('stage-message');
+    if (legacyMsg) legacyMsg.style.display = 'none';
+    const legacyResult = $('result');
+    if (legacyResult) legacyResult.style.display = 'none';
   }
 
   function autoSelectFromModule09() {
@@ -90,6 +111,9 @@
     const appBtn = $('m02-btn-approve-publish');
     const pkg = packageLabel();
     const poNum = ($('po-number')?.value || '').trim();
+    const styleCode = ($('style-code')?.value || '').trim();
+    const tag = isTechPackOnlyMode() ? (styleCode || poNum) : (poNum || styleCode);
+
     if (subBtn) {
       subBtn.textContent = `1. Submit ${pkg} for Approval`;
     }
@@ -98,17 +122,19 @@
     appBtn.disabled = !ready;
     appBtn.style.background = ready ? '#059669' : '#94a3b8';
     appBtn.style.cursor = ready ? 'pointer' : 'not-allowed';
-    appBtn.textContent = poNum
-      ? `2. Approve & Publish ${pkg} (${poNum})`
-      : `2. Approve & Publish ${pkg} (Live)`;
+    appBtn.textContent = tag
+      ? `2. Approve & Publish ${pkg} (${tag})`
+      : `2. Approve & Publish ${pkg}`;
   }
 
   async function checkSubmittedSnapshot() {
     const poNum = ($('po-number')?.value || '').trim();
     const styleCode = ($('style-code')?.value || '').trim();
     if (!poNum || !styleCode) return;
+    const reqKey = currentContextKey();
     try {
       const res = await apiJSON(`/api/v1/po-staging?status=SUBMITTED&po_number=${encodeURIComponent(poNum)}&style_code=${encodeURIComponent(styleCode)}`);
+      if (currentContextKey() !== reqKey) return;
       const list = Array.isArray(res.drafts) ? res.drafts : [];
       if (list.length > 0) {
         state.submittedDraft = list[0];
@@ -121,19 +147,26 @@
     } catch (_) {}
   }
 
+  function pollDocumentContext() {
+    suppressRedundantLegacyCards();
+    const key = currentContextKey();
+    if (key !== state.lastContextKey) {
+      state.lastContextKey = key;
+      state.submittedDraft = null;
+      showInlineStatus('', 'ok');
+      syncGateButtons();
+      if (($('po-number')?.value || '').trim() && ($('style-code')?.value || '').trim()) {
+        checkSubmittedSnapshot();
+      }
+    }
+  }
+
   function injectUnifiedFooter() {
     const noteEl = $('review-note');
     if (!noteEl || $('m02-unified-footer')) return;
 
-    // Hide legacy competing checkbox, legacy stage button, and legacy stage-message
-    const ackLabel = $('acknowledged')?.closest('label');
-    if (ackLabel) ackLabel.style.display = 'none';
-    const legacyStageRow = $('stage')?.parentElement;
-    if (legacyStageRow) legacyStageRow.style.display = 'none';
-    const legacyMsg = $('stage-message');
-    if (legacyMsg) legacyMsg.style.display = 'none';
+    suppressRedundantLegacyCards();
 
-    // 1. Collapsed Corner-Case Drawer ABOVE Review note
     const drawerWrap = document.createElement('div');
     drawerWrap.id = 'm02-corner-drawer';
     drawerWrap.style.cssText = 'margin:12px 0;';
@@ -163,25 +196,26 @@
     `;
     noteEl.parentElement.parentElement.insertBefore(drawerWrap, noteEl.parentElement);
 
-    // 2. Single Unified Action Footer BELOW Review note
     const footer = document.createElement('div');
     footer.id = 'm02-unified-footer';
     footer.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;padding:12px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;';
     footer.innerHTML = `
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <button type="button" id="m02-btn-save-wip" style="padding:8px 14px;font-size:13px;font-weight:700;background:#fff;color:#0f172a;border:1px solid #94a3b8;border-radius:7px;cursor:pointer;">💾 Save WIP (Pause &amp; Resume)</button>
+        <button type="button" id="m02-btn-save-wip" style="padding:8px 14px;font-size:13px;font-weight:700;background:#fff;color:#0f172a;border:1px solid #94a3b8;border-radius:7px;cursor:pointer;">💾 Save WIP</button>
         <span id="m02-approve-status" style="display:none;padding:6px 12px;border-radius:6px;border:1px solid transparent;font-size:12px;font-weight:600;max-width:520px;"></span>
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <button type="button" id="m02-btn-submit-review" style="padding:9px 16px;font-size:13px;font-weight:700;background:#0284c7;color:#fff;border:none;border-radius:7px;cursor:pointer;">1. Submit Tech Pack &amp; PO for Approval</button>
-        <button type="button" id="m02-btn-approve-publish" disabled style="padding:9px 18px;font-size:13px;font-weight:700;background:#94a3b8;color:#fff;border:none;border-radius:7px;cursor:not-allowed;">2. Approve &amp; Publish Tech Pack &amp; PO (Live)</button>
+        <button type="button" id="m02-btn-submit-review" style="padding:9px 16px;font-size:13px;font-weight:700;background:#0284c7;color:#fff;border:none;border-radius:7px;cursor:pointer;">1. Submit for Approval</button>
+        <button type="button" id="m02-btn-approve-publish" disabled style="padding:9px 18px;font-size:13px;font-weight:700;background:#94a3b8;color:#fff;border:none;border-radius:7px;cursor:not-allowed;">2. Approve &amp; Publish</button>
       </div>
     `;
     noteEl.parentElement.insertAdjacentElement('afterend', footer);
 
-    $('po-number')?.addEventListener('input', syncGateButtons);
-    $('style-code')?.addEventListener('input', syncGateButtons);
-    $('mode-po')?.addEventListener('change', syncGateButtons);
+    $('po-number')?.addEventListener('input', pollDocumentContext);
+    $('style-code')?.addEventListener('input', pollDocumentContext);
+    $('mode-po')?.addEventListener('change', pollDocumentContext);
+    $('po-source')?.addEventListener('change', pollDocumentContext);
+    $('bom-source')?.addEventListener('change', pollDocumentContext);
 
     $('m02-btn-save-wip')?.addEventListener('click', saveDurableWIP);
     $('m02-btn-submit-review')?.addEventListener('click', submitForApproval);
@@ -302,10 +336,10 @@
   }
 
   function buildVerifiedPayload() {
-    const poNum = ($('po-number')?.value || '').trim() || (isTechPackOnlyMode() ? `INQ-${($('style-code')?.value || '').trim()}` : '');
     const styleCode = ($('style-code')?.value || '').trim();
+    const poNum = ($('po-number')?.value || '').trim() || (isTechPackOnlyMode() && styleCode ? `INQ-${styleCode}` : '');
     if (!poNum || !styleCode) {
-      showInlineStatus('Enter both PO Number and Style Code first.', 'err');
+      showInlineStatus('Enter both PO/Inquiry Number and Style Code first.', 'err');
       return null;
     }
     const skus = collectSKUsFromWorksheet();
@@ -340,10 +374,9 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'IN_REVIEW', payload })
       });
-      // Also trigger buyer_review.js floating WIP save button if present
       const floatSave = $('floating-wip-bar')?.querySelector('button');
       if (floatSave) floatSave.click();
-      showInlineStatus(`✓ WIP saved to server (${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM). Safe to close browser and resume anytime.`, 'ok');
+      showInlineStatus(`✓ WIP saved (${payload.po_number} · ${payload.bom.length} BOM). Safe to close and resume anytime.`, 'ok');
     } catch (err) {
       showInlineStatus(`Could not save WIP: ${err.message}`, 'err');
     }
@@ -359,7 +392,7 @@
       });
       state.submittedDraft = { id: res.id, updated_by: res.updated_by || 'you', updated_at: new Date().toISOString() };
       syncGateButtons();
-      showInlineStatus(`✓ Step 1 Submitted (${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM) by ${res.updated_by || 'you'}. Click Step 2 to Approve & Publish.`, 'ok');
+      showInlineStatus(`✓ Step 1 Submitted (${packageLabel()} ${payload.po_number} · ${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM). Click Step 2 to Approve.`, 'ok');
     } catch (err) {
       showInlineStatus(err.message, 'err');
     }
@@ -379,7 +412,7 @@
       });
       state.submittedDraft = null;
       syncGateButtons();
-      showInlineStatus(`✓ Published ${packageLabel()} ${payload.po_number} (${payload.style_code} · ${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM) to OB, Costing, Cutting & Stores.`, 'ok');
+      showInlineStatus(`✓ Published ${packageLabel()} ${payload.po_number} (${payload.style_code} · ${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM) to Factory.`, 'ok');
       await refreshRegistries();
     } catch (err) {
       const detail = err.data?.math_report?.errors ? ` (${err.data.math_report.errors.join('; ')})` : '';
@@ -408,6 +441,6 @@
     injectUnifiedFooter();
     refreshRegistries();
     autoSelectFromModule09();
-    setTimeout(() => { syncGateButtons(); checkSubmittedSnapshot(); }, 800);
+    setInterval(pollDocumentContext, 400);
   });
 })();
