@@ -175,10 +175,29 @@
     `).join('');
   }
 
+  function readTableRows(id) {
+    const tbody = $(id);
+    if (!tbody) return [];
+    return Array.from(tbody.querySelectorAll('tr')).map((tr) => {
+      const d = {};
+      for (const node of tr.querySelectorAll('[data-field]')) {
+        let val = node.value;
+        if (typeof val === 'string') val = val.trim();
+        if (node.dataset.field === 'quantity' || node.dataset.field === 'source_ordinal') {
+          val = val === '' ? null : Number(val);
+        }
+        d[node.dataset.field] = val;
+      }
+      if (tr.dataset.packRatio) d.pack_ratio = tr.dataset.packRatio;
+      if (tr.dataset.unitCost) d.unit_cost = tr.dataset.unitCost;
+      if (tr.dataset.colorCode && !d.color_code) d.color_code = tr.dataset.colorCode;
+      if (tr.dataset.docUnitCost && !d.doc_unit_cost) d.doc_unit_cost = tr.dataset.docUnitCost;
+      return d;
+    });
+  }
+
   function collectSKUsFromWorksheet() {
-    const tbody = $('sku-rows');
-    if (!tbody || typeof readRows !== 'function') return [];
-    const rawRows = readRows('sku-rows');
+    const rawRows = readTableRows('sku-rows');
     const byKey = new Map();
     for (const r of rawRows) {
       const qty = Number(r.quantity ?? r.ordered_qty ?? 0) || 0;
@@ -209,9 +228,7 @@
   }
 
   function collectBOMFromWorksheet() {
-    const tbody = $('bom-rows');
-    if (!tbody || typeof readRows !== 'function') return [];
-    const rawRows = readRows('bom-rows');
+    const rawRows = readTableRows('bom-rows');
     return rawRows
       .filter((r) => String(r.material_sku || '').trim() !== '')
       .map((r, idx) => ({
