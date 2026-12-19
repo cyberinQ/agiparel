@@ -318,8 +318,8 @@ async function inspect(id){
       btn.style.cssText = 'display:inline-block;margin-top:8px;padding:6px 12px;background:#059669;color:#fff;font-size:12px;font-weight:700;border-radius:6px;text-decoration:none;';
       rEl.parentElement.appendChild(btn);
     }
-    btn.textContent = 'Review / Edit / Amend PO →';
-    btn.href = '/order-intake?source_document_id=' + encodeURIComponent(d.id || '') + '&source_filename=' + encodeURIComponent(d.filename || '') + '#po-hitl-workbench-v72';
+    btn.textContent = 'Review / Edit / Amend in Module 02 →';
+    btn.href = '/buyer-review?source_document_id=' + encodeURIComponent(d.id || '') + '&source_filename=' + encodeURIComponent(d.filename || '');
   })();
   $('download-source').hidden=false;$('download-source').href=`/api/v1/documents/${encodeURIComponent(id)}/source`;
   document.dispatchEvent(new CustomEvent('agiparel-document-selected',{detail:{id}}));
