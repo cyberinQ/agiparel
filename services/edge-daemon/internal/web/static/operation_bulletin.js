@@ -1340,6 +1340,8 @@
     $('inp-shift-min').value = d.shift_minutes || 480;
     $('inp-eff-pct').value = d.target_efficiency_pct || 100;
     $('inp-planned-target').value = d.planned_target_per_day || 0;
+    if ($('v70-hdr-cut-allow') && d.cutting_allowance_pct != null) $('v70-hdr-cut-allow').value = d.cutting_allowance_pct;
+    if ($('v70-hdr-startup') && d.startup_hours != null) $('v70-hdr-startup').value = d.startup_hours;
     if (Number(d.order_qty) > 0 && $('inp-order-qty')) {
       $('inp-order-qty').value = String(d.order_qty);
     }
@@ -4374,8 +4376,9 @@
     } catch (_) {}
 
     const norm = (v) => String(v || '').trim().toUpperCase();
-    const curPO = norm(document.getElementById('inp-po')?.value || new URLSearchParams(location.search).get('po_number'));
-    const curStyle = norm(document.getElementById('inp-style')?.value || new URLSearchParams(location.search).get('style_code'));
+    const qp = new URLSearchParams(location.search);
+    const curPO = norm(qp.get('po') || document.getElementById('inp-po')?.value);
+    const curStyle = norm(qp.get('style') || document.getElementById('inp-style')?.value);
 
     sel.innerHTML = '';
     const ph = document.createElement('option');
@@ -4389,8 +4392,8 @@
       opt.value = key;
       opt.dataset.po = item.po_number || '';
       opt.dataset.style = item.style_code || '';
+      opt.dataset.buyer = item.buyer_org || '';
       opt.dataset.qty = String(item.ordered_qty || 0);
-      opt.dataset.intakeId = item.intake_id || '';
       const matchedBul = bulletins.find((b) => norm(b.po_number) === norm(item.po_number) && norm(b.style_code) === norm(item.style_code));
       if (matchedBul && matchedBul.id) opt.dataset.bulletinId = matchedBul.id;
       const qtyTxt = Number(item.ordered_qty || 0).toLocaleString();
@@ -4403,21 +4406,31 @@
       const opt = sel.options[sel.selectedIndex];
       if (!opt || !opt.value) return;
       const params = new URLSearchParams();
-      if (opt.dataset.bulletinId) {
-        params.set('id', opt.dataset.bulletinId);
-      }
-      if (opt.dataset.po) params.set('po_number', opt.dataset.po);
-      if (opt.dataset.style) params.set('style_code', opt.dataset.style);
+      if (opt.dataset.bulletinId) params.set('id', opt.dataset.bulletinId);
+      if (opt.dataset.style) params.set('style', opt.dataset.style);
+      if (opt.dataset.po) params.set('po', opt.dataset.po);
+      if (opt.dataset.buyer) params.set('buyer', opt.dataset.buyer);
       if (opt.dataset.qty && Number(opt.dataset.qty) > 0) params.set('order_qty', opt.dataset.qty);
       window.location.href = '/operation-bulletin?' + params.toString();
     });
 
-    // Internal Consistency Check: compare loaded OB fields vs canonical approved intake
     function runConsistencyCheck() {
       const obPO = norm(document.getElementById('inp-po')?.value);
       const obStyle = norm(document.getElementById('inp-style')?.value);
       const obQty = Number(document.getElementById('inp-order-qty')?.value || 0);
       if (!obPO && !obStyle) return;
+
+      // Keep switcher and Product Type aligned to the loaded OB's canonical (PO, Style)
+      const activeKey = `${obPO}|${obStyle}`;
+      if (sel.value !== activeKey && Array.from(sel.options).some((o) => o.value === activeKey)) {
+        sel.value = activeKey;
+      }
+      const ptypeSel = document.getElementById('v70-ptype-sel');
+      if (ptypeSel && obStyle) {
+        const pOpt = Array.from(ptypeSel.options).find((o) => norm(o.textContent).includes(obStyle));
+        if (pOpt && ptypeSel.value !== pOpt.value) ptypeSel.value = pOpt.value;
+      }
+
       const match = intakes.find((x) => norm(x.po_number) === obPO && norm(x.style_code) === obStyle);
       if (!match) {
         badge.style.display = 'inline-block';
