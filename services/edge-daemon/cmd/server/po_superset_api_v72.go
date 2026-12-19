@@ -1,0 +1,431 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/intake"
+)
+
+// GET  /api/v1/po-staging         -> list IN_REVIEW staging drafts (or ?id=<uuid> for one)
+// POST /api/v1/po-staging         -> upsert an IN_REVIEW staging draft + deterministic math report
+func (s *EdgeServer) handlePOStagingV72(w http.ResponseWriter, r *http.Request) {
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	switch r.Method {
+	case http.MethodGet:
+		idQ := strings.TrimSpace(r.URL.Query().Get("id"))
+		statusQ := strings.TrimSpace(r.URL.Query().Get("status"))
+		if statusQ == "" {
+			statusQ = "IN_REVIEW"
+		}
+		if idQ != "" {
+			var row struct {
+				ID               string          `json:"id"`
+				SourceDocumentID string          `json:"source_document_id"`
+				PONumber         string          `json:"po_number"`
+				StyleCode        string          `json:"style_code"`
+				BuyerOrg         string          `json:"buyer_org"`
+				Status           string          `json:"status"`
+				Payload          json.RawMessage `json:"payload"`
+				MathReport       json.RawMessage `json:"math_report"`
+				UpdatedBy        string          `json:"updated_by"`
+				UpdatedAt        time.Time       `json:"updated_at"`
+				ApprovedIntakeID sql.NullString  `json:"-"`
+			}
+			var rawPayload, rawMath []byte
+			qErr := tx.QueryRowContext(ctx, `
+				SELECT id::text, source_document_id, po_number, style_code, buyer_org, status,
+				       payload, math_report, updated_by, updated_at, approved_intake_id
+				  FROM public.po_staging_drafts_v72
+				 WHERE tenant_id = $1 AND id = $2::uuid
+			`, tenant, idQ).Scan(
+				&row.ID, &row.SourceDocumentID, &row.PONumber, &row.StyleCode, &row.BuyerOrg,
+				&row.Status, &rawPayload, &rawMath, &row.UpdatedBy, &row.UpdatedAt, &row.ApprovedIntakeID,
+			)
+			if errors.Is(qErr, sql.ErrNoRows) {
+				docJSON(w, http.StatusNotFound, map[string]any{"error": "staging draft not found"})
+				return
+			}
+			if qErr != nil {
+				docJSON(w, http.StatusInternalServerError, map[string]any{"error": qErr.Error()})
+				return
+			}
+			row.Payload = rawPayload
+			row.MathReport = rawMath
+			_ = tx.Commit()
+			docJSON(w, http.StatusOK, map[string]any{
+				"draft":              row,
+				"approved_intake_id": row.ApprovedIntakeID.String,
+			})
+			return
+		}
+
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT id::text, source_document_id, po_number, style_code, buyer_org, status,
+			       math_report, updated_by, updated_at
+			  FROM public.po_staging_drafts_v72
+			 WHERE tenant_id = $1 AND status = $2
+			 ORDER BY updated_at DESC
+			 LIMIT 100
+		`, tenant, statusQ)
+		if qErr != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": qErr.Error()})
+			return
+		}
+		defer rows.Close()
+		list := make([]map[string]any, 0)
+		for rows.Next() {
+			var id, srcDoc, poNum, styleCode, buyerOrg, st, updBy string
+			var rawMath []byte
+			var updAt time.Time
+			if err := rows.Scan(&id, &srcDoc, &poNum, &styleCode, &buyerOrg, &st, &rawMath, &updBy, &updAt); err != nil {
+				continue
+			}
+			list = append(list, map[string]any{
+				"id":                 id,
+				"source_document_id": srcDoc,
+				"po_number":          poNum,
+				"style_code":         styleCode,
+				"buyer_org":          buyerOrg,
+				"status":             st,
+				"math_report":        json.RawMessage(rawMath),
+				"updated_by":         updBy,
+				"updated_at":         updAt,
+			})
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"drafts": list})
+
+	case http.MethodPost:
+		var req struct {
+			ID               string                  `json:"id,omitempty"`
+			SourceDocumentID string                  `json:"source_document_id,omitempty"`
+			UpdatedBy        string                  `json:"updated_by,omitempty"`
+			Payload          intake.POApprovePayload `json:"payload"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			docJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON payload"})
+			return
+		}
+		mathRep := intake.ValidatePOMath(req.Payload)
+		payloadBytes, _ := json.Marshal(req.Payload)
+		mathBytes, _ := json.Marshal(mathRep)
+		actor := strings.TrimSpace(req.UpdatedBy)
+		if actor == "" {
+			actor = "hitl_reviewer"
+		}
+
+		var savedID string
+		if strings.TrimSpace(req.ID) != "" {
+			err = tx.QueryRowContext(ctx, `
+				UPDATE public.po_staging_drafts_v72
+				   SET source_document_id = $3,
+				       po_number = $4,
+				       style_code = $5,
+				       buyer_org = $6,
+				       payload = $7::jsonb,
+				       math_report = $8::jsonb,
+				       updated_by = $9,
+				       updated_at = now()
+				 WHERE tenant_id = $1 AND id = $2::uuid AND status = 'IN_REVIEW'
+				 RETURNING id::text
+			`, tenant, req.ID, req.SourceDocumentID, req.Payload.PONumber, req.Payload.StyleCode,
+				req.Payload.Header.BuyerOrg, string(payloadBytes), string(mathBytes), actor).Scan(&savedID)
+		} else {
+			err = tx.QueryRowContext(ctx, `
+				INSERT INTO public.po_staging_drafts_v72 (
+					tenant_id, source_document_id, po_number, style_code, buyer_org,
+					status, payload, math_report, updated_by, updated_at
+				) VALUES ($1, $2, $3, $4, $5, 'IN_REVIEW', $6::jsonb, $7::jsonb, $8, now())
+				RETURNING id::text
+			`, tenant, req.SourceDocumentID, req.Payload.PONumber, req.Payload.StyleCode,
+				req.Payload.Header.BuyerOrg, string(payloadBytes), string(mathBytes), actor).Scan(&savedID)
+		}
+		if err != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		docJSON(w, http.StatusOK, map[string]any{
+			"id":          savedID,
+			"status":      "IN_REVIEW",
+			"math_report": mathRep,
+		})
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// POST /api/v1/po-staging/approve -> atomically publish verified PO to canonical tables + registries
+func (s *EdgeServer) handlePOStagingApproveV72(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var payload intake.POApprovePayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		docJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON payload"})
+		return
+	}
+	mathRep := intake.ValidatePOMath(payload)
+	if !mathRep.Valid {
+		docJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":       "PO math validation failed",
+			"math_report": mathRep,
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	digest, err := intake.ApproveAndPublishPOTx(ctx, tx, tenant, payload)
+	if err != nil {
+		docJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		docJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	docJSON(w, http.StatusOK, map[string]any{
+		"status":          "APPROVED",
+		"intake_id":       payload.IntakeID,
+		"approval_digest": digest,
+		"math_report":     mathRep,
+	})
+}
+
+// GET/POST /api/v1/po-field-registry -> list or register canonical/custom fields for all future POs
+func (s *EdgeServer) handlePOFieldRegistryV72(w http.ResponseWriter, r *http.Request) {
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	switch r.Method {
+	case http.MethodGet:
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT field_key, display_name, domain, data_type, is_core, created_by, created_at
+			  FROM public.po_field_registry_v72
+			 WHERE tenant_id = $1
+			 ORDER BY is_core DESC, domain ASC, field_key ASC
+		`, tenant)
+		if qErr != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": qErr.Error()})
+			return
+		}
+		defer rows.Close()
+		fields := make([]map[string]any, 0)
+		for rows.Next() {
+			var fk, dn, dom, dt, cb string
+			var core bool
+			var ca time.Time
+			if err := rows.Scan(&fk, &dn, &dom, &dt, &core, &cb, &ca); err != nil {
+				continue
+			}
+			fields = append(fields, map[string]any{
+				"field_key":    fk,
+				"display_name": dn,
+				"domain":       dom,
+				"data_type":    dt,
+				"is_core":      core,
+				"created_by":   cb,
+				"created_at":   ca,
+			})
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"fields": fields})
+
+	case http.MethodPost:
+		var req struct {
+			FieldKey    string `json:"field_key"`
+			DisplayName string `json:"display_name"`
+			Domain      string `json:"domain"`
+			DataType    string `json:"data_type"`
+			CreatedBy   string `json:"created_by"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			docJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+			return
+		}
+		req.FieldKey = strings.TrimSpace(req.FieldKey)
+		req.DisplayName = strings.TrimSpace(req.DisplayName)
+		if req.FieldKey == "" || req.DisplayName == "" {
+			docJSON(w, http.StatusBadRequest, map[string]any{"error": "field_key and display_name are required"})
+			return
+		}
+		if strings.TrimSpace(req.Domain) == "" {
+			req.Domain = "HEADER"
+		}
+		if strings.TrimSpace(req.DataType) == "" {
+			req.DataType = "TEXT"
+		}
+		if strings.TrimSpace(req.CreatedBy) == "" {
+			req.CreatedBy = "user"
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO public.po_field_registry_v72 (tenant_id, field_key, display_name, domain, data_type, is_core, created_by)
+			VALUES ($1, $2, $3, $4, $5, false, $6)
+			ON CONFLICT (tenant_id, field_key) DO UPDATE SET
+				display_name = EXCLUDED.display_name,
+				domain = EXCLUDED.domain,
+				data_type = EXCLUDED.data_type
+		`, tenant, req.FieldKey, req.DisplayName, req.Domain, req.DataType, req.CreatedBy)
+		if err != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"status": "saved", "field_key": req.FieldKey})
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// GET/POST /api/v1/term-aliases -> list or upsert colloquial-to-canonical terminology mappings
+func (s *EdgeServer) handleTermAliasesV72(w http.ResponseWriter, r *http.Request) {
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	switch r.Method {
+	case http.MethodGet:
+		scopeQ := strings.TrimSpace(r.URL.Query().Get("scope_org"))
+		var rows *sql.Rows
+		var qErr error
+		if scopeQ != "" {
+			rows, qErr = tx.QueryContext(ctx, `
+				SELECT id, scope_org, canonical_field, colloquial_label, usage_count, verified_by, updated_at
+				  FROM public.term_aliases_v72
+				 WHERE tenant_id = $1 AND (scope_org = $2 OR scope_org = '*')
+				 ORDER BY usage_count DESC, canonical_field ASC
+			`, tenant, scopeQ)
+		} else {
+			rows, qErr = tx.QueryContext(ctx, `
+				SELECT id, scope_org, canonical_field, colloquial_label, usage_count, verified_by, updated_at
+				  FROM public.term_aliases_v72
+				 WHERE tenant_id = $1
+				 ORDER BY usage_count DESC, canonical_field ASC
+				 LIMIT 500
+			`, tenant)
+		}
+		if qErr != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": qErr.Error()})
+			return
+		}
+		defer rows.Close()
+		aliases := make([]map[string]any, 0)
+		for rows.Next() {
+			var id int64
+			var scope, canon, col, ver string
+			var cnt int
+			var upd time.Time
+			if err := rows.Scan(&id, &scope, &canon, &col, &cnt, &ver, &upd); err != nil {
+				continue
+			}
+			aliases = append(aliases, map[string]any{
+				"id":               id,
+				"scope_org":        scope,
+				"canonical_field":  canon,
+				"colloquial_label": col,
+				"usage_count":      cnt,
+				"verified_by":      ver,
+				"updated_at":       upd,
+			})
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"aliases": aliases})
+
+	case http.MethodPost:
+		var req struct {
+			ScopeOrg        string `json:"scope_org"`
+			CanonicalField  string `json:"canonical_field"`
+			ColloquialLabel string `json:"colloquial_label"`
+			VerifiedBy      string `json:"verified_by"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			docJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON"})
+			return
+		}
+		req.CanonicalField = strings.TrimSpace(req.CanonicalField)
+		req.ColloquialLabel = strings.TrimSpace(req.ColloquialLabel)
+		if req.CanonicalField == "" || req.ColloquialLabel == "" {
+			docJSON(w, http.StatusBadRequest, map[string]any{"error": "canonical_field and colloquial_label are required"})
+			return
+		}
+		if strings.TrimSpace(req.ScopeOrg) == "" {
+			req.ScopeOrg = "*"
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO public.term_aliases_v72 (tenant_id, scope_org, canonical_field, colloquial_label, usage_count, verified_by, updated_at)
+			VALUES ($1, $2, $3, $4, 1, $5, now())
+			ON CONFLICT (tenant_id, scope_org, canonical_field, colloquial_label) DO UPDATE SET
+				usage_count = public.term_aliases_v72.usage_count + 1,
+				verified_by = EXCLUDED.verified_by,
+				updated_at = now()
+		`, tenant, req.ScopeOrg, req.CanonicalField, req.ColloquialLabel, strings.TrimSpace(req.VerifiedBy))
+		if err != nil {
+			docJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"status": "saved"})
+
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
