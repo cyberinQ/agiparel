@@ -176,23 +176,33 @@
   }
 
   function collectSKUsFromWorksheet() {
-    const rows = Array.from(document.querySelectorAll('#sku-rows tr, table tbody tr'));
-    const skus = [];
+    let tbody = $('sku-rows');
+    if (!tbody) {
+      const head = $('add-sku')?.closest('.table-head');
+      tbody = head?.nextElementSibling?.querySelector('tbody') || null;
+    }
+    if (!tbody) return [];
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    const byKey = new Map();
     for (const tr of rows) {
-      const inputs = tr.querySelectorAll('input');
-      if (inputs.length < 3) continue;
       const qtyInp = tr.querySelector('input[type="number"]');
       if (!qtyInp) continue;
       const qty = parseInt(qtyInp.value || '0', 10) || 0;
       if (qty <= 0) continue;
       const textInps = Array.from(tr.querySelectorAll('input:not([type="number"])'));
-      const color = (textInps[0]?.value || '').trim();
-      const size = (textInps[1]?.value || '').trim();
+      const color = (textInps[0]?.value || '').trim() || 'DEFAULT';
+      const size = (textInps[1]?.value || '').trim() || 'OS';
       const upc = (textInps[2]?.value || '').trim();
-      if (!color && !size) continue;
-      skus.push({ line_no: skus.length + 1, color_code: color || 'DEFAULT', size_code: size || 'OS', upc, ordered_qty: qty });
+      const key = `${color.toUpperCase()}|${size.toUpperCase()}`;
+      if (byKey.has(key)) {
+        const prev = byKey.get(key);
+        prev.ordered_qty += qty;
+        if (!prev.upc && upc) prev.upc = upc;
+      } else {
+        byKey.set(key, { line_no: byKey.size + 1, color_code: color, size_code: size, upc, ordered_qty: qty });
+      }
     }
-    return skus;
+    return Array.from(byKey.values());
   }
 
   async function publishVerifiedOrder() {

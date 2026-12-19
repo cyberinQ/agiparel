@@ -253,8 +253,10 @@ func (s *EdgeServer) handlePOStagingApproveV72(w http.ResponseWriter, r *http.Re
 		msg := "Could not publish this order. Please check the order quantities and dates and try again."
 		if strings.Contains(err.Error(), "math validation failed") {
 			msg = strings.TrimPrefix(err.Error(), "PO math validation failed: ")
-		} else if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "SQLSTATE") {
-			msg = "Order publish failed due to a system database permission error. Please contact your administrator."
+		} else if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "duplicate key") {
+			msg = "Duplicate color/size row detected in the order matrix. Please check Step 3 (Matrix & Packing) for duplicate lines."
+		} else if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "42501") {
+			msg = "Order publish failed due to a database permission error. Please contact your administrator."
 		}
 		docJSON(w, http.StatusBadRequest, map[string]any{"error": msg})
 		return
