@@ -176,33 +176,87 @@
   }
 
   function collectSKUsFromWorksheet() {
-    let tbody = $('sku-rows');
-    if (!tbody) {
-      const head = $('add-sku')?.closest('.table-head');
-      tbody = head?.nextElementSibling?.querySelector('tbody') || null;
-    }
-    if (!tbody) return [];
-    const rows = Array.from(tbody.querySelectorAll('tr'));
+    const tbody = $('sku-rows');
+    if (!tbody || typeof readRows !== 'function') return [];
+    const rawRows = readRows('sku-rows');
     const byKey = new Map();
-    for (const tr of rows) {
-      const qtyInp = tr.querySelector('input[type="number"]');
-      if (!qtyInp) continue;
-      const qty = parseInt(qtyInp.value || '0', 10) || 0;
+    for (const r of rawRows) {
+      const qty = Number(r.quantity ?? r.ordered_qty ?? 0) || 0;
       if (qty <= 0) continue;
-      const textInps = Array.from(tr.querySelectorAll('input:not([type="number"])'));
-      const color = (textInps[0]?.value || '').trim() || 'DEFAULT';
-      const size = (textInps[1]?.value || '').trim() || 'OS';
-      const upc = (textInps[2]?.value || '').trim();
-      const key = `${color.toUpperCase()}|${size.toUpperCase()}`;
+      const color = String(r.color_code || '').trim() || 'DEFAULT';
+      const size = String(r.size_code || '').trim() || 'OS';
+      const dim = String(r.dim_code || r.inseam || '').trim();
+      const pp = String(r.prepack_code || r.pack_ratio || '').trim();
+      const upc = String(r.upc || '').trim();
+      const key = `${color.toUpperCase()}|${size.toUpperCase()}|${dim.toUpperCase()}|${pp.toUpperCase()}`;
       if (byKey.has(key)) {
         const prev = byKey.get(key);
         prev.ordered_qty += qty;
         if (!prev.upc && upc) prev.upc = upc;
       } else {
-        byKey.set(key, { line_no: byKey.size + 1, color_code: color, size_code: size, upc, ordered_qty: qty });
+        byKey.set(key, {
+          line_no: byKey.size + 1,
+          color_code: color,
+          size_code: size,
+          dim_code: dim,
+          prepack_code: pp,
+          upc,
+          ordered_qty: qty
+        });
       }
     }
     return Array.from(byKey.values());
+  }
+
+  function collectBOMFromWorksheet() {
+    const tbody = $('bom-rows');
+    if (!tbody || typeof readRows !== 'function') return [];
+    const rawRows = readRows('bom-rows');
+    return rawRows
+      .filter((r) => String(r.material_sku || '').trim() !== '')
+      .map((r, idx) => ({
+        line_no: idx + 1,
+        material_sku: String(r.material_sku || '').trim(),
+        category: String(r.category || 'TRIM').trim().toUpperCase(),
+        qty_per_garment: Number(r.qty_per_garment ?? r.quantity ?? 0) || 0,
+        uom: String(r.uom || 'PC').trim(),
+        description: String(r.description || '').trim(),
+        supplier_name: String(r.supplier_name || '').trim(),
+        allowance_value: Number(r.allowance_value ?? r.allowance_pct ?? 0) || 0,
+        allowance_mode: String(r.allowance_mode || 'PCT').trim().toUpperCase(),
+        color_code: String(r.color_code || '').trim(),
+        unit_cost: Number(r.unit_cost ?? r.doc_unit_cost ?? 0) || 0,
+        currency: 'USD'
+      }));
+  }
+
+  function collectHeaderFromModel(poNum, styleCode, totalQty, ext) {
+    const opt = (typeof poOptions !== 'undefined' && Array.isArray(poOptions))
+      ? (poOptions[selectedOption] || poOptions[0] || null)
+      : null;
+    const d = (opt && opt.details) || {};
+    const num = (v) => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+      const n = parseFloat(String(v || '').replace(/[^0-9.-]/g, ''));
+      return Number.isFinite(n) ? n : 0;
+    };
+    return {
+      buyer_org: String(d.customer || d.buyer || '').trim(),
+      ex_factory_date: String(d.ex_factory_date || '').trim(),
+      delivery_date: String(d.delivery_date || d.required_delivery_date || d.in_whse_date || '').trim(),
+      cancel_date: String(d.cancel_date || '').trim(),
+      incoterms: String(d.incoterms || '').trim(),
+      currency: 'USD',
+      hts_code: String(d.hts_code || '').trim(),
+      season: String(d.season || '').trim(),
+      item_description: String(d.item_desc || '').trim(),
+      fabric_content: String(d.fabric_content || d.fabric_spec || '').trim(),
+      unit_cost: num(d.unit_cost),
+      msrp: num(d.retail_price),
+      total_order_value: num(d.total_order_value) || (num(d.unit_cost) * totalQty),
+      total_cases: num(d.total_cases),
+      ext_attributes: ext
+    };
   }
 
   async function publishVerifiedOrder() {
@@ -221,20 +275,23 @@
     document.querySelectorAll('#m02-custom-fields-wrap input[data-ext-key]').forEach((el) => {
       ext[el.getAttribute('data-ext-key')] = el.value.trim();
     });
+    const bom = collectBOMFromWorksheet();
+    const header = collectHeaderFromModel(poNum, styleCode, totalQty, ext);
     const payload = {
       intake_id: existing ? existing.intake_id : '',
       po_number: poNum,
       style_code: styleCode,
       ordered_qty: totalQty,
-      header: { buyer_org: '', currency: 'USD', ext_attributes: ext },
-      skus
+      header,
+      skus,
+      bom
     };
     try {
       await apiJSON('/api/v1/po-staging/approve', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      showInlineStatus(`✓ Published ${poNum} (${styleCode} · ${totalQty.toLocaleString()} pcs) to OB, Costing, Cutting & Stores.`, 'ok');
+      showInlineStatus(`✓ Published ${poNum} (${styleCode} · ${totalQty.toLocaleString()} pcs · ${skus.length} SKUs · ${bom.length} BOM) to OB, Costing, Cutting & Stores.`, 'ok');
       await refreshRegistries();
     } catch (err) {
       const detail = err.data?.math_report?.errors ? ` (${err.data.math_report.errors.join('; ')})` : '';
