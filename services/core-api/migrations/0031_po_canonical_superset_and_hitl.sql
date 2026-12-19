@@ -180,6 +180,41 @@ CREATE INDEX IF NOT EXISTS idx_po_staging_drafts_v72_status
   ON public.po_staging_drafts_v72 (tenant_id, status, updated_at DESC);
 
 -- 10. Row-Level Security (RLS) on all new tables
-DO $$ DECLARE t text; BEGIN FOREACH t IN ARRAY ARRAY[ 'po_commercial_headers_v72', 'po_parties_v72', 'po_requirements_v72', 'po_field_registry_v72', 'term_aliases_v72', 'po_staging_drafts_v72' ] LOOP EXECUTE format('ALTER TABLE public.\%I ENABLE ROW LEVEL SECURITY', t); EXECUTE format('ALTER TABLE public.\%I FORCE ROW LEVEL SECURITY', t); EXECUTE format('DROP POLICY IF EXISTS tenant_iso_\%I ON public.\%I', t, t); EXECUTE format( 'CREATE POLICY tenant_iso_\%I ON public.\%I USING ((tenant_id)::text = NULLIF(current_setting(''app.current_tenant_id''::text, true), ''''::text)) WITH CHECK ((tenant_id)::text = NULLIF(current_setting(''app.current_tenant_id''::text, true), ''''::text))', t, t ); END LOOP; END $$;
+ALTER TABLE public.po_commercial_headers_v72 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.po_commercial_headers_v72 FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_iso_po_commercial_headers_v72 ON public.po_commercial_headers_v72;
+CREATE POLICY tenant_iso_po_commercial_headers_v72 ON public.po_commercial_headers_v72
+  USING ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))
+  WITH CHECK ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text));
+ALTER TABLE public.po_parties_v72 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.po_parties_v72 FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_iso_po_parties_v72 ON public.po_parties_v72;
+CREATE POLICY tenant_iso_po_parties_v72 ON public.po_parties_v72
+  USING ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))
+  WITH CHECK ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text));
+ALTER TABLE public.po_requirements_v72 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.po_requirements_v72 FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_iso_po_requirements_v72 ON public.po_requirements_v72;
+CREATE POLICY tenant_iso_po_requirements_v72 ON public.po_requirements_v72
+  USING ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))
+  WITH CHECK ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text));
+ALTER TABLE public.po_field_registry_v72 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.po_field_registry_v72 FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_iso_po_field_registry_v72 ON public.po_field_registry_v72;
+CREATE POLICY tenant_iso_po_field_registry_v72 ON public.po_field_registry_v72
+  USING ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))
+  WITH CHECK ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text));
+ALTER TABLE public.term_aliases_v72 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.term_aliases_v72 FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_iso_term_aliases_v72 ON public.term_aliases_v72;
+CREATE POLICY tenant_iso_term_aliases_v72 ON public.term_aliases_v72
+  USING ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))
+  WITH CHECK ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text));
+ALTER TABLE public.po_staging_drafts_v72 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.po_staging_drafts_v72 FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_iso_po_staging_drafts_v72 ON public.po_staging_drafts_v72;
+CREATE POLICY tenant_iso_po_staging_drafts_v72 ON public.po_staging_drafts_v72
+  USING ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))
+  WITH CHECK ((tenant_id)::text = NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text));
 
 COMMIT;
