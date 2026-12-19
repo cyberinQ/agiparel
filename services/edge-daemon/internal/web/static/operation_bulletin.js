@@ -4332,36 +4332,118 @@
 })();
 
 
-// Sync OB header & Order Qty when Style / Product Type selector changes
-(function wireStyleProductTypeSync() {
-  document.addEventListener('DOMContentLoaded', () => {
-    const sel = document.getElementById('v70-ptype-sel');
-    if (!sel || sel.dataset.styleSyncWired) return;
-    sel.dataset.styleSyncWired = '1';
-    sel.addEventListener('change', async () => {
-      const optText = (sel.options[sel.selectedIndex]?.textContent || '').trim();
-      const parts = optText.split(/[—–-]/).map((s) => s.trim()).filter(Boolean);
-      const styleCandidate = parts.length > 1 ? parts[parts.length - 1].toUpperCase() : '';
-      if (!styleCandidate) return;
-      try {
-        const res = await fetch('/api/v1/po-staging/approved', { credentials: 'same-origin', cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
-        const intakes = Array.isArray(data.intakes) ? data.intakes : [];
-        const match = intakes.find((x) => String(x.style_code || '').trim().toUpperCase() === styleCandidate);
-        if (!match) return;
-        const setVal = (id, v) => {
-          const el = document.getElementById(id);
-          if (el && v != null && String(v).trim() !== '') {
-            el.value = String(v);
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-          }
-        };
-        setVal('inp-style', match.style_code);
-        setVal('inp-po', match.po_number);
-        if (match.ordered_qty > 0) setVal('inp-order-qty', match.ordered_qty);
-        if (match.buyer_org) setVal('inp-buyer', match.buyer_org);
-      } catch (_) {}
+// Canonical Order / PO Switcher + Internal Consistency Guard (strict PO/Style segregation)
+(function initCanonicalOrderSwitcherAndGuard() {
+  document.addEventListener('DOMContentLoaded', async () => {
+    const step1 = document.getElementById('ob-step-1');
+    if (!step1 || document.getElementById('ob-canonical-order-bar')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'ob-canonical-order-bar';
+    bar.className = 'no-print';
+    bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 10px;padding:8px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;';
+    bar.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <label for="ob-order-switcher" style="font-size:11px;font-weight:700;color:#334155;text-transform:uppercase;letter-spacing:.04em;">Active Order / Tech Pack</label>
+        <select id="ob-order-switcher" style="min-width:300px;padding:5px 8px;font-size:12px;font-weight:600;border:1px solid #94a3b8;border-radius:6px;background:#fff;color:#0f172a;">
+          <option value="">Loading approved orders…</option>
+        </select>
+      </div>
+      <div id="ob-consistency-badge" style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:6px;display:none;"></div>
+    `;
+    step1.parentElement.insertBefore(bar, step1);
+
+    const sel = document.getElementById('ob-order-switcher');
+    const badge = document.getElementById('ob-consistency-badge');
+
+    let intakes = [];
+    let bulletins = [];
+    try {
+      const [intRes, bulRes] = await Promise.all([
+        fetch('/api/v1/po-staging/approved', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/v1/operation-bulletin', { credentials: 'same-origin', cache: 'no-store' })
+      ]);
+      if (intRes.ok) {
+        const d = await intRes.json();
+        intakes = Array.isArray(d.intakes) ? d.intakes : [];
+      }
+      if (bulRes.ok) {
+        const b = await bulRes.json();
+        bulletins = Array.isArray(b.items) ? b.items : (Array.isArray(b.bulletins) ? b.bulletins : []);
+      }
+    } catch (_) {}
+
+    const norm = (v) => String(v || '').trim().toUpperCase();
+    const curPO = norm(document.getElementById('inp-po')?.value || new URLSearchParams(location.search).get('po_number'));
+    const curStyle = norm(document.getElementById('inp-style')?.value || new URLSearchParams(location.search).get('style_code'));
+
+    sel.innerHTML = '';
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = intakes.length ? 'Select Order / Tech Pack to load…' : 'No approved orders found';
+    sel.appendChild(ph);
+
+    for (const item of intakes) {
+      const opt = document.createElement('option');
+      const key = `${norm(item.po_number)}|${norm(item.style_code)}`;
+      opt.value = key;
+      opt.dataset.po = item.po_number || '';
+      opt.dataset.style = item.style_code || '';
+      opt.dataset.qty = String(item.ordered_qty || 0);
+      opt.dataset.intakeId = item.intake_id || '';
+      const matchedBul = bulletins.find((b) => norm(b.po_number) === norm(item.po_number) && norm(b.style_code) === norm(item.style_code));
+      if (matchedBul && matchedBul.id) opt.dataset.bulletinId = matchedBul.id;
+      const qtyTxt = Number(item.ordered_qty || 0).toLocaleString();
+      opt.textContent = `${item.po_number} · ${item.style_code} · ${qtyTxt} pcs${matchedBul ? ' [OB Linked]' : ' [New OB]'}`;
+      if (key === `${curPO}|${curStyle}`) opt.selected = true;
+      sel.appendChild(opt);
+    }
+
+    sel.addEventListener('change', () => {
+      const opt = sel.options[sel.selectedIndex];
+      if (!opt || !opt.value) return;
+      const params = new URLSearchParams();
+      if (opt.dataset.bulletinId) {
+        params.set('id', opt.dataset.bulletinId);
+      }
+      if (opt.dataset.po) params.set('po_number', opt.dataset.po);
+      if (opt.dataset.style) params.set('style_code', opt.dataset.style);
+      if (opt.dataset.qty && Number(opt.dataset.qty) > 0) params.set('order_qty', opt.dataset.qty);
+      window.location.href = '/operation-bulletin?' + params.toString();
     });
+
+    // Internal Consistency Check: compare loaded OB fields vs canonical approved intake
+    function runConsistencyCheck() {
+      const obPO = norm(document.getElementById('inp-po')?.value);
+      const obStyle = norm(document.getElementById('inp-style')?.value);
+      const obQty = Number(document.getElementById('inp-order-qty')?.value || 0);
+      if (!obPO && !obStyle) return;
+      const match = intakes.find((x) => norm(x.po_number) === obPO && norm(x.style_code) === obStyle);
+      if (!match) {
+        badge.style.display = 'inline-block';
+        badge.style.background = '#fffbeb';
+        badge.style.color = '#92400e';
+        badge.style.border = '1px solid #fcd34d';
+        badge.textContent = `⚠ Unlinked OB (${obPO || 'No PO'} / ${obStyle || 'No Style'}) — not matched to an approved Module 02 order`;
+        return;
+      }
+      const mismatches = [];
+      if (obQty > 0 && Number(match.ordered_qty || 0) > 0 && obQty !== Number(match.ordered_qty)) {
+        mismatches.push(`Qty mismatch: OB=${obQty.toLocaleString()} vs Approved PO=${Number(match.ordered_qty).toLocaleString()}`);
+      }
+      badge.style.display = 'inline-block';
+      if (mismatches.length) {
+        badge.style.background = '#fef2f2';
+        badge.style.color = '#991b1b';
+        badge.style.border = '1px solid #fecaca';
+        badge.textContent = `✖ Consistency Alert: ${mismatches.join(' · ')}`;
+      } else {
+        badge.style.background = '#ecfdf5';
+        badge.style.color = '#065f46';
+        badge.style.border = '1px solid #a7f3d0';
+        badge.textContent = `✓ Verified Match: ${match.po_number} · ${match.style_code} · ${Number(match.ordered_qty || 0).toLocaleString()} pcs`;
+      }
+    }
+    setTimeout(runConsistencyCheck, 900);
   });
 })();
