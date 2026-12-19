@@ -51,18 +51,51 @@
     return [{ reason: s }];
   }
 
+  function ensureStatusFilter(searchId, filterId, opts, onChange) {
+    if ($(filterId)) return $(filterId);
+    const searchEl = $(searchId);
+    if (!searchEl || !searchEl.parentElement) return null;
+    const sel = document.createElement('select');
+    sel.id = filterId;
+    sel.style.cssText = 'padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;color:#0f172a;';
+    for (const [val, label] of opts) {
+      const o = document.createElement('option');
+      o.value = val;
+      o.textContent = label;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', onChange);
+    searchEl.parentElement.insertBefore(sel, searchEl);
+    return sel;
+  }
+
   function renderOperators() {
     const tbody = $('fm-op-tbody');
     if (!tbody) return;
+    const statusSel = ensureStatusFilter('fm-op-search', 'fm-op-status-filter', [
+      ['ACTIVE_AND_LEAVE', 'Active & On Leave'],
+      ['ON_LEAVE', 'On Leave Only'],
+      ['INACTIVE', 'Off-Roster (Archived)'],
+      ['ALL', 'All Staff'],
+    ], renderOperators);
+    const statusFilter = (statusSel?.value || 'ACTIVE_AND_LEAVE').toUpperCase();
     const roleFilter = ($('fm-op-role-filter')?.value || 'ALL').toUpperCase();
     const q = ($('fm-op-search')?.value || '').trim().toLowerCase();
-    if ($('fm-op-count')) $('fm-op-count').textContent = String(operators.length);
+    const activeCount = operators.filter((o) => String(o.status || 'ACTIVE').toUpperCase() !== 'INACTIVE').length;
+    if ($('fm-op-count')) $('fm-op-count').textContent = String(activeCount);
 
     const rows = operators.filter((op) => {
+      const st = String(op.status || 'ACTIVE').toUpperCase();
       if (roleFilter !== 'ALL' && (op.role || 'OPERATOR').toUpperCase() !== roleFilter) return false;
-      if (!q) return true;
       const capText = (op.capabilities || []).map((c) => `${c.operation_name} ${c.operation_id} ${c.machine_type}`).join(' ');
-      return `${op.employee_code} ${op.name} ${op.role} ${capText}`.toLowerCase().includes(q);
+      const matchesQ = !q || `${op.employee_code} ${op.name} ${op.role} ${st} ${capText}`.toLowerCase().includes(q);
+      if (!matchesQ) return false;
+      // Auto-surface matching Off-Roster workers whenever user searches by name/ID
+      if (q) return true;
+      if (statusFilter === 'ALL') return true;
+      if (statusFilter === 'ON_LEAVE') return st === 'ON_LEAVE';
+      if (statusFilter === 'INACTIVE') return st === 'INACTIVE';
+      return st !== 'INACTIVE';
     });
 
     if (!rows.length) {
@@ -96,13 +129,30 @@
         <td style="padding:10px;">${caps}</td>
         <td style="padding:10px;font-size:12px;">
           <div>${esc(hrms)}</div>
-          ${unavail ? `<div style="color:#b91c1c;font-weight:700;font-size:11.5px;margin-top:2px;">⚠ ${esc(unavail)}</div>` : '<div style="color:#15803d;font-size:11.5px;">Available</div>'}
+          ${(() => {
+            const st = String(op.status || 'ACTIVE').toUpperCase();
+            if (st === 'INACTIVE') return '<div style="display:inline-block;margin-top:3px;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#475569;font-weight:700;font-size:11px;">Off-Roster</div>';
+            if (st === 'ON_LEAVE') return '<div style="display:inline-block;margin-top:3px;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:700;font-size:11px;">On Leave</div>';
+            return unavail
+              ? `<div style="color:#b91c1c;font-weight:700;font-size:11.5px;margin-top:2px;">⚠ ${esc(unavail)}</div>`
+              : '<div style="color:#15803d;font-weight:600;font-size:11.5px;">Available</div>';
+          })()}
         </td>
         <td style="padding:10px;">${qcCol}</td>
         <td style="padding:10px;text-align:right;white-space:nowrap;">
+          ${String(op.status || 'ACTIVE').toUpperCase() !== 'ACTIVE'
+            ? '<button type="button" class="btn secondary fm-return-op" style="min-height:32px;padding:4px 10px;font-size:12px;color:#065f46;border-color:#a7f3d0;background:#ecfdf5;">Return to Duty</button>'
+            : ''}
           <button type="button" class="btn secondary fm-edit-op" style="min-height:32px;padding:4px 10px;font-size:12px;">Edit</button>
           <button type="button" class="btn secondary fm-del-op" style="min-height:32px;padding:4px 8px;font-size:12px;color:#b91c1c;">×</button>
         </td>`;
+      tr.querySelector('.fm-return-op')?.addEventListener('click', async () => {
+        try {
+          await api(`/api/v1/factory/operators?worker_id=${encodeURIComponent(op.id)}&mode=reactivate`, { method: 'DELETE' });
+          await loadAll();
+          setStatus(`${op.name} returned to duty (Active).`);
+        } catch (err) { setStatus(err.message, true); }
+      });
       tr.querySelector('.fm-edit-op').addEventListener('click', () => openOpDialog(op));
       tr.querySelector('.fm-del-op').addEventListener('click', async () => {
         const isLeave = String(op.status || '').toUpperCase() === 'ON_LEAVE';
@@ -371,8 +421,8 @@
   async function loadAll() {
     try {
       const [opRes, mcRes] = await Promise.all([
-        api('/api/v1/factory/operators'),
-        api('/api/v1/factory/machines')
+        api('/api/v1/factory/operators?include_inactive=1'),
+        api('/api/v1/factory/machines?include_inactive=1')
       ]);
       operators = opRes.operators || [];
       machines = mcRes.machines || [];

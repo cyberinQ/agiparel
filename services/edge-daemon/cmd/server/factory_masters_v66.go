@@ -40,6 +40,7 @@ type workerCapabilityV66 struct {
 }
 
 type factoryOperatorRecordV66 struct {
+	Status               string                    `json:"status"`
 	ID                   string                    `json:"id"`
 	EmployeeCode         string                    `json:"employee_code"`
 	Name                 string                    `json:"name"`
@@ -180,7 +181,7 @@ func loadFactoryOperatorsListV66(ctx context.Context, tx *sql.Tx, tenant string)
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, COALESCE(NULLIF(employee_code,''), id), name,
-		       COALESCE(NULLIF(role,''), 'OPERATOR'), COALESCE(unit_code,''),
+		       COALESCE(NULLIF(role,''), 'OPERATOR'), COALESCE(NULLIF(status,''), 'ACTIVE'), COALESCE(unit_code,''),
 		       COALESCE(to_char(date_of_joining, 'YYYY-MM-DD'), ''),
 		       COALESCE(primary_skill,''), COALESCE(secondary_skill,''),
 		       COALESCE(default_efficiency_pct, 100.0), COALESCE(hourly_rate_inr, 0),
@@ -205,7 +206,7 @@ func loadFactoryOperatorsListV66(ctx context.Context, tx *sql.Tx, tenant string)
 		var unavailRaw, zonesRaw []byte
 		if err := rows.Scan(
 			&w.ID, &w.EmployeeCode, &w.Name,
-			&w.Role, &w.UnitCode, &w.DateOfJoining,
+			&w.Role, &w.Status, &w.UnitCode, &w.DateOfJoining,
 			&w.PrimarySkill, &w.SecondarySkill,
 			&w.DefaultEfficiencyPct, &w.HourlyRateINR,
 			&w.CLBalance, &w.PLBalance, &w.SLBalance,
