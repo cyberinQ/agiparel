@@ -275,13 +275,13 @@
     $('fmo-name').value = op ? (op.name || '') : '';
     $('fmo-role').value = op ? (op.role || 'OPERATOR') : 'OPERATOR';
     $('fmo-unit').value = op ? (op.unit_code || '') : 'UNIT-01';
-    $('fmo-doj').value = op ? (op.date_of_joining || '') : '';
+    if ($('fmo-doj')) $('fmo-doj').value = op ? (op.date_of_joining || '') : '';
     $('fmo-eff').value = op ? (op.default_efficiency_pct ?? 100) : 100;
-    $('fmo-cl').value = op ? (op.cl_balance ?? 0) : 0;
-    $('fmo-pl').value = op ? (op.pl_balance ?? 0) : 0;
-    $('fmo-sl').value = op ? (op.sl_balance ?? 0) : 0;
-    $('fmo-abs').value = op ? (op.absent_days ?? 0) : 0;
-    $('fmo-ot').value = op ? (op.overtime_hours ?? 0) : 0;
+    if ($('fmo-cl')) $('fmo-cl').value = op ? (op.cl_balance ?? 0) : 0;
+    if ($('fmo-pl')) $('fmo-pl').value = op ? (op.pl_balance ?? 0) : 0;
+    if ($('fmo-sl')) $('fmo-sl').value = op ? (op.sl_balance ?? 0) : 0;
+    if ($('fmo-abs')) $('fmo-abs').value = op ? (op.absent_days ?? 0) : 0;
+    if ($('fmo-ot')) $('fmo-ot').value = op ? (op.overtime_hours ?? 0) : 0;
     $('fmo-unavail').value = op ? formatUnavail(op.unavailable_windows) : '';
     $('fmo-zones').value = op ? (op.check_zones || []).join(', ') : '';
     $('fmo-dhu-limit').value = op ? (op.dhu_alert_threshold ?? 3.0) : 3.0;
@@ -307,15 +307,15 @@
     $('fmm-station').value = m ? (m.station_id || '') : '';
     $('fmm-status').value = m ? (m.status || 'ACTIVE') : 'ACTIVE';
     $('fmm-eff').value = m ? (m.efficiency_pct ?? 100) : 100;
-    $('fmm-uph').value = m ? (m.rated_capacity_uph ?? 100) : 100;
+    if ($('fmm-uph')) $('fmm-uph').value = m ? (m.rated_capacity_uph ?? 100) : 100;
     $('fmm-shared').checked = Boolean(m && m.is_shared_resource);
     $('fmm-heads').value = m ? (m.shared_heads ?? 1) : 1;
     $('fmm-lines').value = m ? (m.shared_lines_served ?? 1) : 1;
     $('fmm-unavail').value = m ? formatUnavail(m.unavailable_windows) : '';
-    $('fmm-mechs').value = m ? (m.mechanics_required ?? 1) : 1;
-    $('fmm-helper').checked = Boolean(m && m.needs_helper_for_repair);
-    $('fmm-spares').checked = m ? m.requires_spare_parts !== false : true;
-    $('fmm-repair-notes').value = m ? (m.repair_notes || '') : '';
+    if ($('fmm-mechs')) $('fmm-mechs').value = m ? (m.mechanics_required ?? 1) : 1;
+    if ($('fmm-helper')) $('fmm-helper').checked = Boolean(m && m.needs_helper_for_repair);
+    if ($('fmm-spares')) $('fmm-spares').checked = m ? m.requires_spare_parts !== false : true;
+    if ($('fmm-repair-notes')) $('fmm-repair-notes').value = m ? (m.repair_notes || '') : '';
     dlg.showModal();
   }
 
@@ -393,13 +393,13 @@
         name: $('fmo-name').value.trim(),
         role: $('fmo-role').value,
         unit_code: $('fmo-unit').value.trim(),
-        date_of_joining: $('fmo-doj').value,
+        date_of_joining: $('fmo-doj')?.value,
         default_efficiency_pct: Number($('fmo-eff').value) || 100,
-        cl_balance: Number($('fmo-cl').value) || 0,
-        pl_balance: Number($('fmo-pl').value) || 0,
-        sl_balance: Number($('fmo-sl').value) || 0,
-        absent_days: Number($('fmo-abs').value) || 0,
-        overtime_hours: Number($('fmo-ot').value) || 0,
+        cl_balance: Number($('fmo-cl')?.value) || 0,
+        pl_balance: Number($('fmo-pl')?.value) || 0,
+        sl_balance: Number($('fmo-sl')?.value) || 0,
+        absent_days: Number($('fmo-abs')?.value) || 0,
+        overtime_hours: Number($('fmo-ot')?.value) || 0,
         unavailable_windows: parseUnavail($('fmo-unavail').value),
         check_zones: $('fmo-zones').value.split(',').map((s) => s.trim()).filter(Boolean),
         dhu_alert_threshold: Number($('fmo-dhu-limit').value) || 3.0,
@@ -433,15 +433,15 @@
         breakdown_minutes: editingMachine && editingMachine.id === $('fmm-id').value.trim() ? Number(editingMachine.breakdown_minutes || 0) : 0,
         minor_repair_minutes: editingMachine && editingMachine.id === $('fmm-id').value.trim() ? Number(editingMachine.minor_repair_minutes || 0) : 0,
         maintenance_minutes: editingMachine && editingMachine.id === $('fmm-id').value.trim() ? Number(editingMachine.maintenance_minutes || 0) : 0,
-        rated_capacity_uph: Number($('fmm-uph').value) || 100,
+        rated_capacity_uph: Number($('fmm-uph')?.value) || 100,
         is_shared_resource: $('fmm-shared').checked,
         shared_heads: Number($('fmm-heads').value) || 1,
         shared_lines_served: Number($('fmm-lines').value) || 1,
         unavailable_windows: parseUnavail($('fmm-unavail').value),
-        mechanics_required: Number($('fmm-mechs').value) || 1,
-        needs_helper_for_repair: $('fmm-helper').checked,
-        requires_spare_parts: $('fmm-spares').checked,
-        repair_notes: $('fmm-repair-notes').value.trim()
+        mechanics_required: Number($('fmm-mechs')?.value) || 1,
+        needs_helper_for_repair: $('fmm-helper')?.checked,
+        requires_spare_parts: $('fmm-spares')?.checked,
+        repair_notes: $('fmm-repair-notes')?.value.trim()
       };
       try {
         const out = await api('/api/v1/factory/machines', {

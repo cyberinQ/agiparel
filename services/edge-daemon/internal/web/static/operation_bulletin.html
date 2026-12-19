@@ -713,7 +713,10 @@
               <option value="PRESS_MAN">Press Man</option>
             </select>
           </label>
-          <label>Initial Efficiency % (starts at 100%)
+          <label>Unit
+            <input id="ob-qop-unit" type="text" value="UNIT-01" placeholder="e.g. UNIT-01" />
+          </label>
+          <label>Default Efficiency %
             <input id="ob-qop-eff" type="number" min="10" max="200" step="1" value="100" />
           </label>
           <label style="grid-column:span 2;">Primary Skill / Operation
@@ -776,6 +779,9 @@
           </label>
           <label>Line / Workshop
             <input id="ob-qws-line" type="text" value="LINE_01" />
+          </label>
+          <label>Machine Eff. %
+            <input id="ob-qws-eff" type="number" min="10" max="200" step="0.5" value="100" />
           </label>
         </div>
         <label class="ob-shared-toggle" style="margin-top:8px;">

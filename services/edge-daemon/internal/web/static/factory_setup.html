@@ -207,15 +207,9 @@
        <label style="font-size:12px;font-weight:700;">Full Name<input id="fmo-name" required placeholder="e.g. Dharmendra Singh" /></label>
        <label style="font-size:12px;font-weight:700;">Role<select id="fmo-role"><option value="OPERATOR">Machine Operator</option><option value="CHECKER">In-Line / End-Line Checker</option><option value="HELPER">Helper</option><option value="PRESS_MAN">Press Man</option><option value="SUPERVISOR">Line Supervisor</option><option value="MECHANIC">Mechanic</option><option value="CHIEF_MECHANIC">Chief Mechanic</option></select></label>
        <label style="font-size:12px;font-weight:700;">Unit<input id="fmo-unit" placeholder="e.g. UNIT-01" /></label>
-       <label style="font-size:12px;font-weight:700;">Date of Joining<input id="fmo-doj" type="date" /></label>
        <label style="font-size:12px;font-weight:700;">Default Eff. %<input id="fmo-eff" type="number" step="0.5" min="10" max="200" value="100" /></label>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-bottom:12px;padding:10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">
-       <label style="font-size:11px;font-weight:700;">CL Bal.<input id="fmo-cl" type="number" step="0.5" min="0" value="0" /></label>
-       <label style="font-size:11px;font-weight:700;">PL Bal.<input id="fmo-pl" type="number" step="0.5" min="0" value="0" /></label>
-       <label style="font-size:11px;font-weight:700;">SL Bal.<input id="fmo-sl" type="number" step="0.5" min="0" value="0" /></label>
-       <label style="font-size:11px;font-weight:700;">Absent Days<input id="fmo-abs" type="number" min="0" value="0" /></label>
-       <label style="font-size:11px;font-weight:700;">OT (Hrs)<input id="fmo-ot" type="number" step="0.5" min="0" value="0" /></label>
        <label style="font-size:11px;font-weight:700;grid-column:span 2;">Unavailable Window (optional)<input id="fmo-unavail" placeholder="e.g. 2026-12-15 to 2026-12-16 Leave" /></label>
       </div>
       <div id="fmo-checker-box" style="margin-bottom:12px;padding:10px;background:#fefce8;border:1px solid #fde047;border-radius:8px;" hidden>
@@ -268,7 +262,6 @@
        <label style="font-size:12px;font-weight:700;">Station ID<input id="fmm-station" placeholder="e.g. A1033" /></label>
        <label style="font-size:12px;font-weight:700;">Status<select id="fmm-status"><option value="ACTIVE">ACTIVE</option><option value="IDLE">IDLE</option><option value="BREAKDOWN">BREAKDOWN</option><option value="MAINTENANCE">MAINTENANCE</option></select></label>
        <label style="font-size:12px;font-weight:700;">Machine Eff. % (starts 100)<input id="fmm-eff" type="number" step="0.5" min="10" max="200" value="100" /></label>
-       <label style="font-size:12px;font-weight:700;">Rated UPH<input id="fmm-uph" type="number" min="1" value="100" /></label>
       </div>
       <div style="padding:10px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;margin-bottom:12px;">
        <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:750;color:#5b21b6;cursor:pointer;">
@@ -283,11 +276,7 @@
       <div style="padding:10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;margin-bottom:12px;">
        <strong style="font-size:12px;color:#9a3412;">Mechanic Repair &amp; Spare-Part Support (for Breakdown / Minor Repair Calls)</strong>
        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px;align-items:center;">
-        <label style="font-size:11px;font-weight:700;">Mechanics Needed<input id="fmm-mechs" type="number" min="1" max="5" value="1" /></label>
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;margin-top:14px;"><input id="fmm-helper" type="checkbox" style="width:auto;min-height:auto;" /> Needs Extra Person (Helper)</label>
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;margin-top:14px;"><input id="fmm-spares" type="checkbox" checked style="width:auto;min-height:auto;" /> Uses Spare Parts</label>
        </div>
-       <label style="display:block;font-size:11px;font-weight:700;margin-top:8px;">Repair / Spare Part Notes<input id="fmm-repair-notes" placeholder="e.g. Keep Spring, Balance Wheel, Shaft &amp; Presser Foot in line kit" /></label>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;">
        <button type="button" id="fm-mc-dlg-cancel" class="btn secondary">Cancel</button>
