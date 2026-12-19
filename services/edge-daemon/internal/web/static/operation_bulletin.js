@@ -4330,3 +4330,38 @@
 
   init();
 })();
+
+
+// Sync OB header & Order Qty when Style / Product Type selector changes
+(function wireStyleProductTypeSync() {
+  document.addEventListener('DOMContentLoaded', () => {
+    const sel = document.getElementById('v70-ptype-sel');
+    if (!sel || sel.dataset.styleSyncWired) return;
+    sel.dataset.styleSyncWired = '1';
+    sel.addEventListener('change', async () => {
+      const optText = (sel.options[sel.selectedIndex]?.textContent || '').trim();
+      const parts = optText.split(/[—–-]/).map((s) => s.trim()).filter(Boolean);
+      const styleCandidate = parts.length > 1 ? parts[parts.length - 1].toUpperCase() : '';
+      if (!styleCandidate) return;
+      try {
+        const res = await fetch('/api/v1/po-staging/approved', { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const intakes = Array.isArray(data.intakes) ? data.intakes : [];
+        const match = intakes.find((x) => String(x.style_code || '').trim().toUpperCase() === styleCandidate);
+        if (!match) return;
+        const setVal = (id, v) => {
+          const el = document.getElementById(id);
+          if (el && v != null && String(v).trim() !== '') {
+            el.value = String(v);
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        };
+        setVal('inp-style', match.style_code);
+        setVal('inp-po', match.po_number);
+        if (match.ordered_qty > 0) setVal('inp-order-qty', match.ordered_qty);
+        if (match.buyer_org) setVal('inp-buyer', match.buyer_org);
+      } catch (_) {}
+    });
+  });
+})();

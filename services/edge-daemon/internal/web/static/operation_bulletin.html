@@ -71,6 +71,12 @@
                 <button type="button" id="btn-auto-rfid" class="ob-btn secondary ob-btn-sm" title="Auto-assign NFC/UHF RFID readers">Auto-RFID</button>
                 <button type="button" id="btn-qc-workbench" class="ob-btn secondary ob-btn-sm" title="In-line QC check &amp; escalation">✓ QC Check</button>
                 <button type="button" id="btn-export-csv" class="ob-btn secondary ob-btn-sm">Export CSV</button>
+                <hr style="width:100%;border:none;border-top:1px solid #e2e8f0;margin:4px 0;">
+                <button id="btn-sync-latest-wip" type="button" class="ob-btn secondary ob-btn-sm" title="Reload latest saved progress from server">↻ Reload Latest</button>
+                <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="propose_change">Propose Revision</button>
+                <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="complete">Mark Complete</button>
+                <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="withdraw">Withdraw</button>
+                <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="cancel">Cancel Bulletin</button>
               </div>
             </div>
           </details>
@@ -90,7 +96,7 @@
             </label>
             <span class="ob-flow-arrow" aria-hidden="true">→</span>
             <label class="ob-uh-field ob-uh-sel ob-uh-ptype">
-              <span>Product Type</span>
+              <span>Style / Product Type</span>
               <select id="v70-ptype-sel"></select>
             </label>
           </div>
@@ -578,19 +584,14 @@
   </main>
 
   <!-- Floating Save WIP Dock (always visible so any user can save & resume shared WIP across sessions) -->
-  <div id="ob-floating-save-dock" class="ob-floating-save-dock no-print" role="region" aria-label="Save work in progress">
+  <div id="ob-floating-save-dock" class="ob-floating-save-dock no-print" role="region" aria-label="Save progress">
     <span id="ob-wip-sync-dot" class="ob-wip-dot" aria-hidden="true"></span>
     <span id="ob-wip-sync-text" class="ob-wip-text">All changes saved</span>
-    <button id="btn-sync-latest-wip" type="button" class="ob-btn secondary ob-btn-sm" title="Reload latest saved WIP from shared database">↻ Sync Latest</button>
-    <button type="button" id="btn-save-draft" class="ob-btn primary ob-save-hero" title="Save work-in-progress to shared database">Save Draft</button>
-    <button type="button" class="ob-btn primary ob-btn-sm" data-v70-lifecycle="submit">Submit Bulletin</button>
-    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="propose_change">Propose Change</button>
-    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="withdraw">Withdraw</button>
-    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="cancel">Cancel</button>
-    <button type="button" class="ob-btn secondary ob-btn-sm" data-v70-lifecycle="complete">Mark Complete</button>
-    <button type="button" id="btn-mgr-review" class="ob-btn secondary ob-btn-sm" hidden>Manager Reviewed</button>
-    <button type="button" id="btn-approve" class="ob-btn approve ob-btn-sm" hidden>Approve (CEO)</button>
-    <button type="button" id="btn-publish-floor" class="ob-btn floor ob-btn-sm" hidden disabled>Publish to Floor</button>
+    <button type="button" id="btn-save-draft" class="ob-btn primary ob-save-hero" title="Save your progress to the server">Save Progress</button>
+    <button type="button" class="ob-btn primary ob-btn-sm" data-v70-lifecycle="submit">Submit for Approval</button>
+    <button type="button" id="btn-mgr-review" class="ob-btn secondary ob-btn-sm" hidden>Manager Sign-Off</button>
+    <button type="button" id="btn-approve" class="ob-btn approve ob-btn-sm" hidden>Approve &amp; Lock</button>
+    <button type="button" id="btn-publish-floor" class="ob-btn floor ob-btn-sm" hidden disabled>Release to Floor</button>
   </div>
 
   <div id="ob-toast" class="ob-toast no-print" role="status" aria-live="polite" hidden></div>
