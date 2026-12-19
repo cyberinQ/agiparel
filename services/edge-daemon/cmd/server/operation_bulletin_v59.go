@@ -570,7 +570,7 @@ func computeDeliveryFeasibility(
 		lineCount = 1
 	}
 	if targetEffPct <= 0 {
-		targetEffPct = 70
+		targetEffPct = 100
 	}
 	ramp := []float64{0.40, 0.55, 0.68, 0.80, 0.90}
 	simDays := func(lines int) float64 {
@@ -1472,7 +1472,7 @@ func autoBalanceOperationBulletin(req obBalanceRequest, ownedByCanonical map[str
 	}
 	effPct := req.TargetEfficiencyPct
 	if effPct <= 0 {
-		effPct = 70
+		effPct = 100
 	}
 	effShiftMin := float64(shiftMin) * (effPct / 100.0)
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))

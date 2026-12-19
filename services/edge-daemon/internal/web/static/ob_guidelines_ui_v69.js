@@ -495,7 +495,7 @@
                 po_number: doc.po_number || poNum,
                 buyer: doc.buyer || '',
                 shift_minutes: doc.shift_minutes || 480,
-                target_efficiency_pct: doc.target_efficiency_pct || 70,
+                target_efficiency_pct: doc.target_efficiency_pct || 100,
                 planned_target_per_day: doc.planned_target_per_day || 0,
                 valid_from: doc.valid_from || '',
                 valid_to: doc.valid_to || '',

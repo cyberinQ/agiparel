@@ -198,7 +198,7 @@
     const lineCount = Math.max(1, Math.round(Number(o.lineCount) || 1));
     const achTarget = Math.max(0, Math.round(Number(o.achievableTargetPerLine) || 0));
     const totalSAM = Math.max(0, Number(o.totalSAM) || 0);
-    const effPct = Number(o.targetEffPct) > 0 ? Number(o.targetEffPct) : 70;
+    const effPct = Number(o.targetEffPct) > 0 ? Number(o.targetEffPct) : 100;
     const minuteCost = Math.max(0, Number(o.minuteCost) || 0);
     const fobPrice = Math.max(0, Number(o.fobPrice) || 0);
     if (orderQty <= 0 && minuteCost <= 0) return null;
@@ -684,7 +684,7 @@
 
   function autoPopulateWorkstationsFromPO(ops, shiftMin, effPct, orderQty, availDays, plannedTarget) {
     const sMin = Number(shiftMin) > 0 ? Number(shiftMin) : 480;
-    const ePct = Number(effPct) > 0 ? Number(effPct) : 70;
+    const ePct = Number(effPct) > 0 ? Number(effPct) : 100;
     const effShift = sMin * (ePct / 100);
     let dailyTarget = Number(plannedTarget) > 0 ? Math.round(Number(plannedTarget)) : 0;
     if (dailyTarget <= 0 && Number(orderQty) > 0 && Number(availDays) > 0) {
@@ -749,7 +749,7 @@
   function autoBalanceOperations(ops, opts, ownedByCanonical) {
     const o = opts || {};
     const shiftMin = Number(o.shift_minutes) > 0 ? Number(o.shift_minutes) : 480;
-    const effPct = Number(o.target_efficiency_pct) > 0 ? Number(o.target_efficiency_pct) : 70;
+    const effPct = Number(o.target_efficiency_pct) > 0 ? Number(o.target_efficiency_pct) : 100;
     const effShift = shiftMin * (effPct / 100);
     const mode = String(o.mode || 'target').toLowerCase().trim() || 'target';
     const clubbing = o.enable_clubbing !== false;
@@ -1558,7 +1558,7 @@
         lineCount: $('inp-line-count')?.value || 1,
         achievableTargetPerLine: summary.achievable_target,
         totalSAM: summary.total_sam,
-        targetEffPct: d.target_efficiency_pct || 70,
+        targetEffPct: d.target_efficiency_pct || 100,
         minuteCost: $('inp-minute-cost')?.value,
         fobPrice: $('inp-fob-price')?.value
       });
@@ -4278,7 +4278,7 @@
         if (imported && orderQty > 0) {
           const info = computeOBValidityDuration(state.doc.valid_from, state.doc.valid_to, state.doc.shift_minutes || 480);
           state.doc.operations = autoPopulateWorkstationsFromPO(
-            state.doc.operations, state.doc.shift_minutes || 480, state.doc.target_efficiency_pct || 70, orderQty, info.days || 14, state.doc.planned_target_per_day || 0
+            state.doc.operations, state.doc.shift_minutes || 480, state.doc.target_efficiency_pct || 100, orderQty, info.days || 14, state.doc.planned_target_per_day || 0
           );
           renderSheet();
         }
