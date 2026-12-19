@@ -39,7 +39,15 @@
     el.style.borderColor = kind === 'err' ? '#fecaca' : kind === 'warn' ? '#fde68a' : '#a7f3d0';
   }
 
-  // Auto-select a document passed from Module 09 (?source_document_id=...)
+  function isTechPackOnlyMode() {
+    const modePO = $('mode-po');
+    return modePO ? !modePO.checked : false;
+  }
+
+  function packageLabel() {
+    return isTechPackOnlyMode() ? 'Tech Pack' : 'Tech Pack & PO';
+  }
+
   function autoSelectFromModule09() {
     const qp = new URLSearchParams(window.location.search);
     const docId = (qp.get('source_document_id') || '').trim();
@@ -78,18 +86,22 @@
   }
 
   function syncGateButtons() {
-    const btn = $('m02-btn-approve-publish');
-    if (!btn) return;
+    const subBtn = $('m02-btn-submit-review');
+    const appBtn = $('m02-btn-approve-publish');
+    const pkg = packageLabel();
     const poNum = ($('po-number')?.value || '').trim();
+    if (subBtn) {
+      subBtn.textContent = `1. Submit ${pkg} for Approval`;
+    }
+    if (!appBtn) return;
     const ready = !!(state.submittedDraft && state.submittedDraft.id);
-    btn.disabled = !ready;
-    btn.style.background = ready ? '#059669' : '#94a3b8';
-    btn.style.cursor = ready ? 'pointer' : 'not-allowed';
-    btn.textContent = poNum
-      ? `2. Approve & Publish PO ${poNum} (Live)`
-      : '2. Approve & Publish to Factory';
+    appBtn.disabled = !ready;
+    appBtn.style.background = ready ? '#059669' : '#94a3b8';
+    appBtn.style.cursor = ready ? 'pointer' : 'not-allowed';
+    appBtn.textContent = poNum
+      ? `2. Approve & Publish ${pkg} (${poNum})`
+      : `2. Approve & Publish ${pkg} (Live)`;
   }
-  function updatePublishButtonLabel() { syncGateButtons(); }
 
   async function checkSubmittedSnapshot() {
     const poNum = ($('po-number')?.value || '').trim();
@@ -109,20 +121,29 @@
     } catch (_) {}
   }
 
-  function injectCornerCaseDrawerAndApprove() {
+  function injectUnifiedFooter() {
     const noteEl = $('review-note');
-    if (!noteEl || $('m02-corner-drawer')) return;
+    if (!noteEl || $('m02-unified-footer')) return;
 
-    const wrap = document.createElement('div');
-    wrap.id = 'm02-corner-drawer';
-    wrap.style.cssText = 'margin:12px 0;';
-    wrap.innerHTML = `
+    // Hide legacy competing checkbox, legacy stage button, and legacy stage-message
+    const ackLabel = $('acknowledged')?.closest('label');
+    if (ackLabel) ackLabel.style.display = 'none';
+    const legacyStageRow = $('stage')?.parentElement;
+    if (legacyStageRow) legacyStageRow.style.display = 'none';
+    const legacyMsg = $('stage-message');
+    if (legacyMsg) legacyMsg.style.display = 'none';
+
+    // 1. Collapsed Corner-Case Drawer ABOVE Review note
+    const drawerWrap = document.createElement('div');
+    drawerWrap.id = 'm02-corner-drawer';
+    drawerWrap.style.cssText = 'margin:12px 0;';
+    drawerWrap.innerHTML = `
       <div id="m02-custom-fields-wrap" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:10px;"></div>
-      <details style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+      <details style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:8px 12px;">
         <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#334155;">⚙ Corner Cases: Add Global PO/Tech-Pack Field or Map Buyer Term Alias (<span id="m02-alias-count">0</span> learned)</summary>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;">
           <div>
-            <div style="font-size:11px;font-weight:700;color:#0f172a;margin-bottom:4px;">Register New Global Field (Available on All Future POs &amp; Tech Packs)</div>
+            <div style="font-size:11px;font-weight:700;color:#0f172a;margin-bottom:4px;">Register New Global Field (All Future POs &amp; Tech Packs)</div>
             <div style="display:flex;gap:6px;">
               <input id="m02-nf-key" placeholder="field_key (e.g. rfid_placement)" style="flex:1;padding:5px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;" />
               <input id="m02-nf-name" placeholder="Display Name" style="flex:1;padding:5px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;" />
@@ -130,7 +151,7 @@
             </div>
           </div>
           <div>
-            <div style="font-size:11px;font-weight:700;color:#0f172a;margin-bottom:4px;">Map Colloquial Buyer Term -> Canonical Field</div>
+            <div style="font-size:11px;font-weight:700;color:#0f172a;margin-bottom:4px;">Map Colloquial Buyer Term → Canonical Field</div>
             <div style="display:flex;gap:6px;">
               <input id="m02-al-col" placeholder="Buyer Label (e.g. MABD / SO#)" style="flex:1;padding:5px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;" />
               <input id="m02-al-can" placeholder="canonical_field (e.g. delivery_date)" style="flex:1;padding:5px;font-size:12px;border:1px solid #cbd5e1;border-radius:4px;" />
@@ -139,16 +160,32 @@
           </div>
         </div>
       </details>
-      <div style="display:flex;justify-content:flex-end;gap:10px;align-items:center;flex-wrap:wrap;">
-        <span id="m02-approve-status" style="display:none;padding:6px 12px;border-radius:6px;border:1px solid transparent;font-size:12px;font-weight:600;max-width:560px;"></span>
-        <button type="button" id="m02-btn-submit-review" style="padding:9px 16px;font-size:13px;font-weight:700;background:#0284c7;color:#fff;border:none;border-radius:7px;cursor:pointer;">1. Submit for Approval</button>
-        <button type="button" id="m02-btn-approve-publish" disabled style="padding:9px 18px;font-size:13px;font-weight:700;background:#94a3b8;color:#fff;border:none;border-radius:7px;cursor:not-allowed;">2. Approve &amp; Publish to Factory</button>
+    `;
+    noteEl.parentElement.parentElement.insertBefore(drawerWrap, noteEl.parentElement);
+
+    // 2. Single Unified Action Footer BELOW Review note
+    const footer = document.createElement('div');
+    footer.id = 'm02-unified-footer';
+    footer.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;padding:12px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;';
+    footer.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button type="button" id="m02-btn-save-wip" style="padding:8px 14px;font-size:13px;font-weight:700;background:#fff;color:#0f172a;border:1px solid #94a3b8;border-radius:7px;cursor:pointer;">💾 Save WIP (Pause &amp; Resume)</button>
+        <span id="m02-approve-status" style="display:none;padding:6px 12px;border-radius:6px;border:1px solid transparent;font-size:12px;font-weight:600;max-width:520px;"></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button type="button" id="m02-btn-submit-review" style="padding:9px 16px;font-size:13px;font-weight:700;background:#0284c7;color:#fff;border:none;border-radius:7px;cursor:pointer;">1. Submit Tech Pack &amp; PO for Approval</button>
+        <button type="button" id="m02-btn-approve-publish" disabled style="padding:9px 18px;font-size:13px;font-weight:700;background:#94a3b8;color:#fff;border:none;border-radius:7px;cursor:not-allowed;">2. Approve &amp; Publish Tech Pack &amp; PO (Live)</button>
       </div>
     `;
-    noteEl.parentElement.parentElement.insertBefore(wrap, noteEl.parentElement);
+    noteEl.parentElement.insertAdjacentElement('afterend', footer);
 
-    $('po-number')?.addEventListener('input', updatePublishButtonLabel);
-    $('style-code')?.addEventListener('input', updatePublishButtonLabel);
+    $('po-number')?.addEventListener('input', syncGateButtons);
+    $('style-code')?.addEventListener('input', syncGateButtons);
+    $('mode-po')?.addEventListener('change', syncGateButtons);
+
+    $('m02-btn-save-wip')?.addEventListener('click', saveDurableWIP);
+    $('m02-btn-submit-review')?.addEventListener('click', submitForApproval);
+    $('m02-btn-approve-publish')?.addEventListener('click', publishVerifiedOrder);
 
     $('m02-nf-btn')?.addEventListener('click', async () => {
       const key = ($('m02-nf-key')?.value || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
@@ -179,9 +216,6 @@
         await refreshRegistries();
       } catch (err) { showInlineStatus(err.message, 'err'); }
     });
-
-    $('m02-btn-submit-review')?.addEventListener('click', submitForApproval);
-    $('m02-btn-approve-publish')?.addEventListener('click', publishVerifiedOrder);
   }
 
   function renderCustomFields() {
@@ -195,38 +229,23 @@
     `).join('');
   }
 
-  function readTableRows(id) {
-    const tbody = $(id);
-    if (!tbody) return [];
-    return Array.from(tbody.querySelectorAll('tr')).map((tr) => {
-      const d = {};
-      for (const node of tr.querySelectorAll('[data-field]')) {
-        let val = node.value;
-        if (typeof val === 'string') val = val.trim();
-        if (node.dataset.field === 'quantity' || node.dataset.field === 'source_ordinal') {
-          val = val === '' ? null : Number(val);
-        }
-        d[node.dataset.field] = val;
-      }
-      if (tr.dataset.packRatio) d.pack_ratio = tr.dataset.packRatio;
-      if (tr.dataset.unitCost) d.unit_cost = tr.dataset.unitCost;
-      if (tr.dataset.colorCode && !d.color_code) d.color_code = tr.dataset.colorCode;
-      if (tr.dataset.docUnitCost && !d.doc_unit_cost) d.doc_unit_cost = tr.dataset.docUnitCost;
-      return d;
-    });
-  }
-
   function collectSKUsFromWorksheet() {
-    const rawRows = readTableRows('sku-rows');
+    const tbody = $('sku-rows');
+    if (!tbody) return [];
     const byKey = new Map();
-    for (const r of rawRows) {
-      const qty = Number(r.quantity ?? r.ordered_qty ?? 0) || 0;
+    for (const tr of Array.from(tbody.querySelectorAll('tr'))) {
+      const r = {};
+      for (const node of tr.querySelectorAll('[data-field]')) {
+        r[node.dataset.field] = typeof node.value === 'string' ? node.value.trim() : node.value;
+      }
+      const color = String(r.color_code ?? r.color ?? tr.querySelector('td:nth-child(1) input')?.value ?? '').trim() || 'DEFAULT';
+      const size = String(r.size_code ?? r.size ?? tr.querySelector('td:nth-child(2) input')?.value ?? '').trim() || 'OS';
+      const qtyRaw = r.quantity ?? r.ordered_qty ?? r.pieces ?? tr.querySelector('td:nth-child(3) input')?.value ?? '0';
+      const qty = parseInt(String(qtyRaw).replace(/,/g, ''), 10) || 0;
       if (qty <= 0) continue;
-      const color = String(r.color_code || '').trim() || 'DEFAULT';
-      const size = String(r.size_code || '').trim() || 'OS';
-      const dim = String(r.dim_code || r.inseam || '').trim();
-      const pp = String(r.prepack_code || r.pack_ratio || '').trim();
-      const upc = String(r.upc || '').trim();
+      const upc = String(r.upc ?? r.gtin ?? tr.querySelector('td:nth-child(4) input')?.value ?? '').trim();
+      const dim = String(r.dim_code ?? r.inseam ?? '').trim();
+      const pp = String(r.prepack_code ?? tr.dataset.packRatio ?? '').trim();
       const key = `${color.toUpperCase()}|${size.toUpperCase()}|${dim.toUpperCase()}|${pp.toUpperCase()}`;
       if (byKey.has(key)) {
         const prev = byKey.get(key);
@@ -256,7 +275,7 @@
       for (const node of tr.querySelectorAll('[data-field]')) {
         r[node.dataset.field] = typeof node.value === 'string' ? node.value.trim() : node.value;
       }
-      const sku = String(r.material_sku || '').trim();
+      const sku = String(r.material_sku || tr.querySelector('td:nth-child(1) input')?.value || '').trim();
       if (!sku) continue;
       const rateFallback = tr.querySelector('td:nth-child(5) input')?.value;
       const qty = parseFloat(r.qty_per_garment ?? r.consumption_rate ?? r.rate ?? r.qty ?? r.quantity ?? rateFallback ?? '0') || 0;
@@ -282,65 +301,52 @@
     return out;
   }
 
-  function collectHeaderFromModel(poNum, styleCode, totalQty, ext) {
-    const opt = (typeof poOptions !== 'undefined' && Array.isArray(poOptions))
-      ? (poOptions[selectedOption] || poOptions[0] || null)
-      : null;
-    const d = (opt && opt.details) || {};
-    const num = (v) => {
-      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-      const n = parseFloat(String(v || '').replace(/[^0-9.-]/g, ''));
-      return Number.isFinite(n) ? n : 0;
-    };
-    return {
-      buyer_org: String(d.customer || d.buyer || '').trim(),
-      ex_factory_date: String(d.ex_factory_date || '').trim(),
-      delivery_date: String(d.delivery_date || d.required_delivery_date || d.in_whse_date || '').trim(),
-      cancel_date: String(d.cancel_date || '').trim(),
-      incoterms: String(d.incoterms || '').trim(),
-      currency: 'USD',
-      hts_code: String(d.hts_code || '').trim(),
-      season: String(d.season || '').trim(),
-      item_description: String(d.item_desc || '').trim(),
-      fabric_content: String(d.fabric_content || d.fabric_spec || '').trim(),
-      unit_cost: num(d.unit_cost),
-      msrp: num(d.retail_price),
-      total_order_value: num(d.total_order_value) || (num(d.unit_cost) * totalQty),
-      total_cases: num(d.total_cases),
-      ext_attributes: ext
-    };
-  }
-
   function buildVerifiedPayload() {
-    const poNum = ($('po-number')?.value || '').trim();
+    const poNum = ($('po-number')?.value || '').trim() || (isTechPackOnlyMode() ? `INQ-${($('style-code')?.value || '').trim()}` : '');
     const styleCode = ($('style-code')?.value || '').trim();
     if (!poNum || !styleCode) {
       showInlineStatus('Enter both PO Number and Style Code first.', 'err');
       return null;
     }
     const skus = collectSKUsFromWorksheet();
-    if (!skus.length) {
+    if (!skus.length && !isTechPackOnlyMode()) {
       showInlineStatus('Add or verify at least one Color/Size/Qty row in Step 3 first.', 'err');
       return null;
     }
     const totalQty = skus.reduce((a, s) => a + s.ordered_qty, 0);
     const existing = findExistingLiveIntake(poNum, styleCode);
-    const ext = {};
+    const ext = { review_note: ($('review-note')?.value || '').trim() };
     document.querySelectorAll('#m02-custom-fields-wrap input[data-ext-key]').forEach((el) => {
       ext[el.getAttribute('data-ext-key')] = el.value.trim();
     });
     const bom = collectBOMFromWorksheet();
-    const header = collectHeaderFromModel(poNum, styleCode, totalQty, ext);
     return {
       intake_id: existing ? existing.intake_id : '',
       staging_draft_id: state.submittedDraft ? state.submittedDraft.id : '',
       po_number: poNum,
       style_code: styleCode,
-      ordered_qty: totalQty,
-      header,
-      skus,
+      ordered_qty: totalQty || 1,
+      header: { buyer_org: '', currency: 'USD', ext_attributes: ext },
+      skus: skus.length ? skus : [{ line_no: 1, color_code: 'SAMPLE', size_code: 'OS', ordered_qty: 1 }],
       bom
     };
+  }
+
+  async function saveDurableWIP() {
+    const payload = buildVerifiedPayload();
+    if (!payload) return;
+    try {
+      await apiJSON('/api/v1/po-staging', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'IN_REVIEW', payload })
+      });
+      // Also trigger buyer_review.js floating WIP save button if present
+      const floatSave = $('floating-wip-bar')?.querySelector('button');
+      if (floatSave) floatSave.click();
+      showInlineStatus(`✓ WIP saved to server (${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM). Safe to close browser and resume anytime.`, 'ok');
+    } catch (err) {
+      showInlineStatus(`Could not save WIP: ${err.message}`, 'err');
+    }
   }
 
   async function submitForApproval() {
@@ -361,7 +367,7 @@
 
   async function publishVerifiedOrder() {
     if (!state.submittedDraft || !state.submittedDraft.id) {
-      return showInlineStatus('Click "1. Submit for Approval" first before approving.', 'warn');
+      return showInlineStatus('Click Step 1 (Submit for Approval) first before approving.', 'warn');
     }
     const payload = buildVerifiedPayload();
     if (!payload) return;
@@ -373,47 +379,7 @@
       });
       state.submittedDraft = null;
       syncGateButtons();
-      showInlineStatus(`✓ Published ${payload.po_number} (${payload.style_code} · ${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM) to OB, Costing, Cutting & Stores.`, 'ok');
-      await refreshRegistries();
-    } catch (err) {
-      const detail = err.data?.math_report?.errors ? ` (${err.data.math_report.errors.join('; ')})` : '';
-      showInlineStatus(`${err.message}${detail}`, 'err');
-    }
-  }
-
-  async function _unusedOldPublish() {
-    const poNum = ($('po-number')?.value || '').trim();
-    const styleCode = ($('style-code')?.value || '').trim();
-    if (!poNum || !styleCode) {
-      return showInlineStatus('Enter both PO Number and Style Code before publishing.', 'err');
-    }
-    const skus = collectSKUsFromWorksheet();
-    if (!skus.length) {
-      return showInlineStatus('Add or verify at least one Color/Size/Qty row in Step 3 before publishing.', 'err');
-    }
-    const totalQty = skus.reduce((a, s) => a + s.ordered_qty, 0);
-    const existing = findExistingLiveIntake(poNum, styleCode);
-    const ext = {};
-    document.querySelectorAll('#m02-custom-fields-wrap input[data-ext-key]').forEach((el) => {
-      ext[el.getAttribute('data-ext-key')] = el.value.trim();
-    });
-    const bom = collectBOMFromWorksheet();
-    const header = collectHeaderFromModel(poNum, styleCode, totalQty, ext);
-    const payload = {
-      intake_id: existing ? existing.intake_id : '',
-      po_number: poNum,
-      style_code: styleCode,
-      ordered_qty: totalQty,
-      header,
-      skus,
-      bom
-    };
-    try {
-      await apiJSON('/api/v1/po-staging/approve', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      showInlineStatus(`✓ Published ${poNum} (${styleCode} · ${totalQty.toLocaleString()} pcs · ${skus.length} SKUs · ${bom.length} BOM) to OB, Costing, Cutting & Stores.`, 'ok');
+      showInlineStatus(`✓ Published ${packageLabel()} ${payload.po_number} (${payload.style_code} · ${payload.ordered_qty.toLocaleString()} pcs · ${payload.skus.length} SKUs · ${payload.bom.length} BOM) to OB, Costing, Cutting & Stores.`, 'ok');
       await refreshRegistries();
     } catch (err) {
       const detail = err.data?.math_report?.errors ? ` (${err.data.math_report.errors.join('; ')})` : '';
@@ -433,13 +399,13 @@
       state.aliases = Array.isArray(alRes.aliases) ? alRes.aliases : [];
       if ($('m02-alias-count')) $('m02-alias-count').textContent = String(state.aliases.length);
       renderCustomFields();
-      updatePublishButtonLabel();
+      syncGateButtons();
     } catch (_) {}
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!$('buyer-title')) return;
-    injectCornerCaseDrawerAndApprove();
+    injectUnifiedFooter();
     refreshRegistries();
     autoSelectFromModule09();
     setTimeout(() => { syncGateButtons(); checkSubmittedSnapshot(); }, 800);
