@@ -5,8 +5,6 @@
     approvedIntakes: [],
     registryFields: [],
     aliases: [],
-    editMode: 'NEW',
-    activeIntakeId: '',
     customValues: {}
   };
 
@@ -23,18 +21,18 @@
     let data = {};
     try { data = txt ? JSON.parse(txt) : {}; } catch (_) { data = { error: txt }; }
     if (!res.ok) {
-      const err = new Error(data.error || `HTTP ${res.status}`);
+      const err = new Error(data.error || 'Could not complete request.');
       err.data = data;
       throw err;
     }
     return data;
   }
 
-  function showToast(msg, kind) {
-    const el = $('m02-hitl-msg');
+  function showInlineStatus(msg, kind) {
+    const el = $('m02-approve-status');
     if (!el) return;
     el.textContent = msg;
-    el.style.display = msg ? 'block' : 'none';
+    el.style.display = msg ? 'inline-block' : 'none';
     el.style.background = kind === 'err' ? '#fef2f2' : kind === 'warn' ? '#fffbeb' : '#ecfdf5';
     el.style.color = kind === 'err' ? '#991b1b' : kind === 'warn' ? '#92400e' : '#065f46';
     el.style.borderColor = kind === 'err' ? '#fecaca' : kind === 'warn' ? '#fde68a' : '#a7f3d0';
@@ -57,12 +55,10 @@
         if (modePO && !modePO.checked) { modePO.checked = true; modePO.dispatchEvent(new Event('change', { bubbles: true })); }
         poSel.value = docId;
         poSel.dispatchEvent(new Event('change', { bubbles: true }));
-        showToast(`Loaded PO from Module 09 (${qp.get('source_filename') || docId}). Review, edit, and Approve & Publish when ready.`, 'ok');
         clearInterval(timer);
       } else if (inBOM) {
         bomSel.value = docId;
         bomSel.dispatchEvent(new Event('change', { bubbles: true }));
-        showToast(`Loaded Tech Pack from Module 09 (${qp.get('source_filename') || docId}). Review, edit, and Approve & Publish when ready.`, 'ok');
         clearInterval(timer);
       } else if (tries > 25) {
         clearInterval(timer);
@@ -70,46 +66,29 @@
     }, 250);
   }
 
-  function injectAmendBar() {
-    const choose = $('choose');
-    if (!choose || $('m02-amend-bar')) return;
-    const bar = document.createElement('div');
-    bar.id = 'm02-amend-bar';
-    bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 0;padding:8px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;';
-    bar.innerHTML = `
-      <strong style="color:#0f172a;">Lifecycle:</strong>
-      <select id="m02-mode-sel" style="padding:4px 8px;border:1px solid #059669;border-radius:5px;background:#ecfdf5;color:#065f46;font-weight:700;">
-        <option value="NEW">New PO / Tech Pack (v1)</option>
-        <option value="PARTIAL_AMENDMENT">Partial Amendment (Patch Live Order)</option>
-        <option value="FULL_REPLACEMENT">Full Replacement (Supersede Live Order)</option>
-      </select>
-      <select id="m02-live-order-sel" style="padding:4px 8px;border:1px solid #94a3b8;border-radius:5px;min-width:230px;">
-        <option value="">Load Live Order to Amend / Replace…</option>
-      </select>
-      <span id="m02-hitl-msg" style="display:none;padding:4px 10px;border-radius:5px;border:1px solid transparent;font-weight:600;"></span>
-    `;
-    choose.appendChild(bar);
+  function findExistingLiveIntake(poNum, styleCode) {
+    const p = (poNum || '').trim().toUpperCase();
+    const s = (styleCode || '').trim().toUpperCase();
+    if (!p || !s) return null;
+    return state.approvedIntakes.find(
+      (x) => String(x.po_number || '').trim().toUpperCase() === p &&
+             String(x.style_code || '').trim().toUpperCase() === s
+    ) || null;
+  }
 
-    $('m02-mode-sel')?.addEventListener('change', (e) => { state.editMode = e.target.value; });
-    $('m02-live-order-sel')?.addEventListener('change', async (e) => {
-      const id = e.target.value;
-      if (!id) { state.activeIntakeId = ''; return; }
-      try {
-        const data = await apiJSON(`/api/v1/po-staging/approved?intake_id=${encodeURIComponent(id)}`);
-        if (!data.payload) return;
-        state.activeIntakeId = id;
-        state.editMode = 'PARTIAL_AMENDMENT';
-        if ($('m02-mode-sel')) $('m02-mode-sel').value = 'PARTIAL_AMENDMENT';
-        if ($('review')) $('review').hidden = false;
-        if ($('po-number')) $('po-number').value = data.payload.po_number || '';
-        if ($('style-code')) $('style-code').value = data.payload.style_code || '';
-        state.customValues = (data.payload.header && data.payload.header.ext_attributes) || {};
-        renderCustomFields();
-        showToast(`Loaded live order ${data.payload.po_number} (${data.payload.style_code}) for amendment. Edit only what changed, then Approve & Publish.`, 'ok');
-      } catch (err) {
-        showToast(`Could not load live order: ${err.message}`, 'err');
-      }
-    });
+  function updatePublishButtonLabel() {
+    const btn = $('m02-btn-approve-publish');
+    if (!btn) return;
+    const poNum = ($('po-number')?.value || '').trim();
+    const styleCode = ($('style-code')?.value || '').trim();
+    const existing = findExistingLiveIntake(poNum, styleCode);
+    if (existing) {
+      btn.textContent = `✓ Update & Publish Live PO ${poNum}`;
+    } else if (poNum) {
+      btn.textContent = `✓ Approve & Publish PO ${poNum} to Factory`;
+    } else {
+      btn.textContent = '✓ Approve & Publish to Factory (Live)';
+    }
   }
 
   function injectCornerCaseDrawerAndApprove() {
@@ -142,40 +121,44 @@
           </div>
         </div>
       </details>
-      <div style="display:flex;justify-content:flex-end;gap:10px;align-items:center;">
+      <div style="display:flex;justify-content:flex-end;gap:12px;align-items:center;flex-wrap:wrap;">
+        <span id="m02-approve-status" style="display:none;padding:6px 12px;border-radius:6px;border:1px solid transparent;font-size:12px;font-weight:600;max-width:680px;"></span>
         <button type="button" id="m02-btn-approve-publish" style="padding:9px 18px;font-size:13px;font-weight:700;background:#059669;color:#fff;border:none;border-radius:7px;cursor:pointer;">✓ Approve &amp; Publish to Factory (Live)</button>
       </div>
     `;
     noteEl.parentElement.parentElement.insertBefore(wrap, noteEl.parentElement);
 
+    $('po-number')?.addEventListener('input', updatePublishButtonLabel);
+    $('style-code')?.addEventListener('input', updatePublishButtonLabel);
+
     $('m02-nf-btn')?.addEventListener('click', async () => {
       const key = ($('m02-nf-key')?.value || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
       const name = ($('m02-nf-name')?.value || '').trim();
-      if (!key || !name) return showToast('Enter both field_key and Display Name.', 'warn');
+      if (!key || !name) return showInlineStatus('Enter both field key and display name.', 'warn');
       try {
         await apiJSON('/api/v1/po-field-registry', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ field_key: key, display_name: name, domain: 'HEADER', data_type: 'TEXT' })
         });
         $('m02-nf-key').value = ''; $('m02-nf-name').value = '';
-        showToast(`Global field "${name}" registered for this and all future orders.`, 'ok');
+        showInlineStatus(`Added global field "${name}" for this and all future orders.`, 'ok');
         await refreshRegistries();
-      } catch (err) { showToast(err.message, 'err'); }
+      } catch (err) { showInlineStatus(err.message, 'err'); }
     });
 
     $('m02-al-btn')?.addEventListener('click', async () => {
       const col = ($('m02-al-col')?.value || '').trim();
       const can = ($('m02-al-can')?.value || '').trim();
-      if (!col || !can) return showToast('Enter both Buyer Label and Canonical Field.', 'warn');
+      if (!col || !can) return showInlineStatus('Enter both buyer label and canonical field.', 'warn');
       try {
         await apiJSON('/api/v1/term-aliases', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ scope_org: '*', canonical_field: can, colloquial_label: col })
         });
         $('m02-al-col').value = ''; $('m02-al-can').value = '';
-        showToast(`Learned alias "${col}" -> ${can} for all future uploads.`, 'ok');
+        showInlineStatus(`Saved alias "${col}" -> ${can} for all future uploads.`, 'ok');
         await refreshRegistries();
-      } catch (err) { showToast(err.message, 'err'); }
+      } catch (err) { showInlineStatus(err.message, 'err'); }
     });
 
     $('m02-btn-approve-publish')?.addEventListener('click', publishVerifiedOrder);
@@ -216,19 +199,20 @@
     const poNum = ($('po-number')?.value || '').trim();
     const styleCode = ($('style-code')?.value || '').trim();
     if (!poNum || !styleCode) {
-      return showToast('PO Number and Style Code are required before approving.', 'err');
+      return showInlineStatus('Enter both PO Number and Style Code before publishing.', 'err');
     }
     const skus = collectSKUsFromWorksheet();
     if (!skus.length) {
-      return showToast('Add or verify at least one Color/Size/Qty row before approving.', 'err');
+      return showInlineStatus('Add or verify at least one Color/Size/Qty row in Step 3 before publishing.', 'err');
     }
     const totalQty = skus.reduce((a, s) => a + s.ordered_qty, 0);
+    const existing = findExistingLiveIntake(poNum, styleCode);
     const ext = {};
     document.querySelectorAll('#m02-custom-fields-wrap input[data-ext-key]').forEach((el) => {
       ext[el.getAttribute('data-ext-key')] = el.value.trim();
     });
     const payload = {
-      intake_id: state.activeIntakeId,
+      intake_id: existing ? existing.intake_id : '',
       po_number: poNum,
       style_code: styleCode,
       ordered_qty: totalQty,
@@ -236,16 +220,15 @@
       skus
     };
     try {
-      const res = await apiJSON('/api/v1/po-staging/approve', {
+      await apiJSON('/api/v1/po-staging/approve', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      state.activeIntakeId = res.intake_id || state.activeIntakeId;
-      showToast(`✓ APPROVED & PUBLISHED: ${poNum} (${styleCode}, ${totalQty} pcs) is now live across OB, Costing, Cutting & Stores.`, 'ok');
+      showInlineStatus(`✓ Published ${poNum} (${styleCode} · ${totalQty.toLocaleString()} pcs) to OB, Costing, Cutting & Stores.`, 'ok');
       await refreshRegistries();
     } catch (err) {
-      const detail = err.data?.math_report?.errors ? ` — ${err.data.math_report.errors.join('; ')}` : '';
-      showToast(`Approval blocked: ${err.message}${detail}`, 'err');
+      const detail = err.data?.math_report?.errors ? ` (${err.data.math_report.errors.join('; ')})` : '';
+      showInlineStatus(`${err.message}${detail}`, 'err');
     }
   }
 
@@ -259,21 +242,17 @@
       state.approvedIntakes = Array.isArray(appRes.intakes) ? appRes.intakes : [];
       state.registryFields = Array.isArray(regRes.fields) ? regRes.fields : [];
       state.aliases = Array.isArray(alRes.aliases) ? alRes.aliases : [];
-      const sel = $('m02-live-order-sel');
-      if (sel) {
-        sel.innerHTML = `<option value="">Load Live Order to Amend / Replace…</option>` +
-          state.approvedIntakes.map((x) => `<option value="${esc(x.intake_id)}">${esc(x.po_number)} · ${esc(x.style_code)} (${esc(x.ordered_qty)} pcs · ${esc(x.status)})</option>`).join('');
-      }
       if ($('m02-alias-count')) $('m02-alias-count').textContent = String(state.aliases.length);
       renderCustomFields();
+      updatePublishButtonLabel();
     } catch (_) {}
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     if (!$('buyer-title')) return;
-    injectAmendBar();
     injectCornerCaseDrawerAndApprove();
     refreshRegistries();
     autoSelectFromModule09();
+    setTimeout(updatePublishButtonLabel, 800);
   });
 })();

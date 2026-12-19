@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -248,7 +249,14 @@ func (s *EdgeServer) handlePOStagingApproveV72(w http.ResponseWriter, r *http.Re
 	}
 	digest, err := intake.ApproveAndPublishPOTx(ctx, tx, tenant, payload)
 	if err != nil {
-		docJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		log.Printf("[po-approve-v72] tenant=%s po=%s err=%v", tenant, payload.PONumber, err)
+		msg := "Could not publish this order. Please check the order quantities and dates and try again."
+		if strings.Contains(err.Error(), "math validation failed") {
+			msg = strings.TrimPrefix(err.Error(), "PO math validation failed: ")
+		} else if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "SQLSTATE") {
+			msg = "Order publish failed due to a system database permission error. Please contact your administrator."
+		}
+		docJSON(w, http.StatusBadRequest, map[string]any{"error": msg})
 		return
 	}
 	if err := tx.Commit(); err != nil {
