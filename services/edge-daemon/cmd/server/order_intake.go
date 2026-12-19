@@ -342,7 +342,9 @@ func (s *EdgeServer) readOrderIntakes(ctx context.Context, w http.ResponseWriter
 	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id != "" {
-		if !strings.HasPrefix(id, "OI-") || len(id) != 35 {
+		validOI := strings.HasPrefix(id, "OI-") && len(id) == 35
+		validPO72 := strings.HasPrefix(id, "po72_") && len(id) == 29
+		if !validOI && !validPO72 {
 			http.Error(w, "Invalid intake ID", 400)
 			return
 		}

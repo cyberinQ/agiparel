@@ -142,6 +142,10 @@
         showInlineStatus(`Submitted by ${list[0].updated_by || 'user'} (${when}) — Ready for Step 2 Approval.`, 'ok');
       } else {
         state.submittedDraft = null;
+        const existing = findExistingLiveIntake(poNum, styleCode);
+        if (existing) {
+          showInlineStatus(`✓ Approved & Live (${existing.po_number} · ${Number(existing.ordered_qty || 0).toLocaleString()} pcs · ${existing.status}) — Edit & re-submit to publish an amendment.`, 'ok');
+        }
       }
       syncGateButtons();
     } catch (_) {}
@@ -433,6 +437,7 @@
       if ($('m02-alias-count')) $('m02-alias-count').textContent = String(state.aliases.length);
       renderCustomFields();
       syncGateButtons();
+      checkSubmittedSnapshot();
     } catch (_) {}
   }
 
