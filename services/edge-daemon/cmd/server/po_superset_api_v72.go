@@ -82,14 +82,18 @@ func (s *EdgeServer) handlePOStagingV72(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
+		poFilter := strings.TrimSpace(r.URL.Query().Get("po_number"))
+		styleFilter := strings.TrimSpace(r.URL.Query().Get("style_code"))
 		rows, qErr := tx.QueryContext(ctx, `
 			SELECT id::text, source_document_id, po_number, style_code, buyer_org, status,
 			       math_report, updated_by, updated_at
 			  FROM public.po_staging_drafts_v72
 			 WHERE tenant_id = $1 AND status = $2
+			   AND ($3 = '' OR UPPER(po_number) = UPPER($3))
+			   AND ($4 = '' OR UPPER(style_code) = UPPER($4))
 			 ORDER BY updated_at DESC
 			 LIMIT 100
-		`, tenant, statusQ)
+		`, tenant, statusQ, poFilter, styleFilter)
 		if qErr != nil {
 			docJSON(w, http.StatusInternalServerError, map[string]any{"error": qErr.Error()})
 			return
@@ -122,6 +126,7 @@ func (s *EdgeServer) handlePOStagingV72(w http.ResponseWriter, r *http.Request) 
 		var req struct {
 			ID               string                  `json:"id,omitempty"`
 			SourceDocumentID string                  `json:"source_document_id,omitempty"`
+			Status           string                  `json:"status,omitempty"`
 			UpdatedBy        string                  `json:"updated_by,omitempty"`
 			Payload          intake.POApprovePayload `json:"payload"`
 		}
@@ -132,9 +137,23 @@ func (s *EdgeServer) handlePOStagingV72(w http.ResponseWriter, r *http.Request) 
 		mathRep := intake.ValidatePOMath(req.Payload)
 		payloadBytes, _ := json.Marshal(req.Payload)
 		mathBytes, _ := json.Marshal(mathRep)
+		targetStatus := strings.ToUpper(strings.TrimSpace(req.Status))
+		if targetStatus != "SUBMITTED" {
+			targetStatus = "IN_REVIEW"
+		}
+		if targetStatus == "SUBMITTED" && !mathRep.Valid {
+			docJSON(w, http.StatusUnprocessableEntity, map[string]any{
+				"error":       "Cannot submit for approval: " + strings.Join(mathRep.Errors, "; "),
+				"math_report": mathRep,
+			})
+			return
+		}
 		actor := strings.TrimSpace(req.UpdatedBy)
 		if actor == "" {
-			actor = "hitl_reviewer"
+			actor = strings.TrimSpace(r.Header.Get("X-Agiparel-Actor"))
+		}
+		if actor == "" {
+			actor = "dev1"
 		}
 
 		var savedID string
@@ -158,10 +177,10 @@ func (s *EdgeServer) handlePOStagingV72(w http.ResponseWriter, r *http.Request) 
 				INSERT INTO public.po_staging_drafts_v72 (
 					tenant_id, source_document_id, po_number, style_code, buyer_org,
 					status, payload, math_report, updated_by, updated_at
-				) VALUES ($1, $2, $3, $4, $5, 'IN_REVIEW', $6::jsonb, $7::jsonb, $8, now())
+				) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, now())
 				RETURNING id::text
 			`, tenant, req.SourceDocumentID, req.Payload.PONumber, req.Payload.StyleCode,
-				req.Payload.Header.BuyerOrg, string(payloadBytes), string(mathBytes), actor).Scan(&savedID)
+				req.Payload.Header.BuyerOrg, targetStatus, string(payloadBytes), string(mathBytes), actor).Scan(&savedID)
 		}
 		if err != nil {
 			docJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -173,7 +192,8 @@ func (s *EdgeServer) handlePOStagingV72(w http.ResponseWriter, r *http.Request) 
 		}
 		docJSON(w, http.StatusOK, map[string]any{
 			"id":          savedID,
-			"status":      "IN_REVIEW",
+			"status":      targetStatus,
+			"updated_by":  actor,
 			"math_report": mathRep,
 		})
 
@@ -199,6 +219,12 @@ func (s *EdgeServer) handlePOStagingApproveV72(w http.ResponseWriter, r *http.Re
 		return
 	}
 	mathRep := intake.ValidatePOMath(payload)
+	if strings.TrimSpace(payload.StagingDraftID) == "" {
+		docJSON(w, http.StatusPreconditionRequired, map[string]any{
+			"error": "Two-step gate: Click '1. Submit for Approval' first before approving and publishing.",
+		})
+		return
+	}
 	if !mathRep.Valid {
 		docJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":       "PO math validation failed",
@@ -253,6 +279,8 @@ func (s *EdgeServer) handlePOStagingApproveV72(w http.ResponseWriter, r *http.Re
 		msg := "Could not publish this order. Please check the order quantities and dates and try again."
 		if strings.Contains(err.Error(), "math validation failed") {
 			msg = strings.TrimPrefix(err.Error(), "PO math validation failed: ")
+		} else if strings.Contains(err.Error(), "23514") || strings.Contains(err.Error(), "qty_per_garment_check") {
+			msg = "One or more BOM lines in Step 2 have a Qty/pc of 0. Enter a positive Qty/pc for each material before publishing."
 		} else if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "duplicate key") {
 			msg = "Duplicate color/size row detected in the order matrix. Please check Step 3 (Matrix & Packing) for duplicate lines."
 		} else if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "42501") {
