@@ -21,7 +21,10 @@
 
   const state = {
     drafts: [],
+    approvedIntakes: [],
     activeDraftId: '',
+    editMode: 'NEW',
+    sourceDocId: '',
     registryFields: [],
     aliases: [],
     payload: emptyPayload()
@@ -100,14 +103,21 @@
 
   async function loadAll() {
     try {
-      const [stRes, regRes, alRes] = await Promise.all([
+      const [stRes, appRes, regRes, alRes] = await Promise.all([
         apiJSON('/api/v1/po-staging?status=IN_REVIEW'),
+        apiJSON('/api/v1/po-staging/approved'),
         apiJSON('/api/v1/po-field-registry'),
         apiJSON('/api/v1/term-aliases')
       ]);
       state.drafts = Array.isArray(stRes.drafts) ? stRes.drafts : [];
+      state.approvedIntakes = Array.isArray(appRes.intakes) ? appRes.intakes : [];
       state.registryFields = Array.isArray(regRes.fields) ? regRes.fields : [];
       state.aliases = Array.isArray(alRes.aliases) ? alRes.aliases : [];
+      const qp = new URLSearchParams(window.location.search);
+      if (qp.get('source_document_id') && !state.sourceDocId) {
+        state.sourceDocId = qp.get('source_document_id');
+        setBanner(`Loaded from Module 09 document: ${qp.get('source_filename') || state.sourceDocId}. Select an existing PO to Amend/Replace, or fill and Save/Approve as NEW.`, 'ok');
+      }
       render();
     } catch (err) {
       setBanner(`Failed to load HITL workbench data: ${err.message}`, 'err');
@@ -135,6 +145,25 @@
       }
     } catch (err) {
       setBanner(`Could not load draft: ${err.message}`, 'err');
+    }
+  }
+
+  async function loadApprovedForAmend(intakeId) {
+    if (!intakeId) return;
+    try {
+      const data = await apiJSON(`/api/v1/po-staging/approved?intake_id=${encodeURIComponent(intakeId)}`);
+      if (data.payload) {
+        state.activeDraftId = '';
+        state.editMode = 'PARTIAL_AMENDMENT';
+        state.payload = Object.assign(emptyPayload(), data.payload);
+        state.payload.header = Object.assign(emptyPayload().header, state.payload.header || {});
+        state.payload.header.ext_attributes = state.payload.header.ext_attributes || {};
+        state.payload.header.source_labels = state.payload.header.source_labels || {};
+        render();
+        setBanner(`Loaded live PO ${state.payload.po_number} (${intakeId}) for Partial Amendment / Full Replacement. Edit only what changed, then Approve & Publish.`, 'ok');
+      }
+    } catch (err) {
+      setBanner(`Could not load live PO: ${err.message}`, 'err');
     }
   }
 
@@ -299,6 +328,15 @@
               <option value="">-- New / Blank Staging PO --</option>
               ${state.drafts.map((d) => `<option value="${esc(d.id)}" ${d.id === state.activeDraftId ? 'selected' : ''}>${esc(d.po_number || '(no PO)')} · ${esc(d.style_code || '(no style)')} · ${esc(d.buyer_org || 'Generic')}</option>`).join('')}
             </select>
+            <select id="hitl-amend-select" style="padding:6px 10px;font-size:13px;border:1px solid #0284c7;border-radius:6px;min-width:240px;">
+              <option value="">-- Load Live PO to Amend / Replace --</option>
+              ${state.approvedIntakes.map((x) => `<option value="${esc(x.intake_id)}">${esc(x.po_number)} · ${esc(x.style_code)} (${esc(x.ordered_qty)} pcs · ${esc(x.status)})</option>`).join('')}
+            </select>
+            <select id="hitl-mode-select" style="padding:6px 8px;font-size:12px;font-weight:700;border:1px solid #059669;border-radius:6px;background:#ecfdf5;color:#065f46;">
+              <option value="NEW" ${state.editMode === 'NEW' ? 'selected' : ''}>Mode: New PO</option>
+              <option value="PARTIAL_AMENDMENT" ${state.editMode === 'PARTIAL_AMENDMENT' ? 'selected' : ''}>Mode: Partial Amendment</option>
+              <option value="FULL_REPLACEMENT" ${state.editMode === 'FULL_REPLACEMENT' ? 'selected' : ''}>Mode: Full PO Replacement</option>
+            </select>
             <button type="button" id="hitl-btn-refresh" style="padding:6px 12px;font-size:12px;border:1px solid #94a3b8;border-radius:6px;background:#f8fafc;cursor:pointer;">Refresh Queue</button>
           </div>
         </div>
@@ -393,6 +431,8 @@
     `;
 
     $('hitl-draft-select')?.addEventListener('change', (e) => selectDraft(e.target.value));
+    $('hitl-amend-select')?.addEventListener('change', (e) => loadApprovedForAmend(e.target.value));
+    $('hitl-mode-select')?.addEventListener('change', (e) => { state.editMode = e.target.value; });
     $('hitl-btn-refresh')?.addEventListener('click', loadAll);
     $('hitl-btn-save')?.addEventListener('click', saveDraft);
     $('hitl-btn-approve')?.addEventListener('click', approveAndPublish);

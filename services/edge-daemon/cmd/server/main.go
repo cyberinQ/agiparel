@@ -313,6 +313,7 @@ func main() {
 	mux.HandleFunc("/api/v1/buyer-review/work-draft", server.handleBuyerWorkDraft)
 	mux.HandleFunc("/api/v1/po-staging", server.handlePOStagingV72)
 	mux.HandleFunc("/api/v1/po-staging/approve", server.handlePOStagingApproveV72)
+	mux.HandleFunc("/api/v1/po-staging/approved", server.handlePOApprovedListV72)
 	mux.HandleFunc("/api/v1/po-field-registry", server.handlePOFieldRegistryV72)
 	mux.HandleFunc("/api/v1/term-aliases", server.handleTermAliasesV72)
 	mux.HandleFunc("/api/v1/operation-bulletin", server.handleOperationBulletinV59)

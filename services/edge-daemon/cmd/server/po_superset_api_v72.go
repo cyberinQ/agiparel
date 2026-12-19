@@ -429,3 +429,114 @@ func (s *EdgeServer) handleTermAliasesV72(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
 }
+
+// GET /api/v1/po-staging/approved -> list current APPROVED POs (or ?intake_id=... for full canonical payload)
+func (s *EdgeServer) handlePOApprovedListV72(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tenant, err := intakeTenant()
+	if err != nil || s.db == nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := s.docTransaction(ctx, tenant)
+	if err != nil {
+		http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback()
+
+	intakeID := strings.TrimSpace(r.URL.Query().Get("intake_id"))
+	if intakeID != "" {
+		var p intake.POApprovePayload
+		p.IntakeID = intakeID
+		if qErr := tx.QueryRowContext(ctx, `
+			SELECT po_number, style_code, ordered_qty, COALESCE(approved_by,'')
+			  FROM public.order_intakes_v5
+			 WHERE tenant_id = $1 AND id = $2
+		`, tenant, intakeID).Scan(&p.PONumber, &p.StyleCode, &p.OrderedQty, &p.ApprovedBy); qErr != nil {
+			docJSON(w, http.StatusNotFound, map[string]any{"error": "intake not found"})
+			return
+		}
+		var extRaw, lblRaw []byte
+		var poDate, exF, delD, cancD sql.NullString
+		_ = tx.QueryRowContext(ctx, `
+			SELECT buyer_org, to_char(po_date,'YYYY-MM-DD'), to_char(ex_factory_date,'YYYY-MM-DD'),
+			       to_char(delivery_date,'YYYY-MM-DD'), to_char(cancel_date,'YYYY-MM-DD'),
+			       incoterms, currency, hts_code, unit_cost, msrp,
+			       shortage_tol_pct, overage_tol_pct, late_penalty_pct_per_day,
+			       fabric_content, ext_attributes, source_labels
+			  FROM public.po_commercial_headers_v72
+			 WHERE tenant_id = $1 AND intake_id = $2
+		`, tenant, intakeID).Scan(
+			&p.Header.BuyerOrg, &poDate, &exF, &delD, &cancD,
+			&p.Header.Incoterms, &p.Header.Currency, &p.Header.HTSCode, &p.Header.UnitCost, &p.Header.MSRP,
+			&p.Header.ShortageTolPct, &p.Header.OverageTolPct, &p.Header.LatePenaltyPctPerDay,
+			&p.Header.FabricContent, &extRaw, &lblRaw,
+		)
+		p.Header.PODate = poDate.String
+		p.Header.ExFactoryDate = exF.String
+		p.Header.DeliveryDate = delD.String
+		p.Header.CancelDate = cancD.String
+		_ = json.Unmarshal(extRaw, &p.Header.ExtAttributes)
+		_ = json.Unmarshal(lblRaw, &p.Header.SourceLabels)
+
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT line_no, color_code, size_code, COALESCE(dim_code,''), COALESCE(prepack_code,''),
+			       COALESCE(upc,''), COALESCE(prepack_upc,''), pcs_per_carton, cases_qty, ordered_qty, unit_price
+			  FROM public.order_intake_skus_v5
+			 WHERE tenant_id = $1 AND intake_id = $2
+			 ORDER BY line_no ASC
+		`, tenant, intakeID)
+		if qErr == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var sku intake.POSupersetSKU
+				if rows.Scan(&sku.LineNo, &sku.ColorCode, &sku.SizeCode, &sku.DimCode, &sku.PrepackCode,
+					&sku.UPC, &sku.PrepackUPC, &sku.PcsPerCarton, &sku.CasesQty, &sku.OrderedQty, &sku.UnitPrice) == nil {
+					p.SKUs = append(p.SKUs, sku)
+				}
+			}
+		}
+		_ = tx.Commit()
+		docJSON(w, http.StatusOK, map[string]any{"payload": p})
+		return
+	}
+
+	rows, qErr := tx.QueryContext(ctx, `
+		SELECT id, po_number, style_code, ordered_qty, status, version_no, captured_at
+		  FROM public.order_intakes_v5
+		 WHERE tenant_id = $1 AND is_current = true
+		 ORDER BY captured_at DESC
+		 LIMIT 100
+	`, tenant)
+	if qErr != nil {
+		docJSON(w, http.StatusInternalServerError, map[string]any{"error": qErr.Error()})
+		return
+	}
+	defer rows.Close()
+	list := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, po, st, status string
+		var qty int64
+		var ver int
+		var capAt time.Time
+		if rows.Scan(&id, &po, &st, &qty, &status, &ver, &capAt) == nil {
+			list = append(list, map[string]any{
+				"intake_id":   id,
+				"po_number":   po,
+				"style_code":  st,
+				"ordered_qty": qty,
+				"status":      status,
+				"version_no":  ver,
+				"captured_at": capAt,
+			})
+		}
+	}
+	_ = tx.Commit()
+	docJSON(w, http.StatusOK, map[string]any{"intakes": list})
+}

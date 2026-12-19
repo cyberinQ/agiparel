@@ -308,6 +308,19 @@ async function inspect(id){
   text($('inspect-title'),d.filename+(revision?.version_count>1?` · Version ${revision.version} of ${revision.version_count}`:''));
   text($('inspect-desc'),`${d.format} · ${d.status} · ${d.segment_count} source segments. ${d.outcome||'Still being processed.'}`);
   text($('inspect-sha'),d.sha256);text($('inspect-readiness'),'UNREVIEWED · HOLD');
+  (function(){
+    var rEl = $('inspect-readiness');
+    if (!rEl || !rEl.parentElement) return;
+    var btn = $('inspect-review-po-btn');
+    if (!btn) {
+      btn = document.createElement('a');
+      btn.id = 'inspect-review-po-btn';
+      btn.style.cssText = 'display:inline-block;margin-top:8px;padding:6px 12px;background:#059669;color:#fff;font-size:12px;font-weight:700;border-radius:6px;text-decoration:none;';
+      rEl.parentElement.appendChild(btn);
+    }
+    btn.textContent = 'Review / Edit / Amend PO →';
+    btn.href = '/order-intake?source_document_id=' + encodeURIComponent(d.id || '') + '&source_filename=' + encodeURIComponent(d.filename || '') + '#po-hitl-workbench-v72';
+  })();
   $('download-source').hidden=false;$('download-source').href=`/api/v1/documents/${encodeURIComponent(id)}/source`;
   document.dispatchEvent(new CustomEvent('agiparel-document-selected',{detail:{id}}));
   $('search').disabled=false;$('search').value='';renderSourcePage(payload,false);
