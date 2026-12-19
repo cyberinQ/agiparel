@@ -105,11 +105,20 @@
         </td>`;
       tr.querySelector('.fm-edit-op').addEventListener('click', () => openOpDialog(op));
       tr.querySelector('.fm-del-op').addEventListener('click', async () => {
-        if (!window.confirm(`Remove ${op.name} (${op.employee_code})?`)) return;
+        const choice = window.prompt(
+          `Manage ${op.name} (${op.employee_code}):\n` +
+          `• Type "deactivate" — hide from active roster (keeps full history)\n` +
+          `• Type "suspend" — mark On Leave / Hold\n` +
+          `• Type "delete" — permanently delete (only if unused/test record)`,
+          'deactivate'
+        );
+        if (!choice) return;
+        const m = choice.trim().toLowerCase();
+        const mode = m === 'delete' || m === 'hard' ? 'hard' : (m === 'suspend' ? 'suspend' : 'deactivate');
         try {
-          await api(`/api/v1/factory/operators?worker_id=${encodeURIComponent(op.id)}`, { method: 'DELETE' });
+          await api(`/api/v1/factory/operators?worker_id=${encodeURIComponent(op.id)}&mode=${mode}`, { method: 'DELETE' });
           await loadAll();
-          setStatus(`Removed ${op.name}.`);
+          setStatus(mode === 'hard' ? `Permanently deleted ${op.name}.` : mode === 'suspend' ? `Suspended ${op.name}.` : `Deactivated ${op.name}.`);
         } catch (err) { setStatus(err.message, true); }
       });
       tbody.appendChild(tr);
@@ -182,11 +191,20 @@
         } catch (err) { setStatus(err.message, true); }
       });
       tr.querySelector('.fm-del-mc').addEventListener('click', async () => {
-        if (!window.confirm(`Remove machine ${m.id}?`)) return;
+        const choice = window.prompt(
+          `Manage machine ${m.id}:\n` +
+          `• Type "deactivate" — retire from active floor (keeps repair history)\n` +
+          `• Type "suspend" — mark Maintenance / Hold\n` +
+          `• Type "delete" — permanently delete (only if unused/test record)`,
+          'deactivate'
+        );
+        if (!choice) return;
+        const c = choice.trim().toLowerCase();
+        const mode = c === 'delete' || c === 'hard' ? 'hard' : (c === 'suspend' ? 'suspend' : 'deactivate');
         try {
-          await api(`/api/v1/factory/machines?machine_id=${encodeURIComponent(m.id)}`, { method: 'DELETE' });
+          await api(`/api/v1/factory/machines?machine_id=${encodeURIComponent(m.id)}&mode=${mode}`, { method: 'DELETE' });
           await loadAll();
-          setStatus(`Removed ${m.id}.`);
+          setStatus(mode === 'hard' ? `Permanently deleted ${m.id}.` : mode === 'suspend' ? `Put ${m.id} in Maintenance.` : `Deactivated ${m.id}.`);
         } catch (err) { setStatus(err.message, true); }
       });
       tbody.appendChild(tr);

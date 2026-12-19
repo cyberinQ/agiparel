@@ -331,10 +331,30 @@ func (s *EdgeServer) handleFactoryOperatorsV66(w http.ResponseWriter, r *http.Re
 
 	switch r.Method {
 	case http.MethodGet:
+		includeInactive := r.URL.Query().Get("include_inactive") == "1" || strings.EqualFold(r.URL.Query().Get("include_inactive"), "true")
 		items, qErr := loadFactoryOperatorsListV66(ctx, tx, tenant)
 		if qErr != nil {
 			http.Error(w, "Failed to load operators: "+qErr.Error(), http.StatusInternalServerError)
 			return
+		}
+		if !includeInactive {
+			activeIDs := map[string]bool{}
+			if aRows, aErr := tx.QueryContext(ctx, `SELECT id FROM public.workers WHERE tenant_id=$1 AND COALESCE(active, true) = true AND COALESCE(status, 'ACTIVE') <> 'INACTIVE'`, tenant); aErr == nil {
+				for aRows.Next() {
+					var aid string
+					if aRows.Scan(&aid) == nil {
+						activeIDs[aid] = true
+					}
+				}
+				aRows.Close()
+				filtered := make([]factoryOperatorRecordV66, 0, len(items))
+				for _, it := range items {
+					if activeIDs[it.ID] {
+						filtered = append(filtered, it)
+					}
+				}
+				items = filtered
+			}
 		}
 		_ = tx.Commit()
 		w.Header().Set("Content-Type", "application/json")
@@ -355,14 +375,30 @@ func (s *EdgeServer) handleFactoryOperatorsV66(w http.ResponseWriter, r *http.Re
 		if capID != "" {
 			_, err = tx.ExecContext(ctx, `DELETE FROM public.worker_operation_capabilities_v66 WHERE tenant_id=$1 AND id=$2::uuid`, tenant, capID)
 		} else {
-			// PRD Master Data Integrity: Never hard-delete an operator master record; soft-deactivate instead.
-			err = execWithSavepointV70(ctx, tx, "sp_soft_deact_worker_v70", `
-				UPDATE public.workers
-				SET active = false, status = 'INACTIVE'
-				WHERE tenant_id=$1 AND id=$2`, tenant, wID)
-			if err != nil {
-				// Fallback if migration 0029 columns not yet applied on test DB
-				_, err = tx.ExecContext(ctx, `UPDATE public.workers SET unit_code='INACTIVE' WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+			mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+			switch mode {
+			case "hard":
+				_, _ = tx.ExecContext(ctx, `SAVEPOINT sp_hard_del_worker`)
+				_, _ = tx.ExecContext(ctx, `DELETE FROM public.worker_operation_capabilities_v66 WHERE tenant_id=$1 AND worker_id=$2`, tenant, wID)
+				_, err = tx.ExecContext(ctx, `DELETE FROM public.workers WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+				if err != nil {
+					_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_hard_del_worker`)
+					http.Error(w, "Cannot permanently delete: operator has historical factory records. Use Deactivate instead.", http.StatusConflict)
+					return
+				}
+				_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_hard_del_worker`)
+			case "suspend":
+				_, err = tx.ExecContext(ctx, `UPDATE public.workers SET active = true, status = 'ON_LEAVE' WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+			case "reactivate":
+				_, err = tx.ExecContext(ctx, `UPDATE public.workers SET active = true, status = 'ACTIVE' WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+			default:
+				err = execWithSavepointV70(ctx, tx, "sp_soft_deact_worker_v70", `
+					UPDATE public.workers
+					SET active = false, status = 'INACTIVE'
+					WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+				if err != nil {
+					_, err = tx.ExecContext(ctx, `UPDATE public.workers SET unit_code='INACTIVE' WHERE tenant_id=$1 AND id=$2`, tenant, wID)
+				}
 			}
 		}
 		if err != nil {
@@ -554,10 +590,20 @@ func (s *EdgeServer) handleFactoryMachinesV66(w http.ResponseWriter, r *http.Req
 
 	switch r.Method {
 	case http.MethodGet:
+		includeInactive := r.URL.Query().Get("include_inactive") == "1" || strings.EqualFold(r.URL.Query().Get("include_inactive"), "true")
 		machines, mErr := loadFactoryMachinesListV66(ctx, tx, tenant)
 		if mErr != nil {
 			http.Error(w, "Failed to load machines: "+mErr.Error(), http.StatusInternalServerError)
 			return
+		}
+		if !includeInactive {
+			filtered := make([]factoryMachineRecordV66, 0, len(machines))
+			for _, mc := range machines {
+				if !strings.EqualFold(strings.TrimSpace(mc.Status), "INACTIVE") {
+					filtered = append(filtered, mc)
+				}
+			}
+			machines = filtered
 		}
 		spares, _ := loadSparePartsListV66(ctx, tx, tenant)
 		_ = tx.Commit()
@@ -576,13 +622,29 @@ func (s *EdgeServer) handleFactoryMachinesV66(w http.ResponseWriter, r *http.Req
 			http.Error(w, "machine_id is required", http.StatusBadRequest)
 			return
 		}
-		// PRD Master Data Integrity: Never hard-delete a machine master record; soft-deactivate instead.
-		err = execWithSavepointV70(ctx, tx, "sp_soft_deact_mc_v70", `
-			UPDATE public.machine_roster
-			SET active = false, status = 'INACTIVE', updated_at = clock_timestamp()
-			WHERE tenant_id=$1 AND id=$2`, tenant, mID)
-		if err != nil {
-			_, err = tx.ExecContext(ctx, `UPDATE public.machine_roster SET status='MAINTENANCE', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+		mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+		switch mode {
+		case "hard":
+			_, _ = tx.ExecContext(ctx, `SAVEPOINT sp_hard_del_mc`)
+			_, err = tx.ExecContext(ctx, `DELETE FROM public.machine_roster WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+			if err != nil {
+				_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_hard_del_mc`)
+				http.Error(w, "Cannot permanently delete: machine has historical factory records. Use Deactivate instead.", http.StatusConflict)
+				return
+			}
+			_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_hard_del_mc`)
+		case "suspend":
+			_, err = tx.ExecContext(ctx, `UPDATE public.machine_roster SET active = true, status = 'MAINTENANCE', updated_at = clock_timestamp() WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+		case "reactivate":
+			_, err = tx.ExecContext(ctx, `UPDATE public.machine_roster SET active = true, status = 'ACTIVE', updated_at = clock_timestamp() WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+		default:
+			err = execWithSavepointV70(ctx, tx, "sp_soft_deact_mc_v70", `
+				UPDATE public.machine_roster
+				SET active = false, status = 'INACTIVE', updated_at = clock_timestamp()
+				WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+			if err != nil {
+				_, err = tx.ExecContext(ctx, `UPDATE public.machine_roster SET status='MAINTENANCE', updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`, tenant, mID)
+			}
 		}
 		if err != nil {
 			http.Error(w, "Deactivate failed: "+err.Error(), http.StatusInternalServerError)
