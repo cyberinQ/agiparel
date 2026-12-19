@@ -105,20 +105,29 @@
         </td>`;
       tr.querySelector('.fm-edit-op').addEventListener('click', () => openOpDialog(op));
       tr.querySelector('.fm-del-op').addEventListener('click', async () => {
+        const isLeave = String(op.status || '').toUpperCase() === 'ON_LEAVE';
         const choice = window.prompt(
-          `Manage ${op.name} (${op.employee_code}):\n` +
-          `• Type "deactivate" — hide from active roster (keeps full history)\n` +
-          `• Type "suspend" — mark On Leave / Hold\n` +
-          `• Type "delete" — permanently delete (only if unused/test record)`,
-          'deactivate'
+          `Update status for ${op.name} (${op.employee_code}):\n` +
+          `• Type "return" — Return to Duty (Active)\n` +
+          `• Type "leave" — Mark On Leave (temporary absence)\n` +
+          `• Type "off-roster" — Move Off-Roster (keeps full history)\n` +
+          `• Type "delete" — Permanently delete (unused/test record only)`,
+          isLeave ? 'return' : 'leave'
         );
         if (!choice) return;
         const m = choice.trim().toLowerCase();
-        const mode = m === 'delete' || m === 'hard' ? 'hard' : (m === 'suspend' ? 'suspend' : 'deactivate');
+        const mode = (m === 'delete' || m === 'hard') ? 'hard'
+          : (m === 'return' || m === 'active' || m === 'reinstate' || m === 'reactivate') ? 'reactivate'
+          : (m === 'leave' || m === 'on-leave' || m === 'suspend') ? 'suspend'
+          : 'deactivate';
         try {
           await api(`/api/v1/factory/operators?worker_id=${encodeURIComponent(op.id)}&mode=${mode}`, { method: 'DELETE' });
           await loadAll();
-          setStatus(mode === 'hard' ? `Permanently deleted ${op.name}.` : mode === 'suspend' ? `Suspended ${op.name}.` : `Deactivated ${op.name}.`);
+          const msg = mode === 'hard' ? `Permanently deleted ${op.name}.`
+            : mode === 'reactivate' ? `${op.name} returned to duty (Active).`
+            : mode === 'suspend' ? `${op.name} marked On Leave.`
+            : `${op.name} moved Off-Roster.`;
+          setStatus(msg);
         } catch (err) { setStatus(err.message, true); }
       });
       tbody.appendChild(tr);
@@ -191,20 +200,29 @@
         } catch (err) { setStatus(err.message, true); }
       });
       tr.querySelector('.fm-del-mc').addEventListener('click', async () => {
+        const isMaint = String(m.status || '').toUpperCase() === 'MAINTENANCE';
         const choice = window.prompt(
-          `Manage machine ${m.id}:\n` +
-          `• Type "deactivate" — retire from active floor (keeps repair history)\n` +
-          `• Type "suspend" — mark Maintenance / Hold\n` +
-          `• Type "delete" — permanently delete (only if unused/test record)`,
-          'deactivate'
+          `Update status for machine ${m.id}:\n` +
+          `• Type "return" — Return to Service (Active)\n` +
+          `• Type "maintenance" — Mark In Maintenance (temporary hold)\n` +
+          `• Type "retire" — Retire Off-Floor (keeps repair history)\n` +
+          `• Type "delete" — Permanently delete (unused/test record only)`,
+          isMaint ? 'return' : 'maintenance'
         );
         if (!choice) return;
         const c = choice.trim().toLowerCase();
-        const mode = c === 'delete' || c === 'hard' ? 'hard' : (c === 'suspend' ? 'suspend' : 'deactivate');
+        const mode = (c === 'delete' || c === 'hard') ? 'hard'
+          : (c === 'return' || c === 'active' || c === 'reinstate' || c === 'reactivate') ? 'reactivate'
+          : (c === 'maintenance' || c === 'repair' || c === 'suspend') ? 'suspend'
+          : 'deactivate';
         try {
           await api(`/api/v1/factory/machines?machine_id=${encodeURIComponent(m.id)}&mode=${mode}`, { method: 'DELETE' });
           await loadAll();
-          setStatus(mode === 'hard' ? `Permanently deleted ${m.id}.` : mode === 'suspend' ? `Put ${m.id} in Maintenance.` : `Deactivated ${m.id}.`);
+          const msg = mode === 'hard' ? `Permanently deleted ${m.id}.`
+            : mode === 'reactivate' ? `${m.id} returned to service (Active).`
+            : mode === 'suspend' ? `${m.id} marked In Maintenance.`
+            : `${m.id} retired from active floor.`;
+          setStatus(msg);
         } catch (err) { setStatus(err.message, true); }
       });
       tbody.appendChild(tr);
