@@ -64,22 +64,22 @@ type obShiftRangeOverrideV71 struct {
 }
 
 type obLinePlanInputV69 struct {
-	LineID            string                    `json:"line_id"`
-	OrderQty          int                       `json:"order_qty"`
-	CutAllowancePct   float64                   `json:"cut_allowance_pct"`
-	TargetPerDay      int                       `json:"target_per_day"`
-	StartupHours      float64                   `json:"startup_hours"`
-	LineAvailableFrom string                    `json:"line_available_from"` // YYYY-MM-DDTHH:MM or RFC3339
-	DeliveryDate      string                    `json:"delivery_date,omitempty"`
-	Shifts            []obTimeWindowV69         `json:"shifts"`
-	Breaks            []obTimeWindowV69         `json:"breaks,omitempty"`
+	LineID              string                    `json:"line_id"`
+	OrderQty            int                       `json:"order_qty"`
+	CutAllowancePct     float64                   `json:"cut_allowance_pct"`
+	TargetPerDay        int                       `json:"target_per_day"`
+	StartupHours        float64                   `json:"startup_hours"`
+	LineAvailableFrom   string                    `json:"line_available_from"` // YYYY-MM-DDTHH:MM or RFC3339
+	DeliveryDate        string                    `json:"delivery_date,omitempty"`
+	Shifts              []obTimeWindowV69         `json:"shifts"`
+	Breaks              []obTimeWindowV69         `json:"breaks,omitempty"`
 	WeeklyOffDays       []string                  `json:"weekly_off_days,omitempty"` // e.g. ["Sunday"]
 	WeeklyOffConfigured bool                      `json:"weekly_off_configured,omitempty"`
 	Holidays            []string                  `json:"holidays,omitempty"` // YYYY-MM-DD
-	DayOverrides      []obDayOverrideV69        `json:"day_overrides,omitempty"`
-	ShiftsPerDay      int                       `json:"shifts_per_day,omitempty"`
-	ShiftOverrides    []obShiftRangeOverrideV71 `json:"shift_overrides,omitempty"`
-	Operations        []obOpBalanceInputV69     `json:"operations,omitempty"`
+	DayOverrides        []obDayOverrideV69        `json:"day_overrides,omitempty"`
+	ShiftsPerDay        int                       `json:"shifts_per_day,omitempty"`
+	ShiftOverrides      []obShiftRangeOverrideV71 `json:"shift_overrides,omitempty"`
+	Operations          []obOpBalanceInputV69     `json:"operations,omitempty"`
 }
 
 type obLinePlanResultV69 struct {

@@ -121,27 +121,27 @@ type CustomFieldDef struct {
 
 // POApprovePayload is the verified HITL payload promoted to production on Approve & Publish.
 type POApprovePayload struct {
-	IntakeID      string             `json:"intake_id"`
-	PONumber      string             `json:"po_number"`
-	StyleCode     string             `json:"style_code"`
-	OrderedQty    int64              `json:"ordered_qty"`
-	Header        POCommercialHeader `json:"header"`
-	Parties       []POParty          `json:"parties"`
-	SKUs          []POSupersetSKU    `json:"skus"`
-	BOM           []POSupersetBOM    `json:"bom"`
-	Requirements  []PORequirement    `json:"requirements"`
-	NewFields     []CustomFieldDef   `json:"new_fields,omitempty"`
-	ApprovedBy    string             `json:"approved_by"`
-	StagingDraftID string            `json:"staging_draft_id,omitempty"`
+	IntakeID       string             `json:"intake_id"`
+	PONumber       string             `json:"po_number"`
+	StyleCode      string             `json:"style_code"`
+	OrderedQty     int64              `json:"ordered_qty"`
+	Header         POCommercialHeader `json:"header"`
+	Parties        []POParty          `json:"parties"`
+	SKUs           []POSupersetSKU    `json:"skus"`
+	BOM            []POSupersetBOM    `json:"bom"`
+	Requirements   []PORequirement    `json:"requirements"`
+	NewFields      []CustomFieldDef   `json:"new_fields,omitempty"`
+	ApprovedBy     string             `json:"approved_by"`
+	StagingDraftID string             `json:"staging_draft_id,omitempty"`
 }
 
 // POMathValidationReport captures deterministic pre-approval checks.
 type POMathValidationReport struct {
-	Valid      bool     `json:"valid"`
-	SKUQtySum  int64    `json:"sku_qty_sum"`
-	HeaderQty  int64    `json:"header_qty"`
-	Errors     []string `json:"errors,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
+	Valid     bool     `json:"valid"`
+	SKUQtySum int64    `json:"sku_qty_sum"`
+	HeaderQty int64    `json:"header_qty"`
+	Errors    []string `json:"errors,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
 }
 
 // ValidatePOMath deterministically checks quantity, carton, and date invariants.

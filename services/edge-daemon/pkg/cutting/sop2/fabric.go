@@ -28,8 +28,8 @@ type Roll struct {
 	Relaxed      bool      `json:"relaxed"`
 	RelaxReadyAt time.Time `json:"relax_ready_at,omitempty"`
 	Opened       bool      `json:"opened,omitempty"`
-	NonShell     bool      `json:"non_shell,omitempty"`     // Lining/interlining/pocketing exempt from mandatory 100% block (§3)
-	ZeroDefects  bool      `json:"zero_defects,omitempty"`  // §6.1: Roll with 0 defects at inspection may end with 0 end bit
+	NonShell     bool      `json:"non_shell,omitempty"`    // Lining/interlining/pocketing exempt from mandatory 100% block (§3)
+	ZeroDefects  bool      `json:"zero_defects,omitempty"` // §6.1: Roll with 0 defects at inspection may end with 0 end bit
 }
 
 type Inspection struct {
@@ -402,12 +402,12 @@ func ReconcileFabric(v FabricBalance) (FabricReconciliation, error) {
 }
 
 type RecutRequest struct {
-	OriginalRollID      string `json:"original_roll_id"`
-	ReserveRollID       string `json:"reserve_roll_id"`
-	OriginalPanelNumber string `json:"original_panel_number"`
-	RecutPanelNumber    string `json:"recut_panel_number"`
-	OriginalShade       string `json:"original_shade"`
-	ReserveShade        string `json:"reserve_shade"`
+	OriginalRollID             string `json:"original_roll_id"`
+	ReserveRollID              string `json:"reserve_roll_id"`
+	OriginalPanelNumber        string `json:"original_panel_number"`
+	RecutPanelNumber           string `json:"recut_panel_number"`
+	OriginalShade              string `json:"original_shade"`
+	ReserveShade               string `json:"reserve_shade"`
 	ReserveAvailableMM         int64  `json:"reserve_available_mm"`
 	NeededMM                   int64  `json:"needed_mm"`
 	ZeroDefectEyeMatchApproved bool   `json:"zero_defect_eye_match_approved,omitempty"`
