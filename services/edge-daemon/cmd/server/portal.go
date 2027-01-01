@@ -9,14 +9,31 @@ import (
 	"os"
 	"strings"
 
+	"github.com/cyberinq/agiparel/services/edge-daemon/internal/authoidc"
 	"github.com/cyberinq/agiparel/services/edge-daemon/internal/web"
 )
+
+func configuredOIDCVerifier() *authoidc.Verifier {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("AGIPAREL_OIDC_ENABLED")), "true") {
+		return nil
+	}
+	jwksURL := strings.TrimSpace(os.Getenv("AGIPAREL_OIDC_JWKS_URL"))
+	if jwksURL == "" {
+		return nil
+	}
+	return authoidc.NewVerifier(authoidc.VerifierConfig{
+		Issuer:   strings.TrimSpace(os.Getenv("AGIPAREL_OIDC_ISSUER")),
+		Audience: strings.TrimSpace(os.Getenv("AGIPAREL_OIDC_AUDIENCE")),
+		JWKSURL:  jwksURL,
+	})
+}
 
 // operatorAccessGate is a temporary, single-operator access barrier for the
 // brownfield development server. This is NOT workforce identity, MFA, tenant
 // authorization, or approval of any real production material transaction.
 // The public demo must never invoke privileged APIs or disclose real factory data.
 func operatorAccessGate(next http.Handler, user, password string) http.Handler {
+	oidcVerifier := configuredOIDCVerifier()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/", "/demo", "/demo/cutting", "/demo-assets/cutter.css", "/demo-assets/cutter-model.js", "/demo-assets/cutter.js", "/about", "/login", "/register", "/demo-assets/portal.css", "/demo-assets/portal.js", "/healthz":
@@ -25,6 +42,26 @@ func operatorAccessGate(next http.Handler, user, password string) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Strip untrusted proxy/client identity headers before authentication.
+		r.Header.Del("X-AgiParel-Tenant")
+		r.Header.Del("X-AgiParel-Roles")
+		// Opt-in Authentik / BYO-IdP OIDC Bearer verification (AGIPAREL_OIDC_ENABLED=true).
+		if oidcVerifier != nil {
+			if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+				token := strings.TrimSpace(authz[7:])
+				principal, err := oidcVerifier.VerifyToken(token)
+				if err != nil {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="Agiparel Factory Operations"`)
+					http.Error(w, "Invalid OIDC token: "+err.Error(), http.StatusUnauthorized)
+					return
+				}
+				r.Header.Set("X-OB-User", principal.Subject)
+				r.Header.Set("X-AgiParel-Tenant", principal.TenantID)
+				r.Header.Set("X-AgiParel-Roles", strings.Join(principal.Roles, ","))
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		// Fail closed if the deployment forgot to supply real credentials.
 		if user == "" || len(password) < 4 {
 			http.Error(w, "Operator access is not configured", http.StatusServiceUnavailable)
