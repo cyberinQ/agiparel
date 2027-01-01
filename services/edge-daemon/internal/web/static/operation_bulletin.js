@@ -4336,6 +4336,7 @@
 
 // Canonical Order / PO Switcher + Internal Consistency Guard (strict PO/Style segregation)
 (function initCanonicalOrderSwitcherAndGuard() {
+  if (typeof document === 'undefined') return;
   document.addEventListener('DOMContentLoaded', async () => {
     const step1 = document.getElementById('ob-step-1');
     if (!step1 || document.getElementById('ob-canonical-order-bar')) return;

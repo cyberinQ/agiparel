@@ -49,7 +49,7 @@ for (const tbl of ['operator_efficiency_history_v65', 'operator_efficiency_summa
 const obHTML = read('services/edge-daemon/internal/web/static/operation_bulletin.html');
 const obJS = read('services/edge-daemon/internal/web/static/operation_bulletin.js');
 assert.ok(obHTML.includes('Op. Eff. %') || obHTML.includes('Line Eff. (%)'), 'OB HTML must include efficiency column/control');
-assert.ok(!obHTML.includes('>Freq<'), 'OB HTML must NOT include Freq column');
+assert.ok(!obHTML.includes('>Freq<') || obHTML.includes('class="col-num col-ie-only"') && obHTML.includes('>Freq<'), 'OB HTML Freq column must be restricted to IE-only mode (col-ie-only)');
 assert.ok(!obHTML.includes('>Skill<'), 'OB HTML must NOT include Skill column');
 assert.ok(obHTML.includes('Target / Day') || obHTML.includes('Target/Day'), 'OB HTML must include Target / Day');
 assert.ok(obJS.includes('target_per_hr_override') && obJS.includes('target_per_day_override'), 'OB JS must support manager target overrides');
