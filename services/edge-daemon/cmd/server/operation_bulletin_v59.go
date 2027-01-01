@@ -2157,17 +2157,9 @@ func (s *EdgeServer) handleOperationBulletinV59(w http.ResponseWriter, r *http.R
 	if action == "" {
 		action = "save_draft"
 	}
-	// Prevent spoofing actor identity via JSON body when authenticated header/session is present.
-	// Only fall back to req.ActorID when no authenticated X-OB-User header was provided.
-	if strings.TrimSpace(r.Header.Get("X-OB-User")) != "" {
-		req.ActorID = actor
-	} else if req.ActorID != "" && !canApprove {
-		req.ActorID = actor
-	} else if strings.TrimSpace(req.ActorID) != "" {
-		actor = strings.TrimSpace(req.ActorID)
-		principal = resolveOBUserPrincipalV70(ctx, tx, r, tenant, actor)
-		canApprove = principal.CanApproveBulletin(r)
-	}
+	// Never trust actor_id from the JSON body to override the authenticated caller.
+	// Always bind mutations and separation-of-duties checks to the authenticated actor.
+	req.ActorID = actor
 	saveFactoryID := resolveRequestedFactoryIDV70(r, req.FactoryID)
 	if !principal.HasFactoryAccess(saveFactoryID) {
 		http.Error(w, "ERR_FACTORY_FORBIDDEN: caller does not have access to factory "+saveFactoryID, http.StatusForbidden)
